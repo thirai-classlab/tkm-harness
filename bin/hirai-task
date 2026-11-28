@@ -5869,7 +5869,7 @@ LOAD_OVERLAY_SECONDS = 24 * 3600
 LOAD_FETCH_SECONDS = 120  # 板の時刻は取得の終わり。取得中（1 分前後）の変更も重ねるための余裕
 LOAD_POST_STEP_SECONDS = 25  # 書いたあとの表・Assignees の確かめで、gh 1 回を待つ上限（何度か呼ぶので、合計はこれより長くなりうる）
 LOAD_EXIT_UNCHANGED = 3  # --changed で動いた所が無い（表を 1 行も出さない）
-_LOAD_USAGE = '使い方: hirai-task load [--json] [--changed] [--cached | --refresh] [--if-coordinator]'
+_LOAD_USAGE = '使い方: hirai-task load [--summary | --detail] [--json] [--changed] [--cached | --refresh] [--if-coordinator]'
 _ASSIGN_USAGE = '使い方: hirai-task assign <issue> <担当> [順] | hirai-task assign <issue> --clear'
 _LOAD_PR_NODE = '''number isDraft mergeable headRefName author { login }
         closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }'''
@@ -6282,13 +6282,13 @@ def _previous_load() -> dict | None:
 
 
 def parse_load_args(tail: list[str]) -> dict:
-    opts = {'json': False, 'changed': False, 'cached': False, 'refresh': False, 'if-coordinator': False}
+    opts = {'json': False, 'changed': False, 'cached': False, 'refresh': False, 'if-coordinator': False, 'summary': False, 'detail': False}
     for arg in tail:
         name = arg[2:] if arg.startswith('--') else ''
         if name not in opts or opts[name]:
             die(_LOAD_USAGE, 2)
         opts[name] = True
-    if opts['cached'] and opts['refresh']:
+    if (opts['cached'] and opts['refresh']) or (opts['summary'] and opts['detail']):
         die(_LOAD_USAGE, 2)
     return opts
 
@@ -6319,7 +6319,8 @@ def cmd_load(opts: dict) -> int:
     if opts['json']:
         print(json.dumps(model, ensure_ascii=False, indent=2))
         return 0
-    print(load.render(model, _stale_minutes(model, always=opts['cached'])), end='')
+    part = 'summary' if opts['summary'] else 'detail' if opts['detail'] else 'both'
+    print(load.render(model, _stale_minutes(model, always=opts['cached']), part=part), end='')
     _save_load_state(model)
     return 0
 
@@ -6899,7 +6900,7 @@ def main(argv: list[str]) -> int:
         '           coverage | impact <draft の path> | design-merge <draft の path>\n'
         '           comments | close-parents [--json] | align [--json] | unblocked | memos\n'
         '           today | after-merge <PR番号>\n'
-        '           load [--json] [--changed] [--cached | --refresh] [--if-coordinator] | is-coordinator [--role]\n'
+        '           load [--summary | --detail] [--json] [--changed] [--cached | --refresh] [--if-coordinator] | is-coordinator [--role]\n'
         '           assign <issue> <担当> [順] | assign <issue> --clear\n'
         '           board [--text [--wave N|--feature N|--task N] | [--summary] [--publish <issue>]]'
         ' [--out <path>] [--refresh | --from <json>]\n'

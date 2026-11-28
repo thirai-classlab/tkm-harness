@@ -285,15 +285,15 @@ FAKETASK
   for src in startup resume clear compact; do
     run8 "$s/gp" "$src"
     { [ "$rc" = 0 ] && ctx > "$s/ctx" 2>/dev/null; } || { bad="$bad [$src] additionalContext の JSON でない(rc=$rc out=$out);"; continue; }
-    { grep -q 'TABLE-ROW' "$s/ctx" && grep -q '（控え: 3 分前）' "$s/ctx"; } || bad="$bad [$src] 表と控えの古さが入っていない;"
+    { grep -q 'TABLE-ROW' "$s/ctx" && grep -q '（控え: 3 分前）' "$s/ctx" && grep -q 'hirai-task load --detail' "$s/ctx"; } || bad="$bad [$src] 表と控えの古さが入っていない;"
     [ "$(head -n "$(printf '%s\n' "$plain" | wc -l | tr -d ' ')" "$s/ctx")" = "$plain" ] || bad="$bad [$src] 開始時の今の行が変わった;"
-    grep -qx 'load --cached' "$s/log" || bad="$bad [$src] load --cached を呼んでいない($(tr '\n' '|' < "$s/log"));"
+    grep -qx 'load --cached --summary' "$s/log" || bad="$bad [$src] load --cached --summary を呼んでいない($(tr '\n' '|' < "$s/log"));"
     { ! grep -q 'GH\|load --refresh\|^load$' "$s/log"; } || bad="$bad [$src] GitHub を叩く呼び方をした;"
   done
   run8 "$s/gp" startup FAKE_LOAD_RC=3
   { ctx > "$s/ctx" 2>/dev/null && grep -q '進みの表の控えがありません（`hirai-task load` で作る）' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx"; } || bad="$bad 控えが無いときの 1 行が出ない(out=$out);"
   run8 "$s/gp" startup FAKE_ROLE_RC=3
-  { ctx > "$s/ctx" 2>/dev/null && grep -q '判定できなかった' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx" && ! grep -qx 'load --cached' "$s/log"; } || bad="$bad 判定できないとき 1 行で断らず表を入れた(out=$out);"
+  { ctx > "$s/ctx" 2>/dev/null && grep -q '判定できなかった' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx" && ! grep -qx 'load --cached --summary' "$s/log"; } || bad="$bad 判定できないとき 1 行で断らず表を入れた(out=$out);"
   t8="$(date +%s)"
   run8 "$s/gp" startup FAKE_SLEEP=6 HARNESS_LOAD_LIMIT_SEC=1
   e8=$(( $(date +%s) - t8 ))
@@ -322,7 +322,7 @@ case_8() {
   d="$(mk)"
   sed 's#\[ "$(harness_setting load_on_start "$lroot" 2>/dev/null || true)" != "off" \] || return 0#true#' "$hook" > "$d/no-off.sh"
   sed 's#is-coordinator >/dev/null || rc=\$?#is-coordinator >/dev/null || rc=0#' "$hook" > "$d/no-role.sh"
-  sed 's#"\$task" load --cached)#"$task" load)#' "$hook" > "$d/no-cached.sh"
+  sed 's#"\$task" load --cached --summary)#"$task" load --summary)#' "$hook" > "$d/no-cached.sh"
   for m in no-off no-role no-cached; do
     cmp -s "$hook" "$d/$m.sh" && { fail 8 "壊した写し $m を作れた" "sed が当たらず元と同じ"; return; }
     [ -n "$(check8 "$d/$m.sh")" ] || { fail 8 "壊した写し $m で検査が FAIL する" "壊したのに通った"; return; }
@@ -638,7 +638,7 @@ assert set(d)=={"systemMessage","hookSpecificOutput"}, list(d)
 h=d["hookSpecificOutput"]; assert h["hookEventName"]=="PostToolUse" and set(h)=={"hookEventName","additionalContext"}, h
 assert "| a | 60% |" in d["systemMessage"] and "| a | 60% |" in h["additionalContext"] and "人の画面にも出ています" in h["additionalContext"] and "人の画面にも出ています" not in d["systemMessage"]
 ' 2>/dev/null; } || bad="$bad [$c] で表が両方に出ない(rc=$rc);"
-    grep -qx 'load --cached --changed' "$s/log" && ! grep -q 'GH\|--refresh' "$s/log" || bad="$bad [$c] で load --cached --changed だけを呼んでいない($(tr '\n' ' ' < "$s/log"));"
+    grep -qx 'load --cached --changed --detail' "$s/log" && grep -qx 'load --cached --summary' "$s/log" && ! grep -q 'GH\|--refresh' "$s/log" || bad="$bad [$c] で load --cached --changed --detail と --summary だけを呼んでいない($(tr '\n' ' ' < "$s/log"));"
   done
   for c in "hirai-task ready" "hirai-task show 1" "git status" "echo hirai-task start 1" "hirai-task start --help" "hirai-task done -h" "gh pr view 5" "orca worktree set --worktree id:1 --display-name x" "orca worktree list" \
     "orca orchestration send --body \"着手は hirai-task start 12\"" "orca terminal send --text \"gh pr merge はしない\"" \
@@ -694,7 +694,7 @@ case_13() {
   done
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["hooks"]; assert len(d["PostToolUse"])==1 and d["PostToolUse"][0]["hooks"][0]["timeout"]==10' "$ROOT/hooks/hooks.json" 2>/dev/null \
     || { fail 13 "hooks.json の PostToolUse は 1 本・timeout 10 秒（load の 8 秒より長い）" "形が違う"; return; }
-  pass 13 "振り出し・完了の 31 通り（bash -c・for・while・if・{ }・( )・!・env・timeout・time・nice・command・exec・sudo・heredoc を含む）で表が systemMessage と additionalContext の両方に出る（load --cached --changed だけ。動いていない表は出さない）。対象外（引用の中の文・閉じない引用を含む）・担当・判定不能・load 失敗（表を出して exit 1 も）/空/時間切れでは出ず、時間切れは 8 秒で切り、10,000 字で切る。知らせの 1 行は従来どおり（壊した写し 10 個で FAIL）"
+  pass 13 "振り出し・完了の 31 通り（bash -c・for・while・if・{ }・( )・!・env・timeout・time・nice・command・exec・sudo・heredoc を含む）で表が systemMessage と additionalContext の両方に出る（load --cached --changed --detail と --summary の 1 行だけ。動いていない表は出さない）。対象外（引用の中の文・閉じない引用を含む）・担当・判定不能・load 失敗（表を出して exit 1 も）/空/時間切れでは出ず、時間切れは 8 秒で切り、10,000 字で切る。知らせの 1 行は従来どおり（壊した写し 10 個で FAIL）"
 }
 
 for n in ${SMOKE_CASES:-1 2 3 4 5 6 7 8 9 10 11 12 13}; do "case_$n"; done

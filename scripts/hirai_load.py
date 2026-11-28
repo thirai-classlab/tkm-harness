@@ -34,7 +34,11 @@ CLOSED_SHOWN = 3  # 担当の行に出す、閉じた task の数（割り振り
 TITLE_WIDTH = 34  # 次のタスクの題の幅（全角 2・半角 1）
 NAME_WIDTH = 30  # セクション名の幅
 FEATURE_TITLE_WIDTH = 22
-SECTION_WIDTH = 22  # 「いま動いている」のセクションの欄の幅（番号は別）
+SECTION_WIDTH = 18  # 「いま動いている」のセクションの欄の幅（番号は別）
+RULE_WIDTH = 64  # かたまりの見出しの区切り線の幅
+MAX_WIDTH = 120  # どの行もこの幅（全角 2）に収める
+OWN_TASKS_WIDTH = 52  # 自分の担当の行の task の欄
+DEV_TASKS_WIDTH = 40  # ほかの開発者の行の task の欄
 TASKS_WIDTH = 72
 OWNER_WIDTH = 30
 NOW_WIDTH = 60
@@ -680,33 +684,77 @@ def _row_tasks(row: dict) -> list[str]:
     return ['・'.join(f'#{n}' for n in ns) + (f'（PR #{pr}）' if pr is not None else '') for pr, ns in groups]
 
 
-def _running_lines(model: dict) -> list[str]:
-    rows = model['running']
-    out = [f'いま動いている {len(rows)}']
-    if not rows:
-        return out
-    numw = max(disp_width(r.get('section_number') or '') for r in rows)
-    sects = []
-    for i, r in enumerate(rows):
-        key = (r.get('section_number') or '', r.get('section_label') or '', r.get('dev'))
-        same = i > 0 and key == (rows[i - 1].get('section_number') or '', rows[i - 1].get('section_label') or '', rows[i - 1].get('dev'))
-        label = clip_width(r.get('section_label') or '—', SECTION_WIDTH)
-        number = pad(r.get('section_number') or '', numw) + (' ' if numw else '')
-        sects.append('' if same else (number + label if r.get('section_number') else label))  # 番号の無いセクション（ハーネスの改善）は名前だけ左に寄せる
-    sw0 = max(disp_width(x) for x in sects)
-    feats = [clip_width(f"F#{r['feature']} {r['feature_title']}" if r['feature'] else 'F#—', FEATURE_TITLE_WIDTH + 8).rstrip() for r in rows]
-    tasks = [join_owners(_row_tasks(r), TASKS_WIDTH, '→' if r.get('order_of') else '・') or '—' for r in rows]
+def _heading(text: str) -> str:
+    """かたまりの見出し（区切り線つき）。"""
+    return f'━━ {text} ' + '━' * max(2, RULE_WIDTH - disp_width(text) - 4)
+
+
+def _cut(line: str, width: int = MAX_WIDTH) -> str:
+    """行を幅 width に収める（空白は畳まない）。収まらなければ「…」で切る。"""
+    if disp_width(line) <= width:
+        return line
+    out, used = '', 0
+    for c in line:
+        w = disp_width(c)
+        if used + w > width - 1:
+            break
+        out, used = out + c, used + w
+    return out + '…'
+
+
+def _section_cell(row: dict, numw: int) -> str:
+    number, label = row.get('section_number') or '', clip_width(row.get('section_label') or '—', SECTION_WIDTH)
+    return (pad(number, numw) + ' ' + label) if number else label  # 番号の無いセクション（ハーネスの改善）は名前だけ
+
+
+def _stage_text(r: dict) -> str:
     # 止まり（衝突・CI 赤）の行は % を出さず、止まる前の段を括弧で出す（止まっているのに 70% と読めないように）
-    stages = [f"{r['stage']}（{STAGE_WORDS.get(r['pct'], str(r['pct']) + '%')}）" if r['stuck'] else f"{r['stage']} {r['pct']}%" for r in rows]
-    owners = [join_owners(r['owners'], OWNER_WIDTH) for r in rows]
-    fw, tw, sw = (max(disp_width(x) for x in col) for col in (feats, tasks, stages))
-    show_now = any(r.get('now') for r in rows)
-    ow = max(disp_width(x) for x in owners)
-    for r, sec, f, t, st, o in zip(rows, sects, feats, tasks, stages, owners):
-        line = f' {pad(sec, sw0)}  {pad(f, fw)}  {pad(t, tw)}  {pad(st, sw)}  {pad(o, ow) if show_now else o}'
-        if show_now and r.get('now'):
-            line += '  ' + clip_width(r['now'], NOW_WIDTH)
-        out.append(line.rstrip())
+    return f"{r['stage']}（{STAGE_WORDS.get(r['pct'], str(r['pct']) + '%')}）" if r['stuck'] else f"{r['stage']} {r['pct']}%"
+
+
+def _row_columns(rows: list[dict], tasks_width: int) -> tuple[list, list, list, int, int, int]:
+    feats = [clip_width(f"F#{r['feature']} {r['feature_title']}" if r['feature'] else 'F#—', FEATURE_TITLE_WIDTH + 4).rstrip() for r in rows]
+    tasks = [join_owners(_row_tasks(r), tasks_width, '→' if r.get('order_of') else '・') or '—' for r in rows]
+    stages = [_stage_text(r) for r in rows]
+    return feats, tasks, stages, *(max(disp_width(x) for x in col) for col in (feats, tasks, stages))
+
+
+def _row_line(prefix: str, cols: tuple, widths: tuple, owner: str) -> str:
+    return f'{prefix}{pad(cols[0], widths[0])}  {pad(cols[1], widths[1])}  {pad(cols[2], widths[2])}  {owner}'.rstrip()
+
+
+def _running_lines(model: dict) -> list[str]:
+    """作業中の詳細の「いま動いているもの」。自分の担当（セクションを小見出しにして、その下に feature の行を字下げで）と、
+    ほかの開発者（人の名前を小見出しにして、その下に セクション・feature の行）。セクションの欄を横に持たない。"""
+    rows = model['running']
+    own, dev = [r for r in rows if not r.get('dev')], [r for r in rows if r.get('dev')]
+    out: list[str] = []
+    notes = lambda r: [f'        {clip_width(r["now"], 100)}'] if r.get('now') else []
+    out.append(f'自分の担当 {len(own)}')
+    if own:
+        feats, tasks, stages, fw, tw, sw = _row_columns(own, OWN_TASKS_WIDTH)
+        numw = max(disp_width(r.get('section_number') or '') for r in own)
+        last = None
+        for r, f, t, st in zip(own, feats, tasks, stages):
+            key = (r.get('section_number') or '', r.get('section_label') or '')
+            if key != last:
+                out.append(' ' + _section_cell(r, numw))
+                last = key
+            out.append(_row_line('    ', (f, t, st), (fw, tw, sw), join_owners(r['owners'], 18)))
+            out += notes(r)
+    out.append(f'ほかの開発者 {len(dev)}')
+    if dev:
+        feats, tasks, stages, fw, tw, sw = _row_columns(dev, DEV_TASKS_WIDTH)
+        numw = max(disp_width(r.get('section_number') or '') for r in dev)
+        cells = [_section_cell(r, numw) for r in dev]
+        cw = max(disp_width(c) for c in cells)
+        last = None
+        for r, c, f, t, st in zip(dev, cells, feats, tasks, stages):
+            if r['owner'] != last:
+                out.append(' ' + plain(r['owner']))
+                last = r['owner']
+            out.append(_row_line('    ', (pad(c, cw) + '  ' + f, t, st), (cw + 2 + fw, tw, sw), ''))
+            out += notes(r)
     return out
 
 
@@ -752,7 +800,8 @@ def _turn_lines(model: dict) -> list[str]:
     width = max(disp_width(r['kind']) for r in rows)
     for r in rows:
         if r['prs']:
-            body = '、'.join(f"PR #{p['number']}（{'Draft・' if p['draft'] else ''}緑）" for p in r['prs'])
+            body = '、'.join(f"PR #{p['number']}（{'Draft・' if p['draft'] else ''}緑）" for p in r['prs'][:TURN_MAX]) \
+                + (f" ほか {len(r['prs']) - TURN_MAX}" if len(r['prs']) > TURN_MAX else '')
         else:
             shown = r['numbers'][:TURN_MAX]
             body = '・'.join(f'#{n}' for n in shown) + (f' ほか {len(r["numbers"]) - TURN_MAX}' if len(r['numbers']) > TURN_MAX else '')
@@ -760,39 +809,49 @@ def _turn_lines(model: dict) -> list[str]:
     return out
 
 
-def render(model: dict, age_minutes: int | None = None, extra: list | tuple = ()) -> str:
-    """桁をそろえた平文の段（全体と期限の 1 行・セクションごとの次のタスクと担当・いま動いている・人ごと・あなたの番）と、
-    担当の居ないもの。Markdown の表は使わない（hook の出力では描かれない）。age_minutes があれば先頭に控えの古さの 1 行。
-    extra は、あなたの番のあとに足す行（board --progress の「これから立てる」など）。"""
-    out: list[str] = []
+def render(model: dict, age_minutes: int | None = None, extra: list | tuple = (), part: str = 'both') -> str:
+    """桁をそろえた平文を、サマリー（全体の 1 行・残りの内訳・セクションごとの次のタスクと担当・あなたの番）と
+    作業中の詳細（いま動いているもの・人ごと・担当の居ないもの）の 2 つのかたまりにして描く（間は空行 2 つ）。part は
+    both・summary・detail。Markdown の表は使わない（hook の出力では描かれない）。どの行も幅 120 以内。
+    age_minutes があれば先頭に控えの古さの 1 行。extra は、詳細の末尾に足す行（board --progress の「これから立てる」など）。"""
+    head: list[str] = []
     if not model.get('assignees_known', True):
-        out += [STALE_NOTE, '']
+        head += [STALE_NOTE, '']
     if age_minutes is not None:
-        out += [f'控えは {age_minutes} 分前の数です。取り直す: hirai-task load', '']
-    out += [headline(model)]
-    rem = model.get('remaining') or {'count': 0, 'states': []}
-    if rem['count']:
-        out += [f"残り {rem['count']}: " + '・'.join(f'{state} {n}' for state, n in rem['states'])]
-    out += ['']
-    sections = _section_lines(model)
-    out += sections + ([''] if sections else [])
-    out += _running_lines(model)
-    people = _people_lines(model)
-    out += [''] + people if people else []
-    turn = _turn_lines(model)
-    out += [''] + turn if turn else []
-    notes: list[str] = []
-    if model['stray']:
-        marks = {t['number']: t['stuck'] for t in model['stuck']}
-        notes.append('担当の居ないもの（進行中・レビュー中）: ' + '、'.join(
-            f'#{n}' + (f'（{marks[n]}）' if marks.get(n) else '') for n in model['stray']))
-    notes += list(extra)
-    if model['truncated']:
-        notes.append(f"開いている PR が {model['truncated']} 本あり、新しいほうだけで数えています。")
-    if model['unknown_assignees']:
-        notes.append(f"Assignees を見ていない 進行中・レビュー中 の task が {model['unknown_assignees']} 件あります。")
-    out += [''] + notes if notes else []
-    return '\n'.join(out) + '\n'
+        head += [f'控えは {age_minutes} 分前の数です。取り直す: hirai-task load', '']
+    blocks: list[list[str]] = []
+    if part in ('both', 'summary'):
+        top = [_heading('サマリー（全体の進み）'), headline(model)]
+        rem = model.get('remaining') or {'count': 0, 'states': []}
+        if rem['count']:
+            top += [f"残り {rem['count']}: " + '・'.join(f'{state} {n}' for state, n in rem['states'])]
+        sections = _section_lines(model)
+        top += [''] + sections if sections else []
+        turn = _turn_lines(model)
+        top += [''] + turn if turn else []
+        notes = []
+        if model['truncated']:
+            notes.append(f"開いている PR が {model['truncated']} 本あり、新しいほうだけで数えています。")
+        if model['unknown_assignees']:
+            notes.append(f"Assignees を見ていない 進行中・レビュー中 の task が {model['unknown_assignees']} 件あります。")
+        top += [''] + notes if notes else []
+        blocks.append(top)
+    if part in ('both', 'detail'):
+        low = [_heading('作業中の詳細（いま動いているもの）')] + _running_lines(model)
+        people = _people_lines(model)
+        low += [''] + people if people else []
+        notes = []
+        if model['stray']:
+            marks = {t['number']: t['stuck'] for t in model['stuck']}
+            notes.append('担当の居ないもの（進行中・レビュー中）: ' + '、'.join(
+                f'#{n}' + (f'（{marks[n]}）' if marks.get(n) else '') for n in model['stray']))
+        notes += list(extra)
+        low += [''] + notes if notes else []
+        blocks.append(low)
+    out = list(head)
+    for i, b in enumerate(blocks):
+        out += ['', ''] * (i > 0) + b
+    return '\n'.join(_cut(x) for x in out) + '\n'
 
 
 def changed(model: dict, previous: dict | None) -> bool:
