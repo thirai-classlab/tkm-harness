@@ -1477,7 +1477,7 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert lines[1] == '残り 13: 進行中 4・レビュー中 5・着手可 3・保留 1', lines[1]   # 合計は 全体 − 完了
             assert lines[3].split() == ['セクション', '完了', '次のタスク', '誰の番', '担当'], lines[3]
             assert sum(int(x) for x in re.findall(r'(\d+)(?:・|$)', lines[1].split(':')[1])) == 13
-            sec = [x for x in lines if '営業の登録' in x or '土台' in x]
+            sec = [x for x in lines if ('営業の登録' in x or '土台' in x) and 'F#' not in x]
             assert re.search(r'1/3\s+33%\s', sec[0]) and re.search(r'1/12\s+8%\s', sec[1]), sec   # 件数のあとに %（pct_of）
             assert len(sec) == 2 and '1/3' in sec[0] and '#50' in sec[0] and '［着手可］' in sec[0], sec
             assert '1/12' in sec[1] and '#40' in sec[1] and '［着手可］' in sec[1], sec  # 着手順 1.0 が 2 件（#40・#43）なら番号の若い #40
@@ -1506,6 +1506,22 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert 'CI 赤' in row(43) and '乙・甲' in row(43) and 'other-dev' not in row(43) and not re.search(r'#49\b', row(43)), f'止まりを優先・担当は「・」でつなぐ・ほかの開発者は別の行: {row(43)}'
             assert row(49) == row(51) and 'F#20 F2' in row(49) and 'other-dev' in row(49) and '乙' not in row(49) and '着手' in row(49), f'ほかの開発者は別の行・段は task 自身の段: {row(49)}'
             assert 'F#10 F1' in row(50) and '未着手 0%' in row(50), row(50)
+            # セクションの欄（行の頭・番号つきの短い形）。自分の行 → ほかの開発者の行の中で、セクションの順
+            assert re.match(r' 1 土台\s+F#10 F1', row(50)) and re.match(r' 2 営業の登録\s+F#20 F2', row(43)), (row(50), row(43))
+            assert re.match(r' 2 営業の登録\s+F#20 F2', row(49)), f'ほかの開発者の行は自分の行と続いても欄を空けない: {row(49)}'
+            assert [int(re.search(r'F#\d+ .*?\s{2}#(\d+)', x).group(1)) for x in body if re.search(r'#(40|50|49)\b', x)] == [50, 40, 49], body
+            sec_rows = load.render({**model_of(), 'running': [
+                {'feature': 1, 'feature_title': 'a', 'numbers': [1], 'stage': '着手', 'owner': 'x', 'owners': ['x'], 'pct': 20, 'stuck': '', 'section_number': '13', 'section_label': '本番環境の構築'},
+                {'feature': 2, 'feature_title': 'b', 'numbers': [2], 'stage': '着手', 'owner': 'x', 'owners': ['x'], 'pct': 20, 'stuck': '', 'section_number': '13', 'section_label': '本番環境の構築'},
+                {'feature': 3, 'feature_title': 'c', 'numbers': [3], 'stage': '着手', 'owner': 'x', 'owners': ['x'], 'pct': 20, 'stuck': '', 'section_number': '2', 'section_label': '開発環境の構築'},
+                {'feature': 4, 'feature_title': 'd', 'numbers': [4], 'stage': '着手', 'owner': 'x', 'owners': ['x'], 'pct': 20, 'stuck': '', 'section_number': '', 'section_label': 'ハーネスの改善'}]}).splitlines()
+            at = next(i for i, x in enumerate(sec_rows) if x.startswith('いま動いている'))
+            got = [x[:x.index('F#')].rstrip() for x in sec_rows[at + 1:at + 5]]
+            assert got == [' 13 本番環境の構築', '', ' 2  開発環境の構築', ' ハーネスの改善'], got
+            assert len({load.disp_width(x[:x.index('F#')]) for x in sec_rows[at + 1:at + 5]}) == 1, '題の桁がそろっていない'
+            mj = model_of()
+            assert all('section_number' in r and 'section_label' in r for r in mj['running']), mj['running']
+            assert {(r['feature'], r['section_number'], r['section_label']) for r in mj['running']} >= {(20, '2', '営業の登録'), (10, '1', '土台')}
             assert 'CI 赤（ready）' in row(43) and '60%' not in row(43) and '#40→#43（PR #143）→#41→#44（PR #144）→#42（PR #142）→#45（PR #145）→#46' in row(43), f'止まりの語と段の %・控えの順番の「→」・PR の番号: {row(43)}'
             assert '#49（PR #149）・#51' in row(49) and '→' not in row(49) and '着手 20%' in row(49), f'順番が無ければ「・」・ほかの開発者の PR の番号: {row(49)}'
             m_stuck = load.render({**model_of(), 'running': [
@@ -2071,9 +2087,9 @@ def _load_checks(t, tmp_dir: str) -> None:
         def _section_names() -> None:
             rows = [dict(r, title='2.5 設計の現在形（層 0〜4）') if r['number'] == 1 else dict(r, title='3. 営業の登録') if r['number'] == 2 else r for r in _load_rows()]
             out = load.render(model_of(rows=rows))
-            sec = [x for x in out.splitlines() if '設計の現在形' in x]
+            sec = [x for x in out.splitlines() if '設計の現在形' in x and 'F#' not in x]
             assert len(sec) == 1 and sec[0].startswith(' 2.5 設計の現在形（層 0〜4）'), sec
-            sec = [x for x in out.splitlines() if '営業の登録' in x]
+            sec = [x for x in out.splitlines() if '営業の登録' in x and 'F#' not in x]
             assert len(sec) == 1 and sec[0].startswith(' 3   営業の登録') and '3. 営業' not in out, sec
         t('load: セクションの番号は「N. 」だけ落とす（2.5 などを壊さない）', _section_names)
 
@@ -2696,18 +2712,18 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert heads == [' 川嶋 6（進行中 1・レビュー中 1・止まり 1・判断待ち 1・着手可 2）', ' 外部 1（進行中 1）',
                              ' 平井 10（AI の担当 1・人の作業 1・担当の居ないもの 1・着手可 6・判断待ち 1）', ' 担当なし 12（着手可 1・判断待ち 2・人の作業 1・進行中 2・レビュー中 3・止まり 2・ほか 1）'], heads
             text = '\n'.join(block)
-            assert re.search(r'進行中\s+#70 エリアの選び方$', text, re.M), text
-            assert re.search(r'レビュー中\s+#71 エリアか家賃なしで保存させない（PR #171・CI 緑）$', text, re.M), text
-            assert re.search(r'止まり\s+#72 未使用の依存と export（PR #172・衝突）$', text, re.M), text
-            assert re.search(r'判断待ち\s+#73 エリアの選び方の細部$', text, re.M), text
+            assert re.search(r'進行中\s+#70 エリアの選び方（2）$', text, re.M), text
+            assert re.search(r'レビュー中\s+#71 エリアか家賃なしで保存させない（2）（PR #171・CI 緑）$', text, re.M), text
+            assert re.search(r'止まり\s+#72 未使用の依存と export（2）（PR #172・衝突）$', text, re.M), text
+            assert re.search(r'判断待ち\s+#73 エリアの選び方の細部（2）$', text, re.M), text
             kawa = block[:next(i for i, x in enumerate(block) if x.startswith(' 外部 1'))]
             assert [x.split()[0] for x in kawa if x.startswith('   ')] == ['進行中', 'レビュー中', '止まり', '判断待ち', '着手可', '#50'], kawa
             assert len({load.disp_width(x[:x.index('#')]) for x in kawa if x.startswith('   ')}) == 1, f'状態の列の桁がそろっていない: {kawa}'
             # 自分のアカウント: 作業ツリーがある task = AI の担当・それ以外 = 人の作業（先頭 3 件と ほか N）
             mine = block[next(i for i, x in enumerate(block) if x.startswith(' 平井 10')) + 1:-1]
             assert [re.sub(r'\s+', ' ', x.strip()) for x in mine] == [
-                'AI の担当 #74 AI が持つ', '人の作業 #84 自分で打つ', '担当の居ないもの #52 row 52',
-                '着手可 #50・#75・#76 ほか 3', '判断待ち #85 自分の判断'], mine
+                'AI の担当 #74 AI が持つ（2）', '人の作業 #84 自分で打つ（2）', '担当の居ないもの #52 row 52（2）',
+                '着手可 #50・#75・#76 ほか 3', '判断待ち #85 自分の判断（2）'], mine
             assert re.search(r'進行中\s+#51 ', text) and 'other-dev' not in text, '表示名に直らない・ほかの人の task が出ない'
             # 5: いま動いている のほかの開発者の行の右端も表示名
             own51 = [x for x in lines if x.startswith(' ') and re.search(r'#51\b', x) and 'F#' in x]
@@ -3341,6 +3357,7 @@ def _progress_checks(t, tmp_dir: str) -> None:
         assert out.startswith('全体 0/12（0%）'), out.splitlines()[0]
         assert '|' not in out and '---' not in out and 'セクション' in out and 'いま動いている ' in out, out
         line = next(x for x in out.split('いま動いている')[1].splitlines() if re.search(r'#201\b', x))
+        assert re.match(r' 1 土台\s+F#2 機能', line), f'board --progress の いま動いている にもセクションの欄: {line}'
         assert 'CI の結果待ち' in line, f'いまやっていること が 平文の行に残らない: {line}'
     t('progress: 表は全体の 1 行・セクションの表・5 列の進行中の表', _render_shape)
 

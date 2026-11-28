@@ -34,6 +34,7 @@ CLOSED_SHOWN = 3  # 担当の行に出す、閉じた task の数（割り振り
 TITLE_WIDTH = 34  # 次のタスクの題の幅（全角 2・半角 1）
 NAME_WIDTH = 30  # セクション名の幅
 FEATURE_TITLE_WIDTH = 22
+SECTION_WIDTH = 22  # 「いま動いている」のセクションの欄の幅（番号は別）
 TASKS_WIDTH = 72
 OWNER_WIDTH = 30
 NOW_WIDTH = 60
@@ -239,7 +240,15 @@ def _ticket(model: dict, n: int) -> dict:
     """行に付ける feature の情報（親の feature が分からない task は番号なし）。"""
     wave, feat = hirai_board.locate(model, n)
     title = one_line((model['by_number'].get(feat) or {}).get('title')) if feat else ''
-    return {'feature': feat, 'feature_title': strip_section_suffix(title, (model['by_number'].get(wave) or {}).get('title') or '')}
+    number, label = section_parts(model['by_number'][wave]) if wave in model['by_number'] else ('', '')
+    return {'feature': feat, 'feature_title': strip_section_suffix(title, (model['by_number'].get(wave) or {}).get('title') or ''),
+            'section_number': number, 'section_label': label}
+
+
+def _short_section(model: dict, n: int) -> str:
+    """人ごとの題つきの行に付けるセクションの短い形（番号。番号の無いセクションは名前を 16 桁まで）。"""
+    t = _ticket(model, n)
+    return t['section_number'] or clip_width(t['section_label'], 16)
 
 
 def task_state(task: dict, stuck: str) -> str:
@@ -305,7 +314,7 @@ def _groups(entries: list, order: tuple, state_key: str = 'state') -> list[dict]
         picked = sorted((e for e in entries if e[state_key] == state), key=_task_key)
         if picked:
             out.append({'state': state, 'count': len(picked),
-                        'tasks': [{k: e[k] for k in ('number', 'title', 'pr')} for e in picked]})
+                        'tasks': [{k: e[k] for k in ('number', 'title', 'pr', 'section')} for e in picked]})
     return out
 
 
@@ -430,7 +439,7 @@ def build(view: dict, prs: dict, assign: dict, settings: dict, trees: dict | Non
                 continue
             pct, _note, stuck = stage_of(t['number'], ctx)
             entry = {'number': t['number'], 'title': strip_marks(t.get('title')), 'state': task_state(t, stuck),
-                     'pr': pr_part(t['number'], ctx), 'order': t.get('order'),
+                     'pr': pr_part(t['number'], ctx), 'order': t.get('order'), 'section': _short_section(model, t['number']),
                      'mine_state': mine_state(t, has_worker(t['number']))}
             if not logins:
                 free.append(entry)
@@ -529,7 +538,8 @@ def running_rows(model: dict) -> list[dict]:
         if row is None:
             row = index[key] = {'feature': entry.get('feature'), 'feature_title': entry.get('feature_title') or '',
                                 'numbers': [], 'stage': '', 'owner': '', 'owners': [], 'pct': 100, 'stuck': '',
-                                'prs': {}, 'order_of': {}}
+                                'prs': {}, 'order_of': {}, 'dev': side.startswith('dev:'),
+                                'section_number': entry.get('section_number') or '', 'section_label': entry.get('section_label') or ''}
             if 'now' in entry:
                 row['now'] = ''
             rows.append(row)
@@ -572,7 +582,9 @@ def running_rows(model: dict) -> list[dict]:
     for o in model['others']:
         author = plain(o.get('author_name') or o['author'])
         add('dev:' + author, author, o, {o['number']: (o['pct'], o['stuck'])}, {o['number']: o.get('pr')})
-    return rows
+    ranks = {(x.get('number'), x.get('label')): i for i, x in enumerate(model.get('sections') or [])}
+    # 自分の行 → ほかの開発者の行の中で、セクションの順（板の順）。同じセクションの中は今までの並び
+    return sorted(rows, key=lambda r: (r['dev'], ranks.get((r['section_number'], r['section_label']), len(ranks))))
 
 
 def turn_rows(view: dict, prs: dict, tasks: dict) -> list[dict]:
@@ -673,6 +685,15 @@ def _running_lines(model: dict) -> list[str]:
     out = [f'いま動いている {len(rows)}']
     if not rows:
         return out
+    numw = max(disp_width(r.get('section_number') or '') for r in rows)
+    sects = []
+    for i, r in enumerate(rows):
+        key = (r.get('section_number') or '', r.get('section_label') or '', r.get('dev'))
+        same = i > 0 and key == (rows[i - 1].get('section_number') or '', rows[i - 1].get('section_label') or '', rows[i - 1].get('dev'))
+        label = clip_width(r.get('section_label') or '—', SECTION_WIDTH)
+        number = pad(r.get('section_number') or '', numw) + (' ' if numw else '')
+        sects.append('' if same else (number + label if r.get('section_number') else label))  # 番号の無いセクション（ハーネスの改善）は名前だけ左に寄せる
+    sw0 = max(disp_width(x) for x in sects)
     feats = [clip_width(f"F#{r['feature']} {r['feature_title']}" if r['feature'] else 'F#—', FEATURE_TITLE_WIDTH + 8).rstrip() for r in rows]
     tasks = [join_owners(_row_tasks(r), TASKS_WIDTH, '→' if r.get('order_of') else '・') or '—' for r in rows]
     # 止まり（衝突・CI 赤）の行は % を出さず、止まる前の段を括弧で出す（止まっているのに 70% と読めないように）
@@ -681,12 +702,16 @@ def _running_lines(model: dict) -> list[str]:
     fw, tw, sw = (max(disp_width(x) for x in col) for col in (feats, tasks, stages))
     show_now = any(r.get('now') for r in rows)
     ow = max(disp_width(x) for x in owners)
-    for r, f, t, st, o in zip(rows, feats, tasks, stages, owners):
-        line = f' {pad(f, fw)}  {pad(t, tw)}  {pad(st, sw)}  {pad(o, ow) if show_now else o}'
+    for r, sec, f, t, st, o in zip(rows, sects, feats, tasks, stages, owners):
+        line = f' {pad(sec, sw0)}  {pad(f, fw)}  {pad(t, tw)}  {pad(st, sw)}  {pad(o, ow) if show_now else o}'
         if show_now and r.get('now'):
             line += '  ' + clip_width(r['now'], NOW_WIDTH)
         out.append(line.rstrip())
     return out
+
+
+def _section_mark(task: dict) -> str:
+    return f"（{task['section']}）" if task.get('section') else ''
 
 
 def _pr_text(pr) -> str:
@@ -697,7 +722,7 @@ def _group_lines(group: dict, label_width: int) -> list[str]:
     """状態 1 つ分の行。件数が PEOPLE_SHOWN 以内なら 1 件 1 行（題と PR・CI の段つき）。超えるときは番号だけ先頭 3 件と「ほか N」の 1 行。"""
     tasks, label = group['tasks'], pad(group['state'], label_width)
     if len(tasks) <= PEOPLE_SHOWN:
-        return [f"   {label if i == 0 else pad('', label_width)}  #{t['number']} {clip_width(t['title'], PEOPLE_TITLE_WIDTH)}{_pr_text(t.get('pr'))}".rstrip()
+        return [f"   {label if i == 0 else pad('', label_width)}  #{t['number']} {clip_width(t['title'], PEOPLE_TITLE_WIDTH)}{_section_mark(t)}{_pr_text(t.get('pr'))}".rstrip()
                 for i, t in enumerate(tasks)]
     shown = '・'.join(f"#{t['number']}" + (f"（PR #{t['pr']['number']}）" if t.get('pr') else '') for t in tasks[:PEOPLE_SHOWN])
     return [f'   {label}  {shown} ほか {len(tasks) - PEOPLE_SHOWN}']
