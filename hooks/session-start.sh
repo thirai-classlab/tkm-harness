@@ -211,9 +211,9 @@ session_load_context() {
     *) return 0 ;;
   esac
   rc=0
-  out="$(HIRAI_TASK_ROOT="$lroot" run_limited "$LOAD_LIMIT_SEC" "$task" load --cached)" || rc=$?
+  out="$(HIRAI_TASK_ROOT="$lroot" run_limited "$LOAD_LIMIT_SEC" "$task" load --cached --summary)" || rc=$?
   case "$rc" in
-    0) printf '%s\n%s\n' "[harness] 進みの表（\`hirai-task load --cached\`。GitHub は叩いていません）" "$out" ;;
+    0) printf '%s\n%s\n' "[harness] 進みの表のサマリー（\`hirai-task load --cached --summary\`。GitHub は叩いていません。作業中の詳細は \`hirai-task load --detail\`）" "$out" ;;
     3) printf '%s\n' "[harness] 進みの表の控えがありません（\`hirai-task load\` で作る）" ;;
     124) printf '%s\n' "[harness] 進みの表: ${LOAD_LIMIT_SEC} 秒で出せなかったので入れていません（\`hirai-task load\` で出せる）" ;;
     *) printf '%s\n' "[harness] 進みの表を出せませんでした（\`hirai-task load --cached\` が exit ${rc}。\`hirai-task load\` で出す）" ;;

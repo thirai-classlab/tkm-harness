@@ -2,7 +2,7 @@
 # PostToolUse(Bash) の hook。コーディネーターの会話にだけ、次の 2 つを足す（どちらか 1 回に JSON は 1 つ。両方に当たれば表のほう）。
 #  1. 振り出し（orca orchestration worker-start・orca worktree set --issue・hirai-task / gh-task.sh の assign・start）か
 #     完了（hirai-task / gh-task.sh の done・after-merge・gh pr merge）のあと
-#     （区切った各部分を語に分け、コマンドの位置の語で決める。引用の中の文・閉じない引用では出ない）: `hirai-task load --cached --changed` の表を、
+#     （区切った各部分を語に分け、コマンドの位置の語で決める。引用の中の文・閉じない引用では出ない）: `hirai-task load --cached --changed --detail`（作業中の詳細だけ。頭に全体の 1 行を `--summary` から添える）の表を、
 #     段・担当・順番が前回に出した表から動いたときだけ、systemMessage（人の画面に出る。F7）と additionalContext（AI に入る。F8）の両方に出す。
 #     動いていなければ（load が exit 3）1 バイトも出さない。assign・start・done が自分の出力に表を出したあと（前回の控えを書き換えている）も
 #     同じ表を重ねない。会話の始まり（session-start.sh）と手で打つ `hirai-task load` は、動いたかを問わず全部出す。
@@ -43,12 +43,17 @@ if kind == "notice":
     emit("担当からの知らせを受けました。`hirai-task load --changed` を打ち、出力があればそのまま貼ります（段・担当・順番が動いていなければ何も出ません）。")
     sys.exit(0)
 try:
-    r = subprocess.run([task, "load", "--cached", "--changed"], capture_output=True, text=True, timeout=8)
+    r = subprocess.run([task, "load", "--cached", "--changed", "--detail"], capture_output=True, text=True, timeout=8)
 except Exception:
     sys.exit(0)
 table = r.stdout.strip()
 if r.returncode != 0 or not table:
     sys.exit(0)
+try:  # 作業中の詳細だけを出し、頭に全体の 1 行だけ添える（サマリーは会話の最初と手で打つ load で出る）
+    first = next((x for x in subprocess.run([task, "load", "--cached", "--summary"], capture_output=True, text=True, timeout=2).stdout.splitlines() if x.startswith("全体 ")), "")
+except Exception:
+    first = ""
+table = first + "\n\n" + table if first else table
 head = "この表は人の画面にも出ています（hook）。同じ表を貼り直さず、必要なら要点だけ述べます。\n"
 emit(cut(head + table), cut(table))
 ' "$kind" "$task" 2>/dev/null || true

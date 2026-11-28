@@ -919,6 +919,23 @@ def make_console_gh(calls: list, *, mode: str = 'ok', blockers: dict | None = No
     return fake_run_gh
 
 
+def _detail_rows(out: str) -> tuple[list[str], list[tuple[str, str]]]:
+    """作業中の詳細の「いま動いているもの」の行。(自分の担当の行, [(ほかの開発者の名前, 行)])。小見出し（セクション・人の名前）の下の字下げの行。"""
+    own, dev, mode, owner = [], [], '', ''
+    for x in out.splitlines():
+        if x.startswith('自分の担当 '):
+            mode = 'own'
+        elif x.startswith('ほかの開発者 '):
+            mode = 'dev'
+        elif not x.startswith(' '):
+            mode = ''
+        elif x.startswith('    ') and mode and 'F#' in x:
+            (own.append(x) if mode == 'own' else dev.append((owner, x)))
+        elif mode == 'dev' and not x.startswith('    '):
+            owner = x.strip()
+    return own, dev
+
+
 def _run_main(argv: list[str]) -> tuple[int, str]:
     """main を _entry と同じ exit code の決め方で走らせ、(exit code, 標準出力) を返す。"""
     out = io.StringIO()
@@ -1405,7 +1422,7 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert [o['number'] for o in m2['others']] == [49], f'task でない・載っていない・閉じたものを出した: {m2["others"]}'
             out = load.render(m)
             assert '担当の居ないもの（進行中・レビュー中）: #47、#52' in out, out
-            assert any(x.startswith(' ') and re.search(r'#49\b', x) and 'other-dev' in x for x in out.splitlines()), 'ほかの開発者の PR の task が いま動いている に出ない'
+            assert any(re.search(r'#49\b', l) and o == 'other-dev' for o, l in _detail_rows(out)[1]), 'ほかの開発者の PR の task が いま動いている に出ない'
             assert 'ほかの開発者の PR:' not in out, out
         t('load: 担当の居ない 進行中 と、ほかの開発者の PR を出す', _owner_missing_and_others)
 
@@ -1426,14 +1443,14 @@ def _load_checks(t, tmp_dir: str) -> None:
             modes.update(modes_set)
             rc, out = _run_main(['load'])
             assert rc == 0, out
-            assert 'ベータ 12/15 まで残り 2 件' in out.splitlines()[0], out.splitlines()[0]
+            assert 'ベータ 12/15 まで残り 2 件' in out.splitlines()[1], out.splitlines()[1]
             fresh(fail_search=True)
             modes.update(modes_set)
             rc, out = _run_main(['load'])
-            assert rc == 0 and 'ベータ 12/15 の件数は引けませんでした' in out.splitlines()[0], out.splitlines()[0]
+            assert rc == 0 and 'ベータ 12/15 の件数は引けませんでした' in out.splitlines()[1], out.splitlines()[1]
             fresh()
             rc, out = _run_main(['load'])
-            assert '期限' not in out.splitlines()[0] and not any('search/issues' in c for c in calls), '設定が無いのに期限の行か検索が出た'
+            assert '期限' not in out.splitlines()[1] and not any('search/issues' in c for c in calls), '設定が無いのに期限の行か検索が出た'
             fresh()
             modes.update({'load_deadline': '12/15'})
             rc, out = _run_main(['load'])
@@ -1472,12 +1489,13 @@ def _load_checks(t, tmp_dir: str) -> None:
         def _table_shape() -> None:
             out = load.render(model_of())
             lines = out.splitlines()
-            assert lines[0] == '全体 2/15（13%）  保留 1 を除くと 14%', lines[0]
-            assert '|' not in out and '---' not in out and '**' not in out and '期限' not in lines[0], f'Markdown の表の記号が残った: {out}'
-            assert lines[1] == '残り 13: 進行中 4・レビュー中 5・着手可 3・保留 1', lines[1]   # 合計は 全体 − 完了
-            assert lines[3].split() == ['セクション', '完了', '次のタスク', '誰の番', '担当'], lines[3]
-            assert sum(int(x) for x in re.findall(r'(\d+)(?:・|$)', lines[1].split(':')[1])) == 13
-            sec = [x for x in lines if ('営業の登録' in x or '土台' in x) and 'F#' not in x]
+            assert lines[1] == '全体 2/15（13%）  保留 1 を除くと 14%', lines[1]
+            assert '|' not in out and '---' not in out and '**' not in out and '期限' not in lines[1], f'Markdown の表の記号が残った: {out}'
+            assert lines[2] == '残り 13: 進行中 4・レビュー中 5・着手可 3・保留 1', lines[2]   # 合計は 全体 − 完了
+            assert lines[4].split() == ['セクション', '完了', '次のタスク', '誰の番', '担当'], lines[4]
+            assert sum(int(x) for x in re.findall(r'(\d+)(?:・|$)', lines[2].split(':')[1])) == 13
+            summary_lines = lines[:next(i for i, x in enumerate(lines) if x.startswith('━━ 作業中の詳細'))]
+            sec = [x for x in summary_lines if '営業の登録' in x or '土台' in x]
             assert re.search(r'1/3\s+33%\s', sec[0]) and re.search(r'1/12\s+8%\s', sec[1]), sec   # 件数のあとに %（pct_of）
             assert len(sec) == 2 and '1/3' in sec[0] and '#50' in sec[0] and '［着手可］' in sec[0], sec
             assert '1/12' in sec[1] and '#40' in sec[1] and '［着手可］' in sec[1], sec  # 着手順 1.0 が 2 件（#40・#43）なら番号の若い #40
@@ -1492,37 +1510,31 @@ def _load_checks(t, tmp_dir: str) -> None:
         def _running_and_turn() -> None:
             out = load.render(model_of())
             lines = out.splitlines()
-            head = next(i for i, x in enumerate(lines) if x.startswith('いま動いている '))
-            body = []
-            for x in lines[head + 1:]:
-                if not x.startswith(' '):
-                    break
-                body.append(x)
+            own, dev = _detail_rows(out)
             def row(n):
-                return next(x for x in body if re.search(rf'#{n}\b', x))
+                return next(x for x in own + [l for _, l in dev] if re.search(rf'#{n}\b', x))
             assert row(43) == row(44) == row(40) and 'F#20 F2' in row(43), '自分の feature が同じ task は 1 行にまとめる'
-            for n in (40, 41, 42, 43, 44, 45, 46):
-                assert re.search(rf'#{n}\b', row(43)), (n, row(43))
+            mm = model_of()
+            r20 = next(r for r in mm['running'] if r['feature'] == 20 and not r['dev'])
+            assert r20['numbers'] == [40, 41, 42, 43, 44, 45, 46], r20['numbers']   # 幅を超えた分は画面では「ほか N」になる
             assert 'CI 赤' in row(43) and '乙・甲' in row(43) and 'other-dev' not in row(43) and not re.search(r'#49\b', row(43)), f'止まりを優先・担当は「・」でつなぐ・ほかの開発者は別の行: {row(43)}'
-            assert row(49) == row(51) and 'F#20 F2' in row(49) and 'other-dev' in row(49) and '乙' not in row(49) and '着手' in row(49), f'ほかの開発者は別の行・段は task 自身の段: {row(49)}'
+            assert row(49) == row(51) and 'F#20 F2' in row(49) and '乙' not in row(49) and '着手' in row(49) and [o for o, l in dev if l == row(49)] == ['other-dev'], f'ほかの開発者は別の行（人の名前が小見出し）・段は task 自身の段: {row(49)}'
             assert 'F#10 F1' in row(50) and '未着手 0%' in row(50), row(50)
-            # セクションの欄（行の頭・番号つきの短い形）。自分の行 → ほかの開発者の行の中で、セクションの順
-            assert re.match(r' 1 土台\s+F#10 F1', row(50)) and re.match(r' 2 営業の登録\s+F#20 F2', row(43)), (row(50), row(43))
-            assert re.match(r' 2 営業の登録\s+F#20 F2', row(49)), f'ほかの開発者の行は自分の行と続いても欄を空けない: {row(49)}'
-            assert [int(re.search(r'F#\d+ .*?\s{2}#(\d+)', x).group(1)) for x in body if re.search(r'#(40|50|49)\b', x)] == [50, 40, 49], body
+            # セクションは独立した小見出し（欄を横に持たない）。自分の行 → ほかの開発者の行の中で、セクションの順
+            assert lines.index(' 1 土台') < lines.index(' 2 営業の登録') < lines.index(' other-dev'), lines
+            assert own[0].startswith('    F#10 F1') and own[1].startswith('    F#20 F2') and re.match(r'    2 +営業の登録 +F#20 F2', next(l for o, l in dev)), (own, dev)
             sec_rows = load.render({**model_of(), 'running': [
                 {'feature': 1, 'feature_title': 'a', 'numbers': [1], 'stage': '着手', 'owner': 'x', 'owners': ['x'], 'pct': 20, 'stuck': '', 'section_number': '13', 'section_label': '本番環境の構築'},
                 {'feature': 2, 'feature_title': 'b', 'numbers': [2], 'stage': '着手', 'owner': 'x', 'owners': ['x'], 'pct': 20, 'stuck': '', 'section_number': '13', 'section_label': '本番環境の構築'},
                 {'feature': 3, 'feature_title': 'c', 'numbers': [3], 'stage': '着手', 'owner': 'x', 'owners': ['x'], 'pct': 20, 'stuck': '', 'section_number': '2', 'section_label': '開発環境の構築'},
                 {'feature': 4, 'feature_title': 'd', 'numbers': [4], 'stage': '着手', 'owner': 'x', 'owners': ['x'], 'pct': 20, 'stuck': '', 'section_number': '', 'section_label': 'ハーネスの改善'}]}).splitlines()
-            at = next(i for i, x in enumerate(sec_rows) if x.startswith('いま動いている'))
-            got = [x[:x.index('F#')].rstrip() for x in sec_rows[at + 1:at + 5]]
-            assert got == [' 13 本番環境の構築', '', ' 2  開発環境の構築', ' ハーネスの改善'], got
-            assert len({load.disp_width(x[:x.index('F#')]) for x in sec_rows[at + 1:at + 5]}) == 1, '題の桁がそろっていない'
+            at = next(i for i, x in enumerate(sec_rows) if x.startswith('自分の担当 '))
+            got = [('    ' + x.split()[0]) if x.startswith('    ') else x for x in sec_rows[at + 1:at + 8]]
+            assert got == [' 13 本番環境の構築', '    F#1', '    F#2', ' 2  開発環境の構築', '    F#3', ' ハーネスの改善', '    F#4'], got
             mj = model_of()
             assert all('section_number' in r and 'section_label' in r for r in mj['running']), mj['running']
             assert {(r['feature'], r['section_number'], r['section_label']) for r in mj['running']} >= {(20, '2', '営業の登録'), (10, '1', '土台')}
-            assert 'CI 赤（ready）' in row(43) and '60%' not in row(43) and '#40→#43（PR #143）→#41→#44（PR #144）→#42（PR #142）→#45（PR #145）→#46' in row(43), f'止まりの語と段の %・控えの順番の「→」・PR の番号: {row(43)}'
+            assert 'CI 赤（ready）' in row(43) and '60%' not in row(43) and '#40→#43（PR #143）→#41→' in row(43) and '→'.join(load._row_tasks(r20)) == '#40→#43（PR #143）→#41→#44（PR #144）→#42（PR #142）→#45（PR #145）→#46', f'止まりの語と段の %・控えの順番の「→」・PR の番号: {row(43)}'
             assert '#49（PR #149）・#51' in row(49) and '→' not in row(49) and '着手 20%' in row(49), f'順番が無ければ「・」・ほかの開発者の PR の番号: {row(49)}'
             m_stuck = load.render({**model_of(), 'running': [
                 {'feature': 1, 'feature_title': 'a', 'numbers': [1], 'stage': '衝突', 'owner': 'x', 'owners': ['x'], 'pct': 70, 'stuck': '衝突'},
@@ -1534,8 +1546,8 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert '衝突 70%' not in m_stuck and '衝突 50%' not in m_stuck and 'CI 赤 60%' not in m_stuck, m_stuck
             unit = load._group_lines({'state': 'レビュー中', 'count': 4, 'tasks': [{'number': n, 'title': 't', 'pr': {'number': n + 1000, 'word': 'CI 緑'}} for n in (1, 2, 3, 4)]}, 10)
             assert unit == ['   レビュー中  #1（PR #1001）・#2（PR #1002）・#3（PR #1003） ほか 1'], unit
-            assert lines[head] == f'いま動いている {len(body)}', lines[head]
-            assert len({load.disp_width(x[:x.index('#')]) for x in (row(43), row(50))}) == 1, '左の列の桁がそろっていない'
+            assert f'自分の担当 {len(set(own))}' in lines and f'ほかの開発者 {len(dev)}' in lines, [x for x in lines if x.startswith(('自分の', 'ほかの'))]
+            assert len({load.disp_width(x[:x.index('#')]) for x in own}) == 1, '左の列の桁がそろっていない'
             turn = next(i for i, x in enumerate(lines) if x.startswith('あなたの番 '))
             assert lines[turn + 1].split()[:3] == ['取り込み', 'PR', '#142（Draft・緑）、#145（緑）'] or '取り込み' in lines[turn + 1] and '#142（Draft・緑）' in lines[turn + 1] and '#145（緑）' in lines[turn + 1], lines[turn + 1]
             assert '#143' not in lines[turn + 1] and '#144' not in lines[turn + 1] and '#149' not in lines[turn + 1], '赤・衝突・ほかの人の PR を取り込み待ちに出した'
@@ -1623,8 +1635,8 @@ def _load_checks(t, tmp_dir: str) -> None:
                     for i, r in enumerate(_load_rows())]
             prs = _load_default_prs()
             prs['open'] = [p for p in prs['open'] if p['number'] not in (143, 144)] + [_load_pr(150, [43, 44])]
-            out = load.render(model_of(rows=rows, prs=prs))
-            assert re.search(r'#43・#44\b', out), out
+            mg = model_of(rows=rows, prs=prs)
+            assert any('#43・#44（PR #150）' in load._row_tasks(r) for r in mg['running']), [load._row_tasks(r) for r in mg['running']]
         t('load: 同じ PR の隣り合う task は「#a・#b（PR #n）」にまとめる', _group_same_pr)
 
         def _changed() -> None:
@@ -1638,7 +1650,7 @@ def _load_checks(t, tmp_dir: str) -> None:
             prs['open'].append(_load_pr(145, [45], draft=True))
             gh_task.run_gh = _load_gh(calls, prs=prs)
             rc, out = _run_main(['load', '--changed'])
-            assert rc == 0 and '#45' in out, f'段が動いたのに出ない: {rc} {out!r}'
+            assert rc == 0 and 'PR #145（Draft・緑）' in out, f'段が動いたのに出ない: {rc} {out!r}'
             rc, out = _run_main(['load', '--changed'])
             assert rc == gh_task.LOAD_EXIT_UNCHANGED, '2 回目の --changed が 2 重に出た'
             # 段は同じ 60 のまま、CI が実行中から赤になった（止まった）ら出す
@@ -1650,7 +1662,7 @@ def _load_checks(t, tmp_dir: str) -> None:
             _run_main(['load'])
             gh_task.run_gh = _load_gh(calls, prs=with_checks('FAILURE'))
             rc, out = _run_main(['load', '--changed'])
-            assert rc == 0 and any(re.search(r'#43\b', x) and 'CI 赤' in x for x in out.splitlines()), f'CI が赤になって止まったのに出ない: {rc} {out[-200:]}'
+            assert rc == 0 and 'CI 赤（ready）' in out, f'CI が赤になって止まったのに出ない: {rc} {out[-200:]}'
             gh_task.run_gh = _load_gh(calls, prs=with_checks('FAILURE'))
             rc, out = _run_main(['load', '--changed'])
             assert rc == 3, rc
@@ -2032,7 +2044,7 @@ def _load_checks(t, tmp_dir: str) -> None:
                 assert open(gh_task.LOAD_STATE, encoding='utf-8').read() == before, 'ほかの会話の load が、コーディネーターの前回の控えを書き換えた'
                 gh_task.is_coordinator = lambda: True
                 rc, out = _run_main(['load', '--changed'])
-                assert rc == 0 and '#45' in out, f'担当の load が食って、動いたのに出ない: {rc}'
+                assert rc == 0 and 'PR #145（Draft・緑）' in out, f'担当の load が食って、動いたのに出ない: {rc}'
                 rc, out = _run_main(['load', '--changed'])
                 assert (rc, out) == (3, ''), (rc, out)
                 # 本体の checkout の、コーディネーターでない会話（置き場が共有と同じでも）は、別の名前の file を使う
@@ -2087,9 +2099,10 @@ def _load_checks(t, tmp_dir: str) -> None:
         def _section_names() -> None:
             rows = [dict(r, title='2.5 設計の現在形（層 0〜4）') if r['number'] == 1 else dict(r, title='3. 営業の登録') if r['number'] == 2 else r for r in _load_rows()]
             out = load.render(model_of(rows=rows))
-            sec = [x for x in out.splitlines() if '設計の現在形' in x and 'F#' not in x]
+            top = out.splitlines()[:next(i for i, x in enumerate(out.splitlines()) if x.startswith('━━ 作業中の詳細'))]
+            sec = [x for x in top if '設計の現在形' in x]
             assert len(sec) == 1 and sec[0].startswith(' 2.5 設計の現在形（層 0〜4）'), sec
-            sec = [x for x in out.splitlines() if '営業の登録' in x and 'F#' not in x]
+            sec = [x for x in top if '営業の登録' in x]
             assert len(sec) == 1 and sec[0].startswith(' 3   営業の登録') and '3. 営業' not in out, sec
         t('load: セクションの番号は「N. 」だけ落とす（2.5 などを壊さない）', _section_names)
 
@@ -2521,7 +2534,7 @@ def _load_checks(t, tmp_dir: str) -> None:
             def entries(*rows):
                 gh_task._write_atomic(gh_task.LOAD_OVERLAY, json.dumps({'entries': [{'number': n, 'status': '完了', 'state': 'CLOSED', 'at': at, 'key': key} for n, at, key in rows]}))
                 rc, out = _run_main(['load', '--cached'])
-                return out.splitlines()[0]
+                return out.splitlines()[1]
             key = gh_task._board_key()
             assert '3/15' in entries((45, base + 1, key)), '板より新しい変更を重ねない'
             assert '3/15' in entries((45, base - 60, key)), '取得中の変更（時刻が取得の終わりより前）を重ねない'
@@ -2562,7 +2575,7 @@ def _load_checks(t, tmp_dir: str) -> None:
             out = load.render(model_of(prs=prs))
             line = next((x for x in out.splitlines() if x.startswith('担当の居ないもの')), '')
             assert '#52' not in line and '#47（CI 赤）' in line, f'CI 赤が担当の居ないものの行に出ない／ほかの開発者の PR がある行を出した: {line}'
-            assert any(re.search(r'#52\b', x) and 'other-dev' in x for x in out.splitlines()), out[-300:]
+            assert any(re.search(r'#52\b', l) and o == 'other-dev' for o, l in _detail_rows(out)[1]), out[-300:]
         t('load: 担当の居ない行の CI 赤も「止まっているもの」に出し、ほかの開発者の PR がある行は担当の居ないものから外す', _stray_stuck_and_dedup)
 
         def _state_and_errors_after() -> None:
@@ -2692,17 +2705,17 @@ def _load_checks(t, tmp_dir: str) -> None:
                     os.environ['TKM_HARNESS_PEOPLE'] = saved_people
             lines = out.splitlines()
             # 2: 次のタスクの行の末尾に担当者の列（無ければ —・複数なら ・）。桁は見出しとそろう
-            assert lines[3].split() == ['セクション', '完了', '次のタスク', '誰の番', '担当'], lines[3]
-            sec = {x.split()[1]: x for x in lines[4:6]}
+            assert lines[4].split() == ['セクション', '完了', '次のタスク', '誰の番', '担当'], lines[4]
+            sec = {x.split()[1]: x for x in lines[5:7]}
             assert re.search(r'#50\s.*［着手可］\s+川嶋・平井$', sec['土台']), sec['土台']
             assert re.search(r'#40\s.*［着手可］\s+川嶋$', sec['営業の登録']), sec['営業の登録']
             for x in sec.values():
-                assert load.disp_width(x[:x.index('［')]) == load.disp_width(lines[3][:lines[3].index('誰の番')]), x
+                assert load.disp_width(x[:x.index('［')]) == load.disp_width(lines[4][:lines[4].index('誰の番')]), x
             assert len({load.disp_width(x[:x.index('川嶋')]) for x in sec.values()}) == 1, '担当の列の先頭がそろう（複数名も同じ列から）'
-            assert load.disp_width(lines[3][:lines[3].index('担当')]) == load.disp_width(sec['土台'][:sec['土台'].index('川嶋')]), '担当の見出しと名前の桁'
+            assert load.disp_width(lines[4][:lines[4].index('担当')]) == load.disp_width(sec['土台'][:sec['土台'].index('川嶋')]), '担当の見出しと名前の桁'
             # 1: 人ごとの段は いま動いている のあと・あなたの番 の前。他の人 → 自分 → 担当なし
             head = next(i for i, x in enumerate(lines) if x == '人ごと（開いている task）')
-            assert next(i for i, x in enumerate(lines) if x.startswith('いま動いている ')) < head < next(i for i, x in enumerate(lines) if x.startswith('あなたの番 '))
+            assert next(i for i, x in enumerate(lines) if x.startswith('ほかの開発者 ')) < head and next(i for i, x in enumerate(lines) if x.startswith('あなたの番 ')) < head, '人ごとは作業中の詳細の中（あなたの番はサマリー）'
             block = []
             for x in lines[head + 1:]:
                 if not x.startswith(' '):
@@ -2726,11 +2739,10 @@ def _load_checks(t, tmp_dir: str) -> None:
                 '着手可 #50・#75・#76 ほか 3', '判断待ち #85 自分の判断（2）'], mine
             assert re.search(r'進行中\s+#51 ', text) and 'other-dev' not in text, '表示名に直らない・ほかの人の task が出ない'
             # 5: いま動いている のほかの開発者の行の右端も表示名
-            own51 = [x for x in lines if x.startswith(' ') and re.search(r'#51\b', x) and 'F#' in x]
-            assert own51 and own51[0].rstrip().endswith('外部') and '丙' not in own51[0], f'ほかの人だけが担当の task を自分の作業ツリーの行に出した: {own51}'
+            own_rows, dev_pairs = _detail_rows(out)
+            assert not any(re.search(r'#51\b', x) for x in own_rows) and any(o == '外部' and re.search(r'#51\b', l) for o, l in dev_pairs) and '丙' not in out, f'ほかの人だけが担当の task を自分の作業ツリーの行に出した: {own_rows}'
             assert any(p['other'] and p['owner'] == '外部' and 51 in [x['number'] for x in p['tasks']] for p in m['people']), m['people']
-            dev_rows = [x for x in lines if x.startswith(' ') and re.search(r'#49\b', x)]
-            assert dev_rows and dev_rows[0].rstrip().endswith('外部') and 'other-dev' not in dev_rows[0], dev_rows
+            assert any(o == '外部' and re.search(r'#49\b', l) for o, l in dev_pairs) and 'other-dev' not in out, dev_pairs
             # --json: 鍵は足すだけ
             assert m['assignees_known'] is True and m['me'] == 'me' and m['unassigned']['count'] == 12, (m['assignees_known'], m['unassigned'])
             assert [p['name'] for p in m['by_assignee']] == ['川嶋', '外部', '平井'] and m['by_assignee'][2]['me'] is True and m['by_assignee'][2]['count'] == 10
@@ -2740,6 +2752,44 @@ def _load_checks(t, tmp_dir: str) -> None:
             out2 = load.render(model_of(rows=rows, prs=prs))
             assert ' kawa 6' in out2 and ' other-dev 1' in out2 and ' me 10' in out2 and 'kawa・me' in out2, out2
         t('load: 担当者の列・人ごとの段（状態の並び・PR と CI の段・先頭 3 件と ほか N・自分は AI の担当と人の作業・担当なしは数）・名前の対応表', _assignee_column_and_people)
+
+        def _split_summary_detail() -> None:
+            fresh()
+            m = model_of()
+            out = load.render(m)
+            lines = out.splitlines()
+            h1 = next(i for i, x in enumerate(lines) if x.startswith('━━ サマリー（全体の進み）'))
+            h2 = next(i for i, x in enumerate(lines) if x.startswith('━━ 作業中の詳細（いま動いているもの）'))
+            assert h1 < h2 and lines[h2 - 1] == '' and lines[h2 - 2] == '' and lines[h2 - 3] != '', 'かたまりの間は空行 2 つ'
+            summary, detail = '\n'.join(lines[h1:h2]), '\n'.join(lines[h2:])
+            assert '全体 ' in summary and 'セクション' in summary and 'あなたの番' in summary and '残り ' in summary, summary
+            assert 'いま動いている' not in summary and '人ごと' not in summary and '自分の担当' not in summary, summary
+            assert '自分の担当 ' in detail and '人ごと（開いている task）' in detail and 'セクション  ' not in detail and 'あなたの番' not in detail, detail
+            # 小見出し: セクションは独立した行・その下に feature を字下げで。セクションの欄を横に持たない
+            sub = [i for i, x in enumerate(lines) if x == ' 2 営業の登録']
+            assert len(sub) >= 1 and lines[sub[0] + 1].startswith('    F#20 F2'), lines[h2:h2 + 12]
+            assert not any(re.match(r' \d+ +\S+ +F#', x) for x in lines), '行の頭にセクションを持つ行が残った'
+            assert any(re.match(r'ほかの開発者 \d+$', x) for x in lines) and ' other-dev' in lines, lines[h2:]
+            dev_at = lines.index(' other-dev')
+            assert re.match(r'    2 +営業の登録 +F#20 F2', lines[dev_at + 1]) and re.search(r'#49（PR #149）', lines[dev_at + 1]), lines[dev_at + 1]
+            # 取り込みは先頭 3 本 + ほか N で 1 行
+            many = load.render({**m, 'turn': [{'kind': '取り込み', 'prs': [{'number': 100 + i, 'draft': False} for i in range(8)], 'numbers': []}]})
+            assert ' 取り込み  PR #100（緑）、PR #101（緑）、PR #102（緑） ほか 5' in many.splitlines(), many
+            # どの行も幅 120 桁以内
+            for text in (out, many, load.render(m, part='summary'), load.render(m, part='detail')):
+                assert max(load.disp_width(x) for x in text.splitlines()) <= 120, [x for x in text.splitlines() if load.disp_width(x) > 120]
+            # --summary / --detail
+            s_only, d_only = load.render(m, part='summary'), load.render(m, part='detail')
+            assert 'セクション' in s_only and '作業中の詳細' not in s_only and '━━ サマリー' in s_only
+            assert '作業中の詳細' in d_only and '━━ サマリー' not in d_only and 'セクション  ' not in d_only
+            rc, cli_s = _run_main(['load', '--summary'])
+            rc2, cli_d = _run_main(['load', '--detail', '--cached'])
+            assert rc == 0 and rc2 == 0 and '━━ サマリー' in cli_s and '作業中の詳細' not in cli_s and '━━ 作業中の詳細' in cli_d and 'サマリー' not in cli_d, (cli_s, cli_d)
+            rc, out3 = _run_main(['load', '--summary', '--detail'])
+            assert rc == 2, (rc, out3)
+            rc, js = _run_main(['load', '--cached', '--json', '--detail'])
+            assert rc == 0 and 'sections' in json.loads(js) and 'running' in json.loads(js)
+        t('load: サマリーと作業中の詳細に分け（見出し・空行 2 つ・小見出し・取り込みは 3 本 + ほか N）、どの行も幅 120 以内・--summary / --detail で出し分ける', _split_summary_detail)
 
         def _people_map_parse() -> None:
             assert load.parse_people('a=川嶋,B = 平井 ,x,=y,z=,,') == {'a': '川嶋', 'b': '平井'}, load.parse_people('a=川嶋,B = 平井 ,x,=y,z=,,')
@@ -3354,11 +3404,13 @@ def _progress_checks(t, tmp_dir: str) -> None:
 
     def _render_shape() -> None:
         out = hp.render(load, model())
-        assert out.startswith('全体 0/12（0%）'), out.splitlines()[0]
-        assert '|' not in out and '---' not in out and 'セクション' in out and 'いま動いている ' in out, out
-        line = next(x for x in out.split('いま動いている')[1].splitlines() if re.search(r'#201\b', x))
-        assert re.match(r' 1 土台\s+F#2 機能', line), f'board --progress の いま動いている にもセクションの欄: {line}'
-        assert 'CI の結果待ち' in line, f'いまやっていること が 平文の行に残らない: {line}'
+        assert '全体 0/12（0%）' in out.splitlines()[1], out.splitlines()[0]
+        assert '|' not in out and '---' not in out and 'セクション' in out and '作業中の詳細' in out, out
+        lines = out.splitlines()
+        at = next(i for i, x in enumerate(lines) if re.search(r'#201\b', x) and 'F#' in x)
+        assert lines[at].startswith('    F#2 機能') and ' 1 土台' in lines[:at], f'board --progress も小見出しの下に feature の行: {lines[at]}'
+        assert 'CI の結果待ち' in lines[at + 1] and lines[at + 1].startswith('        '), f'いまやっていること が次の行に残らない: {lines[at + 1]}'
+        assert max(load.disp_width(x) for x in lines) <= 120, [x for x in lines if load.disp_width(x) > 120]
     t('progress: 表は全体の 1 行・セクションの表・5 列の進行中の表', _render_shape)
 
     def _fallback() -> None:
