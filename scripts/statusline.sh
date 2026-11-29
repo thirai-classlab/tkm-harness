@@ -7,6 +7,11 @@
 # 2 行目の設定リンクは**常時**出す。お知らせはその後ろに最大 1 件だけ (優先: 更新あり >
 # context 使用率が閾値以上)。どちらでもなければお知らせは出さず、リンクだけが残る。
 # HC_STATUSLINE_NOTICE=off でお知らせを止める (リンクは残る)。
+# GitHub の形 (tasks: github-project) で導入の残りがあるときは、お知らせとは別に「導入 残り N: 項目 → /tkm-harness:onboard」を
+# 2 行目の末尾に足す (控えを読むだけ。残りが無ければ出さない。HC_STATUSLINE_NOTICE=off で一緒に止まる)。
+# notify が orca のときは、受けた JSON をそのまま Orca の画面下の道具 (~/.orca/agent-hooks/claude-statusline.sh) にも渡す
+# (Claude Code が使う statusLine は 1 つだけで、プロジェクトの設定がユーザーの設定を隠すため。背景で・出力を捨てて・
+# この表示と exit code に影響しない)。
 # stdin は Claude Code の session JSON。jq 不在 / JSON 破損 / 台帳不在 / git 外でも
 # 必ず 2 行返して exit 0 (fail-open)。NO_COLOR が非空なら色を落とす。
 #
@@ -56,6 +61,16 @@ pct() {  # 使用率を整数 % + 色に。非数は "—"。0-100 に clamp。
 opened="$root"   # 開いた dir (台帳は「開いた dir → root」の順で引く)
 if command -v harness_root >/dev/null 2>&1; then
   root="$(harness_root "$root")"
+fi
+
+# notify: orca のとき、同じ JSON を Orca の道具へ渡す。Claude Code は statusLine を 1 つしか使わず、プロジェクトの設定がユーザーの
+# 設定を隠すので、ここで渡さないと Orca に使用量が届かない。背景 + 出力は全部捨てる (標準出力を引き継ぐと、Claude Code が閉じるのを待つ)。
+# notify: off・道具が無い・実行できないときは何もしない。失敗してもこの表示と exit code は変わらない。
+orca_statusline="${HOME:-}/.orca/agent-hooks/claude-statusline.sh"
+# 安い検査を先にする (道具が無い人は、notify を読む python3 を起こさない)
+if [ -n "${HOME:-}" ] && [ -f "$orca_statusline" ] && [ -x "$orca_statusline" ] \
+  && command -v harness_notify >/dev/null 2>&1 && [ "$(harness_notify "$root" 2>/dev/null || true)" = "orca" ]; then
+  { printf '%s' "$input" | "$orca_statusline"; } >/dev/null 2>&1 &
 fi
 
 model="$(jqf '.model.display_name')"; [ -n "$model" ] || model="Claude"
@@ -155,6 +170,14 @@ if [ "${HC_STATUSLINE_NOTICE:-on}" != "off" ]; then
   fi
 fi
 
+# --- 導入の残り (2 行目の末尾): GitHub の形のときだけ。控えを読むだけ (gh を呼ばない)。残りが無い・控えが無いなら出さない ---
+onboard=""
+if [ "$tasks_form" = "github-project" ] && [ "${HC_STATUSLINE_NOTICE:-on}" != "off" ] \
+  && command -v harness_onboard_remaining >/dev/null 2>&1; then
+  onboard_left="$(harness_onboard_remaining "$root" 2>/dev/null || true)"
+  [ -n "$onboard_left" ] && onboard="導入 残り ${onboard_left} → /tkm-harness:onboard"
+fi
+
 # 1 行目 = いまの状態 (モデル名 / 残り容量 / 進め方 / ブランチ / やること)
 line1="${DIM}${model}${R}${SEP}$(lbl ctx) ${ctx} ${DIM}・${R}$(lbl 5h) ${h5} ${DIM}・${R}$(lbl 7d) ${d7}"
 line1="${line1}${SEP}$(lbl 'mode:') ${mode_col}${mode_label}${R}"
@@ -164,6 +187,7 @@ line1="${line1}${SEP}$(lbl "$todo_label") ${DIM}${todo}${R}"
 # 2 行目 = 次にできる操作。設定リンクは常時、お知らせはその後ろに 1 件だけ。
 line2="${LNK}設定を確認・変更 → /tkm-harness:config${R}"
 [ -n "$notice" ] && line2="${line2}    ${YEL}${notice}${R}"
+[ -n "$onboard" ] && line2="${line2}    ${YEL}${onboard}${R}"
 
 printf '%s\n%s\n' "$line1" "$line2"
 exit 0

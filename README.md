@@ -46,6 +46,8 @@ Claude Code で次の 2 行を順に実行します。
 | **User** | このパソコンで開くすべてのプロジェクト、自分だけ | ホームの `~/.claude/settings.json` | 配られない |
 | **Project** | いま開いているプロジェクトを触る人全員 | そのフォルダの `.claude/settings.json` | **配られる**（このファイルを commit すると全員に効く。ただし commit は有効にするだけで入れません。入れる操作は人ごとに要ります → 下の「hirai-lite から移る」） |
 
+> **Orca の worktree で並行に進める・GitHub Project でやることを管理するリポは、Project を選びます。** Local の記録は入れたフォルダだけに効き、別の場所に作る worktree では読み込まれません。Project なら `.claude/settings.json` の `enabledPlugins` を commit でき、worktree も同じ設定でプラグインを読み込みます。導入の手順は `/tkm-harness:onboard` が順に案内します（下の「GitHub Project で使うリポの導入」）。
+
 **Local をおすすめする理由**は 3 つです。
 
 - **自分の作業だけに効く。** 合わない・重いと感じたら、自分の側だけで止められます。
@@ -62,7 +64,7 @@ Claude Code で次の 2 行を順に実行します。
 
 | 表示 | 中身 |
 |---|---|
-| コマンド 14 個 + スキル 3 個（画面では合わせて **Skills**） | `/tkm-harness:init` `/tkm-harness:commit` `/tkm-harness:start-task` など、こちらから呼び出して使う操作 14 個と、AI が必要なときに自分で読む手引き 3 個（`grilling` / `context-engineering` / `github-project`）。GitHub Project 用の `/tkm-harness:board`・`:project-setup` と skill `github-project`（タスク管理の機能）もここに入っている |
+| コマンド 15 個 + スキル 3 個（画面では合わせて **Skills**） | `/tkm-harness:init` `/tkm-harness:commit` `/tkm-harness:start-task` など、こちらから呼び出して使う操作 15 個と、AI が必要なときに自分で読む手引き 3 個（`grilling` / `context-engineering` / `github-project`）。GitHub Project 用の `/tkm-harness:board`・`:project-setup`・`:onboard` と skill `github-project`（タスク管理の機能）もここに入っている |
 | エージェント 1 個（**Agents**） | テストを先に書く進め方の担当（`tdd-guide`）。v2.7.0 でレビューの agent 2 個は外した（正しさは組み込みの `/code-review`。脆弱性は観点を指示した reviewer と、利用者が打つ `/security-review`。詳しくは「同梱しているエージェント」） |
 | 自動処理 6 本 | セッション開始時の表示（版と効いている設定を含む）、容量が増えたときの警告、`loop`（自動で進む）のときの進め方の再掲、`worktree: block` のときだけ働く編集前の確認（`worktree-guard.sh`。既定の `off` では何もしない）、`notify: orca` のときだけ働く「権限の確認で止まっています」の知らせ（`notify-attention.sh`。判断は変えない）、コーディネーターの会話だけで働く PostToolUse（`coordinator-load.sh`。振り出しと完了のあとに進みの表を人の画面にも出し、担当からの知らせの 1 行を足す。止めない） |
 | 外部ツール接続 2 個（**MCP servers**） | コードを検索する `serena` と、ライブラリの公式ドキュメントを取ってくる `context7` |
@@ -144,7 +146,7 @@ Claude Code で次の 2 行を順に実行します。
 | project（GitHub Project の番号） | `TKM_HARNESS_PROJECT` | 正の整数 | 無し（リポに紐づいた Project を探す） | `settings.json` |
 | repo（owner/リポ） | `TKM_HARNESS_REPO` | `<owner>/<name>` | `git remote get-url origin` | `settings.json` |
 | 進みの表の期限と本線 | `TKM_HARNESS_LOAD_DEADLINE`・`_LOAD_DEADLINE_LABEL`・`_LOAD_MAINLINE`・`_LOAD_MAINLINE_LABEL` | 期限は `YYYY-MM-DD` | 空 | `settings.json`（手で書く） |
-| 進みの表の名前の対応表 | `TKM_HARNESS_PEOPLE` | `GitHub の名前=表示名,…`（例 `skawashimaclasslab-ai=川嶋,thirai-classlab=平井`） | 空（GitHub の名前のまま） | `settings.json`（手で書く） |
+| 進みの表の名前の対応表 | `TKM_HARNESS_PEOPLE` | `GitHub の名前=表示名,…`（例 `example-dev-a=佐藤,example-dev-b=鈴木`） | 空（GitHub の名前のまま） | `settings.json`（手で書く） |
 | 前夜の CI | `TKM_HARNESS_NIGHTLY_CI` | workflow のファイル名 | 空 | `settings.json`（手で書く） |
 
 **効く順（上が先）**: ① シェルの一時の上書き（`HC_MODE`・`HC_AUTO_SYNC`・`HC_TASKS`・`HC_WORKTREE`・`HC_NOTIFY`・`HIRAI_TASK_PROJECT`・`HIRAI_TASK_REPO`） → ② 環境変数 `TKM_HARNESS_<項目>`（Claude Code の中では `settings.local.json` > `settings.json` の `env` が重なって届きます） → ③ settings の file の `env`（本体の checkout の `settings.local.json` → toplevel の `settings.local.json` → toplevel の `settings.json` → `~/.claude/settings.json`。Claude Code の外の端末・CI と、②が空のときに読みます） → ④ `.claude/mode.yml` の `<項目>:`（移行用の予備） → ⑤ 既定。保存すると同じ会話の次の Bash・hook から新しい値が効きます（消したときだけ、開き直すまで古い値が残ります）。
@@ -190,6 +192,8 @@ Claude Code で次の 2 行を順に実行します。
 | `bin/hirai-task` | リポに紐づいた GitHub Project のタスクを読み書きする 1 本の道具（ready・start・new・board・card・setup・line ほか）。Claude Code がプラグインの `bin/` を PATH に入れる |
 | `commands/board.md` | `/tkm-harness:board` 全体像と、どこで何件止まっているか |
 | `commands/project-setup.md` | `/tkm-harness:project-setup` Project の作成・紐づけ・項目・ビューの立ち上げ（既定は計画だけ。`--apply` で書く） |
+| `commands/onboard.md` | `/tkm-harness:onboard` このリポを GitHub Project の形で使いはじめる手順の案内（範囲・2.x からの移行・env・Project・画面の設定・worktree: block・2.x の uninstall・画面下の表示を調べて 済 / 残り で出し、残りを上から進める。何度打っても済は飛ばす） |
+| `bin/hirai-task onboarding` | 自動化の On/Off が目標（On 5 本・Off 6 本）と合うか・階層表示が済んだかを 済 / 残り で出す。控えは 24 時間。`--refresh` で取り直し、`--confirm hierarchy` で階層表示を済と控える。`ready` は食い違いがあるとき末尾に 1 行足す（読めなければ黙って飛ばす。`HIRAI_TASK_ONBOARD_CHECK=off` で止める）。画面下の「導入 残り」もこの控えを読む |
 | `bin/hirai-task load`・`assign` | 全体の %・担当ごとの順番と進捗率の表と、割り振り・Assignees の決まり（「進捗を見せて」などで出る。決まりは `skills/github-project/` の「進みと割り振りの表」） |
 | `bin/hirai-task board --progress`・`scripts/hirai_progress.py` | `load` と同じ計算に、担当と「いまやっていること」（`orca worktree list` の表示名・linkedIssue・linkedPR・comment が第一。Orca が無いときは PR の branch 名と Assignees）と「これから立てる」を足した表。`--json` で同じ中身を機械の形で出す。期限・本線の設定は環境変数 `TKM_HARNESS_LOAD_DEADLINE`・`_DEADLINE_LABEL`・`_MAINLINE`・`_MAINLINE_LABEL`（導入先の `.claude/settings.json` の `env`）が先、無ければ `mode.yml` の `load_*` |
 | `hooks/coordinator-load.sh` | コーディネーターの会話だけの PostToolUse（止めない・gh は叩かない。振り出し〔`orca orchestration worker-start`・`orca worktree set --issue`・`hirai-task` / `gh-task.sh` の `assign`・`start`〕と完了〔`done`・`after-merge`・`gh pr merge`〕のあと、`hirai-task load --cached --changed`〔8 秒で切る。段・担当・順番が前回から動いたときだけ〕の平文の表を systemMessage〔人の画面〕と additionalContext〔AI〕の両方に出す。各欄 10,000 字まで・超えたら末尾に「（続きは hirai-task load）」。load が失敗・空・時間切れなら出さない。表と下の 1 行が重なれば表だけ。知らせを受けたとき（前景の `orca orchestration check` の出力に message の id があるか `--ack` を付けたとき）「`hirai-task load --changed` を打つ」の 1 行を足す。コーディネーターか（親〔立てたコーディネーター〕がいない会話で、tasks が `github-project`）の判定は `hirai-task is-coordinator` が持つ。担当の会話・判定できない会話・台帳のリポでは出ない） |
@@ -202,13 +206,16 @@ Claude Code で次の 2 行を順に実行します。
 
 - 確かめるのは `bash tests/smoke-tasks.sh`（タスク管理の機能と進みの表の入れ方の 13 case）
 - 全体の進みに期限の行や本線の印を出すときは、`.claude/settings.json` の `env`（`TKM_HARNESS_LOAD_DEADLINE`・`TKM_HARNESS_LOAD_DEADLINE_LABEL`・`TKM_HARNESS_LOAD_MAINLINE`・`TKM_HARNESS_LOAD_MAINLINE_LABEL`）に書く（予備: `.claude/mode.yml` の `load_deadline`・`load_deadline_label`・`load_mainline`・`load_mainline_label`。`env` が先。書き方は `skills/github-project/SKILL.md`）
-- 進みの表の「担当」の列・「人ごと」の段に出す名前は、`.claude/settings.json` の `env` の `TKM_HARNESS_PEOPLE`（`skawashimaclasslab-ai=川嶋,thirai-classlab=平井`）で GitHub の名前から表示名に直す（無い人は GitHub の名前のまま）。`hirai-task ready` は Assignees に自分以外が居て自分が居ない task を一覧から外し（末尾に `ほかの人が担当（取らない）: #n（川嶋）` の 1 行）、`hirai-task start` はその task を断る（`取るなら --take`）
+- 進みの表の「担当」の列・「人ごと」の段に出す名前は、`.claude/settings.json` の `env` の `TKM_HARNESS_PEOPLE`（`example-dev-a=佐藤,example-dev-b=鈴木`）で GitHub の名前から表示名に直す（無い人は GitHub の名前のまま）。`hirai-task ready` は Assignees に自分以外が居て自分が居ない task を一覧から外し（末尾に `ほかの人が担当（取らない）: #n（佐藤）` の 1 行）、`hirai-task start` はその task を断る（`取るなら --take`）
+- `hirai-task ready` は、Project の組込の自動化の On/Off が目標（On 5 本・Off 6 本。`docs/rules-reference/project-setup.md` の 3 章）と違うとき、末尾に 1 行だけ足します（`自動化の On/Off が目標と違う — On にする: … ／ Off にする: …（<Project の URL>/workflows）`（どちらか無ければその側は出ません））。結果は 24 時間控え、通信・権限の失敗は黙って飛ばし、1 時間は問い合わせ直しません（`ready` の出力と終了コードは変わりません）。On にするはずの自動化が Project から返らないときも、この 1 行と「残り」に出ます。1 行の末尾のとおり、直したら `hirai-task onboarding --refresh` で取り直します
 - 夜間に回す CI の赤を見逃さないときは、`.claude/settings.json` の `env` に `TKM_HARNESS_NIGHTLY_CI=ci.yml`（workflow のファイル名。予備: `.claude/mode.yml` の `nightly_ci: ci.yml`）を足す。`hirai-task today` の先頭に、その workflow の直近の schedule の run の結果を 1 行出す。空か無ければ何も出さず gh も呼ばない
 
 ### Orca で並行に進める（選べる機能）
 
 [Orca](https://github.com/stablyai/orca) の worktree で複数の会話を並行に動かすリポ向けです。どちらも既定は `off` で、入れただけでは何も変わりません。
 
+- **担当を振り出す順番**: `orca orchestration run-current --json` で Run を確かめ → 無ければ `orca orchestration run-create --objective "<目的>" --json` → `orca orchestration worker-start` → `hirai-task assign <issue> <担当>`。コーディネーターの端末に Run が結びついていないと `worker-start` は `consumer_fenced` で失敗します。失敗したら `run-create` してから打ち直し、打ち直す前に receipt の `failedStage` を見て二重に立てないようにします。読むだけの担当を既存の checkout に立てるときは `--worktree path:<dir>` だけにし、`--repo`・`--name`・`--display-name`・`--setup` を付けない（新しい worktree を作るときだけのオプションで、付けると `invalid_argument`）。
+- **コードを触る担当は新しい worktree に**: コードを触る担当は `orca orchestration worker-start --worktree new-child`（並べて独立に進めるなら `new-top-level`）で、担当ごとに新しい worktree を作って立てる。本体の checkout・`current`・ほかの担当と同じ `path:` には立てない（同じ checkout で検査とレビューを並べると、一時ファイルが検査を壊した例がある）。担当に渡す変更（未コミットの作業・入れたばかりのスキル）は、先にブランチへコミットしてから立てる（新しい worktree はコミットからしか作られない）。読むだけの調査・レビューは同じ worktree でもよいが、検査を回す担当とは分ける。
 - `worktree: block`: Orca の worktree でない会話からの、**リポの中の git に入るファイル**への Edit・Write・NotebookEdit と、`git commit` を止め、worktree の作り方を 1 行で示します。Orca の会話とみなすのは、`ORCA_WORKTREE_ID` の path の `git rev-parse --git-common-dir` が対象のリポと同じで、対象の toplevel が id の path そのものか `/.claude/worktrees/` の下にあるときです（Orca の worktree の中に `isolation: 'worktree'` の subagent が作る入れ子の worktree も通ります）。macOS で大文字小文字だけが違う path は同じ場所として扱います（`-ef`）。**serena などの MCP の書き込みの道具と、Bash でのファイルの書き換えは止めません。** **読み取り・リポの外（`~/.claude` の記憶の置き場など）・git に入らない場所（`.tmp/` など）への書き込み・`git switch`・`git checkout` は止めません。** 並行の会話が同じ作業ツリーを触る事故を編集の時点で止めるための、`rules/_meta.md` 条 5 の唯一の例外です。`block` を外せば例外も消えます
 - `notify: orca`: 担当の会話が終わったとき・止まったとき・ユーザーに決めてもらうことができたときに、`hirai-notify` でコーディネーターへ知らせます。Orca が立ち上げた担当は `worker_done`・`question`（Dispatch の id は、Orca が担当の最初に差し込む前置きの文から `--dispatch-id` で渡す。Orca は task の id の無い `worker_done` を断るので、`--task-id`〔前置きの文の Task の id〕か、無ければ Dispatch の id から `orca orchestration worker-show` で引いて添え〔15 秒まで〕、引けなければ足りないものを stderr に出して**送らずに exit 1**）、立ち上げられていない会話は依頼文で渡された宛先へ `status`・`question`（`bin/hirai-notify`）。宛先の決め方は上が先で、`--dispatch-id` ＞ `--to` ＞ 環境変数 `HIRAI_DISPATCH_ID` ＞ `HIRAI_COORDINATOR` ＞ 導入先の `.claude/state/coordinator`（1 行 `run:<id>`。担当が依頼文で宛先を渡されたら最初に書く。**更新から 24 時間を過ぎたら使わず、担当が終わるとき（`done`）に消えます**）＞ どれも無く `ORCA_TERMINAL_HANDLE` があれば宛先を省いて送ります。**担当は、終わる前に報告の頭へ worktree の残りの作業（なし／あり: 内容）を書きます**（`scripts/orca-context.sh` が開始時に出す知らせ方の 1 行）。`hirai-notify done` は、今いる worktree の残りを自分で数えて本文に足します（未コミット 0・未 push 0 なら「worktree の残り: なし」、そうでなければ「worktree の残り: 未コミット N 件・未 push M 件」。未 push は origin のどの branch にも無い commit の数で、upstream の有無によらない。git でない場所では足しません）
 - `notify: orca` のときは、担当の会話が**権限の確認の画面で止まったとき**（Notification の `permission_prompt`。約 6 秒待っても答えが無いとき）と、auto mode の分類器が操作を止めたとき（`PermissionDenied`）にも、`hooks/notify-attention.sh` が `hirai-notify waiting <要約>`（宛先〔`HIRAI_COORDINATOR`・控え〕へ送るときは `--type question`。Orca は、動いている Dispatch の無い差出人の `escalation` を断って `status` に変えるため。宛先を省くときと Dispatch の id を渡すときは `--type escalation` で、宛先を省くと Orca が差出人の端末の Dispatch から引きます。件名は「権限の確認で止まっています」「分類器が止めました」、本文は `<リポの root>｜<message か tool_name と reason の要約>`）を送ります。ユーザーが画面を見に行くまで止まりに気付けない事故（2026-11-23 に 2 回）への手当てです。**判断は変えません**（何も出力せず exit 0）。送れなくても操作の判断は変えず、stderr に 1 行だけ出します。**Orca が応答しないと、1 回につき最長 30 秒待ちます**（hook の制限の 30 秒を超えると何も出さずに打ち切られます。送れなかったときは 1 分の控えを書かないので、次の 1 回も同じだけ待ちえます）。同じ会話から 1 分に 2 通以上は送りません。秘密を含みうる `tool_input` の中身は送りません。送るのは道具の名前（`tool_name`）と Bash の**先頭のコマンド名だけ**で、`VAR=値 cmd` は `VAR=…` に伏せ、`VAR=…`・`(VAR=…)`・`$(…)`・括弧で始まる形では代入とコマンド置換の中身を読まず、コマンド名が決められなければ道具の名前だけです。`reason` は 80 字までで、値らしい並びは伏せます
@@ -244,10 +251,38 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 
 1. まず**計画だけ**を見せます（何を作るか・何がすでにあるか）。GitHub に Project を作る外向きの操作なので、ここで承認をお願いします
 2. 承認すると、Project の作成・リポへの紐づけ・項目（Status 8 値・種別・着手順・ひとこと・推奨）・ビュー 8 枚までを自動で行います。組織にテンプレートの Project があれば `--from-template <owner>/<番号>` で複製して作ります（ビュー・項目・auto-add 以外の自動化を引き継ぎます）
-3. 組込の自動化の On と、全体ビューの階層表示・wave の並びは GitHub の API では設定できないので、**何を・どこで（URL）・どの値で**の表で案内します
+3. 組込の自動化の設定と、全体ビューの階層表示・wave の並びは GitHub の API では設定できないので、**何を・どこで（URL）・どの値で**の表で案内します。作った直後の Project は組込の 11 本が**全部 On**です。次のとおりにします（Project がすでにあるときは、いまの On/Off を読んで食い違う分を出します）
+
+   | | 自動化 |
+   |---|---|
+   | **On にする 5 本** | Item added to project（issue だけ・Set Status = 承認待ち）／ Pull request linked to issue（Set Status = レビュー中）／ Item closed（issue だけ・Set Status = 完了）／ Auto-add to project（フィルタ `is:pr`）／ Auto-add sub-issues to project |
+   | **Off にする 6 本** | Pull request merged ／ Auto-close issue ／ Item reopened ／ Code changes requested ／ Code review approved ／ Auto-archive items（理由は `docs/rules-reference/project-setup.md` の 3 章。完了は Item closed が付ける・Status だけの変更で issue を閉じない・着手可へ動かすのは人だけ・レビューの出来事で Status を動かさない・アーカイブすると閉じた行が進みの数から消える） |
+
+   On/Off は API で読めますが、Set Status とフィルタの値は読めないので、On の 5 本の設定値は画面で目で確かめます
 4. 最後に `hirai-task ready` が動くことを確かめます
 
+紐づけは本物の owner と `owner/name` で行います（4.4.0 までは個人のリポで `--owner @me --repo <name>` と渡し、`Could not resolve to a Repository with the name '@me/<repo>'` で落ちました。4.5.0 で直しました）。
+
 すでに Project が紐づいているリポでは作り直さず、足りない項目・選択肢だけを足します。手順の本体は `docs/rules-reference/project-setup.md` です。`gh` の token に `project` の権限が要ります（無ければ `gh auth refresh -s project` を案内します）。
+
+### GitHub Project で使うリポの導入（`/tkm-harness:onboard`、v4.5.0）
+
+新しく使うリポ・2.x（`hirai-lite-v2`）から移るリポは、`/tkm-harness:onboard` と入力します。**いまの状態を調べて 10 項目を 済 / 残り で表にし**、残りを上から 1 つずつ進めます（何度打ってもよく、済は飛ばします）。外向きの操作（Project を作る・設定を書く・commit する）の前は承認カードで承認を取ります。
+
+| # | 項目 | 中身 |
+|---|---|---|
+| 1 | 範囲 | Orca の worktree で並行に進めるなら `project`（`enabledPlugins` を commit でき、worktree も同じ設定で読み込む。`local` は入れたフォルダだけ） |
+| 2 | 2.x からの移行 | `/tkm-harness:update` の手順 1 に従う（install → disable → 開き直して版を確かめる）。uninstall は最後 |
+| 3 | 写しの同期 | `/tkm-harness:update`（`statusline.sh`・`tasks-path.sh`。2.x の控えの形が `none` だったときは `TKM_HARNESS_TASKS` が自動では書かれない） |
+| 4 | env | `TKM_HARNESS_TASKS=github-project`・`TKM_HARNESS_NOTIFY=orca`・`TKM_HARNESS_PROJECT=<番号>` |
+| 5 | Project | `/tkm-harness:project-setup` |
+| 6 | 自動化 | 画面で On 5 本・Off 6 本（上の表）。`hirai-task onboarding --refresh` が On/Off を読んで確かめる |
+| 7 | 階層表示 | 全体ビューの Hierarchy を On（画面でだけ。済んだら `hirai-task onboarding --confirm hierarchy`） |
+| 8 | 画面下の表示 | statusLine は 1 つしか使われず、プロジェクトの設定がユーザーの設定を隠す（下の「statusline について」） |
+| 9 | `worktree: block` | **最後**に書く（書くと本体の checkout では commit できなくなる。書く Bash と commit は同じ Bash 呼び出しで打つ） |
+| 10 | 2.x の uninstall | このリポの 2.x の行の `projectPath` ごとに `claude plugin uninstall hirai-lite-v2@hirai-lite --scope <範囲> --keep-data`（サブディレクトリの行も 1 本ずつ）。別のリポの行には触れない。消えた場所の行は対象外（掃除は任意） |
+
+導入に残りがあるリポでは、画面下の 2 行目に `導入 残り 2: 自動化・階層表示 → /tkm-harness:onboard` が出ます（控えを読むだけで gh は呼びません。残りが無ければ出ません。`HC_STATUSLINE_NOTICE=off` で止まります）。控えは `hirai-task ready`（24 時間に 1 回まで）・`setup --apply`・`onboarding` が書きます。**4.4.0 までに導入して階層表示を On にしているリポも、機械ごとに 1 回 `hirai-task onboarding --confirm hierarchy` を打つまで「階層表示」が残ります**（階層表示は API で読めないため）。
 
 ### 全体像と、どこで何件止まっているか（`/tkm-harness:board`、v2.7.0）
 
@@ -299,7 +334,7 @@ claude plugin uninstall hirai-lite@hirai-lite --scope <範囲> --keep-data
 - **`.claude/mode.yml` の項目は `.claude/settings.json` の `env` へ移ります。** 4.0.0 で `tasks`・`worktree`・`notify`（`TKM_HARNESS_TASKS`・`TKM_HARNESS_WORKTREE`・`TKM_HARNESS_NOTIFY`）、4.1.0 で `auto_sync`・期限と本線・前夜の CI が `settings.json` へ、`mode` が各自の `settings.local.json` へ移ります。`/tkm-harness:update` が移し、移行の間は `mode.yml` も予備として読みます（上の「設定の置き場と効く順」）。環境変数の名前が `HIRAI_METHOD_*` だった版（4.0.0 より前の開発版）を使っていたリポは、`TKM_HARNESS_*` に書き換えます。
 - **`--keep-data` を付ける**のは、件数の控え（`~/.claude/plugins/data/…`）を消さないためです。新しい控えは `tkm-harness-tkm-harness/` に作り直されるので、最初の会話では画面下の件数が出るまで 1 回待ちます。
 - **2 つのプラグインを同じ範囲に入れていた場合も、4 行目まで打ちます**（`hirai-project-method` の uninstall は、`hirai-lite` の前に）。入れていなかった側の uninstall は「not installed」と出るだけで、害はありません。
-- **旧 `hirai-lite-v2`（2.x）から移るとき**は、更新ではなく入れ替えです。順は上の 4 行ではなく `/tkm-harness:update` の手順 1（`hirai-lite-v2` を先に uninstall しない・控えを読ませてから外す）に従います。
+- **旧 `hirai-lite-v2`（2.x）から移るとき**は、更新ではなく入れ替えです。順は上の 4 行ではなく `/tkm-harness:update` の手順 1（`hirai-lite-v2` を先に uninstall しない・控えを読ませてから外す）に従います。範囲の選び方から env・Project・画面の設定・uninstall までを順に案内するのが `/tkm-harness:onboard` です（上の「GitHub Project で使うリポの導入」）。
 - **ほかの人と clone は、各自の clone で同じ 4 行を打ちます。** `enabledPlugins` を commit で配っているリポ（`.claude/settings.json`）は、`hirai-lite@hirai-lite`・`hirai-project-method@hirai-lite` を `tkm-harness@tkm-harness` に書き換えて commit します。commit は有効にするだけで入れません。入れる操作は人ごと・clone ごとに要ります。
 
 ### ターミナルから入れるとき、clone で落ちることがある
@@ -516,6 +551,10 @@ GitHub の形のリポでは、末尾の「やること <N>」が「あなたの
 ```
 設定を確認・変更 → /tkm-harness:config    きりの良いところで /tkm-harness:state save
 ```
+
+**導入の残り**（v4.5.0）: GitHub の形（`tasks: github-project`）のリポで、導入に残りがあるときは、お知らせとは別に 2 行目の末尾へ `導入 残り 2: 自動化・階層表示 → /tkm-harness:onboard` を足します（残りは「自動化」＝ On/Off が目標と違う・On にするはずのものが読めない、「階層表示」＝ 画面で On にして `hirai-task onboarding --confirm hierarchy` で控えるまで）。`hirai-task` が書いた控えを読むだけで、gh は呼びません。残りが無い・控えが無いときは出ません。
+
+**Orca の画面下の道具への転送**（v4.5.0）: Claude Code が使う `statusLine` は 1 つだけで、プロジェクトの設定がユーザーの設定を隠します。ユーザー設定の `statusLine` が Orca の `~/.orca/agent-hooks/claude-statusline.sh` のとき、その道具は何も表示せず、受けた JSON（`rate_limits` を含むとき）を Orca へ送るだけです。そのため、tkm の `statusLine` が無いリポでは画面下が空になり、ある（プロジェクトに書いた）リポでは Orca に使用量が届きません。**`notify` が `orca` のとき、`statusline.sh` は受けた JSON をそのまま Orca の道具へも渡します**（道具が無い・実行できないときは何もしません。背景で動かし、出力は捨てるので、この表示の 2 行と終了コードは変わりません）。`notify: off` では渡しません。tkm の `statusLine` が無いリポで Orca の使用量を送りたいときも、`/tkm-harness:config` の 5 で有効にして `notify: orca` にします。
 
 お知らせを止めるなら環境変数 `HC_STATUSLINE_NOTICE=off`（1 の行だけ止めるなら `HARNESS_UPDATE_CHECK=off`）。どちらの場合も設定リンクは残る。**画面下部の表示は通信しない。** 何度も描き直されるため、新しい版が出ているかどうかはセッション開始時の調べ物が置いた控えを読むだけで、`statusline.sh` からは一切通信しない（実測 38ms / 到達不能な URL を設定しても遅くならない）。控えは 24 時間に 1 回しか取り直さないので、更新の合図が出る条件は[合図が出ないとき](#合図が出ないとき)と同じ。
 
