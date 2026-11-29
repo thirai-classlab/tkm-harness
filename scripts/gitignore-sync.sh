@@ -54,8 +54,12 @@ home=""
 [ -n "$home" ] || { echo "skip .gitignore（ホームが分からない）"; exit 0; }
 case "${home%/}/" in "${top%/}"/*) echo "skip .gitignore（git の toplevel がホームかその上）"; exit 0 ;; esac
 file="$top/.gitignore"
-# git は symlink の .gitignore を読まない。書くと symlink の先（リポの外かもしれない）が変わる。
-if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then echo "skip .gitignore（symlink・普通のファイルでない）"; exit 0; fi
+# git は symlink の .gitignore を読まない。書くと symlink の先（リポの外かもしれない）が変わるので、書かず追跡中だけ知らせる。
+unwritable_kind=0
+if [ -L "$file" ] || { [ -e "$file" ] && [ ! -f "$file" ]; }; then
+  echo "skip .gitignore（symlink・普通のファイルでない）"; unwritable_kind=1
+  [ "$untrack" = 0 ] || exit 0
+fi
 
 # pattern_key <行> -> _KEY（比べる形）・_ANY（全部の深さに効くなら 1）・_DIR（ディレクトリだけに効くなら 1）
 pattern_key() {
@@ -68,10 +72,11 @@ pattern_key() {
   case "$_KEY" in */) _KEY="${_KEY%/}"; _DIR=1 ;; esac
 }
 
-# is_listed <足す行> -> 同じ意味の行が在れば 0。打ち消し（その行か、その中の何かを残す行）が在れば 0 で _NEGATION に入れる。
+# is_listed <足す行> -> 同じ意味の行が在れば 0。打ち消しで残すと分かれば 0 で _NEGATION に入れる。打ち消しとして数えるのは、
+# その行そのものの打ち消し（!<key>）か、中の何かを残す組（<key>/* か <key>/** と !<key>/…）。後者の打ち消しだけなら足す。
 # root だけに効く行は数えない（パッケージの下が無視されないまま残るため）。
 is_listed() {
-  local line key dir first=1 negation=""
+  local line key dir first=1 negation="" inner="" has_contents_line=0
   _NEGATION=""
   [ -f "$file" ] || return 1
   pattern_key "$1"; key="$_KEY"; dir="$_DIR"
@@ -80,11 +85,13 @@ is_listed() {
     line="${line%$'\r'}"; line="${line%"${line##*[! ]}"}"   # git が落とすのは行末の空白だけ（タブは残る）
     case "$line" in
       ''|'#'*) ;;
-      '!'*) pattern_key "${line#!}"; case "$_KEY" in "$key"|"$key"/*) negation="$line" ;; esac ;;
+      '!'*) pattern_key "${line#!}"; case "$_KEY" in "$key") negation="$line" ;; "$key"/*) inner="$line" ;; esac ;;
       *) pattern_key "$line"
+         case "$_KEY" in "$key/*"|"$key/**") has_contents_line=1 ;; esac
          [ "$_KEY" = "$key" ] && [ "$_ANY" = 1 ] && { [ "$_DIR" = 0 ] || [ "$dir" = 1 ]; } && return 0 ;;
     esac
   done < "$file"
+  [ -n "$negation" ] || [ "$has_contents_line" = 0 ] || negation="$inner"
   [ -n "$negation" ] || return 1
   _NEGATION="$negation"
 }
@@ -97,30 +104,42 @@ spec_of() {
 specs=()
 for l in "${IGNORE_LINES[@]}"; do specs+=("$(spec_of "$l")"); done
 
-# ignored_tracked -> 追跡中で、.gitignore が実際に無視する path（NUL 区切り）。打ち消しと入れ子の .gitignore は git が判定する。
-# 各自のグローバルの除外は、ほかの clone に効かないので数えない。
+# 無視されるかは、共有する .gitignore（入れ子を含む）だけで判定する。この clone の .git/info/exclude と各自のグローバルの除外は
+# ほかの clone に効かないので数えない（空の git dir を一時に作り、作業ツリーだけをこのリポに向ける）。
+scratch="$(mktemp -d)" || { echo "gitignore-sync: 一時の dir を作れない" >&2; exit 1; }
+trap 'rm -rf "$scratch"' EXIT
+git init -q --template= "$scratch" || { echo "gitignore-sync: 判定用の git dir を作れない" >&2; exit 1; }
+shared_check_ignore() {
+  git -C "$top" --git-dir="$scratch/.git" --work-tree="$top" -c core.excludesFile=/dev/null check-ignore --no-index "$@"
+}
+
+# ignored_tracked -> 追跡中で、共有の .gitignore が実際に無視する path（NUL 区切り）。打ち消しと入れ子は git が判定する。
 ignored_tracked() {
-  git -C "$top" ls-files -z -- "${specs[@]}" | git -C "$top" -c core.excludesFile=/dev/null check-ignore --no-index -z --stdin
+  git -C "$top" ls-files -z -- "${specs[@]}" | shared_check_ignore -z --stdin
 }
 
 if [ "$untrack" = 1 ]; then
   list="$(ignored_tracked | tr '\0' '\n')"
   [ -n "$list" ] || { echo "ok 追跡から外すものは無い"; exit 0; }
-  # path は文字どおりに渡す（名前の `*` を広げない）
-  ignored_tracked | xargs -0 git --literal-pathspecs -C "$top" rm --cached -q -- \
+  # path は文字どおりに渡す（名前の `*` を広げない）。-f は --cached と組なので捨てるのは index の中身だけ（手元のファイルは残る。
+  # 付けないと、HEAD とも手元とも違う staged が 1 つあるだけで何も外れない）
+  ignored_tracked | xargs -0 git --literal-pathspecs -C "$top" rm --cached -f -q -- \
     || { echo "gitignore-sync: 追跡から外せなかった" >&2; exit 1; }
   printf '%s\n' "$list" | sed 's/^/untracked /'
   exit 0
 fi
 
 missing=(); failed=0
-for l in "${IGNORE_LINES[@]}"; do
-  if ! is_listed "$l"; then missing+=("$l")
-  elif [ -n "$_NEGATION" ]; then echo "kept ${l}（${_NEGATION} があるので足さない）"; fi
-done
+pending=()   # まだ .gitignore に無い行（--check・書けなかったとき・symlink などで読まれないとき）
+if [ "$unwritable_kind" = 1 ]; then pending=("${IGNORE_LINES[@]}"); else
+  for l in "${IGNORE_LINES[@]}"; do
+    if ! is_listed "$l"; then missing+=("$l")
+    elif [ -n "$_NEGATION" ]; then echo "kept ${l}（${_NEGATION} があるので足さない）"; fi
+  done
+fi
 
-pending=()   # まだ .gitignore に無い行（--check と、書けなかったとき）
-if [ "${#missing[@]}" -eq 0 ]; then
+if [ "$unwritable_kind" = 1 ]; then :
+elif [ "${#missing[@]}" -eq 0 ]; then
   echo "ok .gitignore（足す行は無い）"
 elif [ "$check" = 1 ]; then
   pending=("${missing[@]}")
@@ -139,19 +158,25 @@ fi
 
 # .env は足さない（追跡する流儀がある）。無視も追跡もされていなければ知らせるだけ。
 if [ -f "$top/.env" ] && [ -z "$(git -C "$top" ls-files -- .env)" ] \
-  && ! git -C "$top" -c core.excludesFile=/dev/null check-ignore -q --no-index .env; then
+  && ! shared_check_ignore -q .env; then
   echo "warn .env が無視されていない（秘密の値なら .gitignore に足す）"
 fi
 
 # すでに追跡されているものは .gitignore では外れない。知らせるだけで、外さない。
 # まだ無い行の範囲は、足せば無視されるものとしてそのまま数える。
+# quote <文字列> -> そのまま打てる単引用符の形。printf %q は bash 3.2 の UTF-8 の locale で日本語を壊すので使わない。
+quote() {
+  local q
+  q="$(printf '%s' "$1" | LC_ALL=C sed "s/'/'\\\\''/g")"
+  printf "'%s'" "$q"
+}
 tracked_list() {
   local l p=()
   if [ "${#pending[@]}" -gt 0 ]; then
     for l in "${pending[@]}"; do p+=("$(spec_of "$l")"); done
     git -C "$top" ls-files -z -- "${p[@]}"
   fi
-  ignored_tracked
+  [ "$unwritable_kind" = 1 ] || ignored_tracked   # 読まれない .gitignore では、範囲の全部（pending）が追跡中の一覧
 }
 count=0
 while IFS= read -r -d '' f; do
@@ -160,7 +185,12 @@ while IFS= read -r -d '' f; do
 done < <(tracked_list | sort -z -u)
 if [ "$count" -gt 0 ]; then
   [ "$count" -le "$TRACKED_MAX" ] || echo "tracked ほか $((count - TRACKED_MAX)) 件"
-  self="$(CDPATH= builtin cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && builtin pwd -P)/$(basename "${BASH_SOURCE[0]}")"
-  printf '外し方（承認を取ってから。%s 件。手元のファイルは残る）: bash %q --untrack\n' "$count" "$self"
+  if [ "${#pending[@]}" -gt 0 ]; then   # いま --untrack を打っても、無視されていない分は外れない
+    echo "外し方（$count 件）: 先に .gitignore に足りない行を足してから（gitignore-sync.sh を --check なしで打つ。symlink などは普通のファイルに直してから）--untrack"
+  else
+    self="$(CDPATH= builtin cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && builtin pwd -P)/$(basename "${BASH_SOURCE[0]}")"
+    # 打つ場所に左右されないよう、このリポへ移ってから打つ形で出す
+    printf '外し方（承認を取ってから。%s 件。手元のファイルは残る）: (cd %s && bash %s --untrack)\n' "$count" "$(quote "$top")" "$(quote "$self")"
+  fi
 fi
 exit "$failed"

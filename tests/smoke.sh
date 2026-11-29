@@ -3428,11 +3428,44 @@ gitignore_issues() {
   d="$w/it's a repo"; git init -q "$d" 2>/dev/null; printf '.env*.local\n!.env.test.local\n' > "$d/.gitignore"
   for f in .claude/state/latest.md .env.local '.env.*.local' .env.test.local .serena/project.yml .env.example; do gi_put "$d" "$f"; done
   out="$(gi_sync "$d")"
-  out2="$(cd "$d" && eval "$(sed -n 's/^外し方.*: \(bash .*--untrack\)$/env HOME="$w\/h" \1/p' <<<"$out")" 2>&1)"
+  gi_new other; gi_put "$w/other" .claude/state/b.md; printf '.claude/state/\n' > "$w/other/.gitignore"
+  out2="$(cd "$w/other" && export HOME="$w/h" && eval "$(sed -n 's/^外し方.*: \((cd .*--untrack)\)$/\1/p' <<<"$out")" 2>&1)"
+  gi_tracked "$w/other" .claude/state/b.md || bad="$bad 外し方が打った場所のリポを外した"
   for f in .claude/state/latest.md .env.local '.env.*.local'; do
     { ! gi_tracked "$d" "$f" && [ -f "$d/$f" ]; } || bad="$bad --untrack が外さない・消した:$f:[$out2]"
   done
   for f in .env.test.local .serena/project.yml .env.example; do gi_tracked "$d" "$f" || bad="$bad --untrack が残すものを外した:$f"; done
+  # (f-5) プラグインと toplevel の path に空白と日本語・パッケージから --untrack・HEAD とも手元とも違う staged があっても外れる
+  mkdir -p "$w/plug in" && cp -R "$r/scripts" "$w/plug in/"
+  d="$w/日本 語 repo"; git init -q "$d" 2>/dev/null; mkdir -p "$d/apps/api"; printf '.claude/state/\n**/.claude/state/\n' > "$d/.gitignore"
+  gi_put "$d" .claude/state/a.md; gi_put "$d" apps/api/.claude/state/b.md; echo two > "$d/.claude/state/a.md"
+  out="$(cd "$d/apps/api" && env HOME="$w/h" bash "$w/plug in/scripts/gitignore-sync.sh" 2>&1)"
+  out2="$(cd "$w" && export HOME="$w/h" && eval "$(sed -n 's/^外し方.*: \((cd .*--untrack)\)$/\1/p' <<<"$out")" 2>&1)"
+  { ! gi_tracked "$d" .claude/state/a.md && ! gi_tracked "$d" apps/api/.claude/state/b.md && [ "$(cat "$d/.claude/state/a.md")" = two ]; } \
+    || bad="$bad 空白のある path・staged の差で外し方が効かない:[$out2]"
+  grep '^外し方' <<<"$out" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || bad="$bad 外し方の行が UTF-8 として壊れている"
+  gi_put "$d" apps/api/.claude/state/c.md; gi_sync "$d/apps/api" --untrack >/dev/null
+  { ! gi_tracked "$d" apps/api/.claude/state/c.md && [ -f "$d/apps/api/.claude/state/c.md" ]; } || bad="$bad パッケージから --untrack が効かない"
+  gi_sync "$d" --untrack --check >/dev/null; [ "$?" = 2 ] || bad="$bad --untrack をほかの引数と一緒に打てる"
+  # (f-6) その clone だけの除外（.git/info/exclude・core.excludesFile）は数えない。入れ子の .gitignore は読む
+  local -x XDG_CONFIG_HOME="$w/xdg"; mkdir -p "$w/xdg/git"; printf '.tmp/\n' > "$w/xdg/git/ignore"   # 各自のグローバルの除外
+  gi_new ex; printf '.tmp/*\n!.tmp/.gitkeep\n' > "$w/ex/.gitignore"; mkdir -p "$w/ex/.git/info" "$w/ex/apps/api"
+  printf '.tmp/\n' >> "$w/ex/.git/info/exclude";
+  printf '!.env.test.local\n' > "$w/ex/apps/api/.gitignore"
+  for f in .tmp/.gitkeep apps/x/.tmp/r.md .serena/project.yml apps/api/.env.test.local; do gi_put "$w/ex" "$f"; done
+  printf '**/.claude/state/\n' >> "$w/ex/.gitignore"; gi_put "$w/ex" .claude/state/a.md
+  printf '.env*.local\n' >> "$w/ex/.gitignore"
+  out="$(gi_sync "$w/ex/apps/api")"; gi_sync "$w/ex/apps/api" --untrack >/dev/null
+  for f in .tmp/.gitkeep apps/x/.tmp/r.md apps/api/.env.test.local; do
+    { gi_tracked "$w/ex" "$f" && ! grep -qxF "tracked $f" <<<"$out"; } || bad="$bad その clone だけの除外を数えた・残すものを外した:$f"
+  done
+  ! gi_tracked "$w/ex" .claude/state/a.md || bad="$bad info/exclude のあるリポで控えを外さない"
+  # (f-7) 中の 1 ファイルを残す打ち消しだけ（組の <dir>/* が無い）なら足す。行が足りないうちは外し方のコマンドを出さない
+  gi_new lone; printf '!.claude/state/keep.md\n' > "$w/lone/.gitignore"; gi_put "$w/lone" .claude/state/latest.md
+  out="$(gi_sync "$w/lone" --check)"
+  { grep -qxF 'missing **/.claude/state/' <<<"$out" && grep -qF '先に' <<<"$out" && ! grep -qF -- '&& bash' <<<"$out"; } || bad="$bad 行が足りないのに外し方のコマンドを出す:[$out]"
+  gi_sync "$w/lone" >/dev/null
+  gi_ignored "$w/lone" .claude/state/latest.md || bad="$bad 単独の打ち消しで控えが無視されない"
   # (f-3) 書けないときも追跡中を知らせてから exit 1
   gi_new ro; gi_put "$w/ro" .claude/state/latest.md; : > "$w/ro/.gitignore"; chmod 444 "$w/ro/.gitignore"
   if [ ! -w "$w/ro/.gitignore" ]; then
@@ -3450,9 +3483,9 @@ gitignore_issues() {
     (cd "$w/hr" && env HOME="$f" bash "$r/scripts/gitignore-sync.sh") >/dev/null 2>&1
     [ ! -e "$w/hr/.gitignore" ] || { bad="$bad ホームに書いた(HOME=${f##*/})"; rm -f "$w/hr/.gitignore"; }
   done
-  gi_new ln; echo mine > "$w/outside"; ln -s "$w/outside" "$w/ln/.gitignore"
+  gi_new ln; echo mine > "$w/outside"; ln -s "$w/outside" "$w/ln/.gitignore"; gi_put "$w/ln" .claude/state/a.md
   out="$(gi_sync "$w/ln")$(gi_sync "$w/ln" --check)"
-  { [ "$(cat "$w/outside")" = mine ] && grep -qF 'skip .gitignore（symlink' <<<"$out" && ! grep -qF 'ok .gitignore' <<<"$out"; } || bad="$bad symlink の .gitignore に書いた:[$out]"
+  { [ "$(cat "$w/outside")" = mine ] && grep -qF 'skip .gitignore（symlink' <<<"$out" && ! grep -qF 'ok .gitignore' <<<"$out" && grep -qxF 'tracked .claude/state/a.md' <<<"$out"; } || bad="$bad symlink の .gitignore に書いた:[$out]"
   # (h) /update: このリポに入れてあれば足し、入れていなければ足さない。追跡中は知らせるだけ
   gi_new un; mkdir -p "$w/un/.claude/rules"; echo m > "$w/un/.claude/rules/mine.md"
   printf '{"enabledPlugins":{"tkm-harness@tkm-harness":false}}\n' > "$w/un/.claude/settings.json"

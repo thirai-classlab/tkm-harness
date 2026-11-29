@@ -68,7 +68,7 @@ done
 | 8 | 画面下の表示 | `.claude/settings.json` か `settings.local.json` の `statusLine` が `tkm`、またはどちらも `なし` でユーザー設定が `Orca`・`なし` 以外（手順 7） |
 | 9 | worktree: block | `TKM_HARNESS_WORKTREE=block`（Orca の worktree で並行に進めるリポだけ。使わなければ「対象外」） |
 | 10 | 2.x の uninstall | `[このリポ]` の `hirai-lite-v2` の行が 0 件。`[別のリポ]` は数えない（そのリポで `/tkm-harness:onboard`）。`[消えた場所]` も数えない（掃除は任意）。`[全体]`（user）は、ほかに 2.x を使うリポが無いと利用者が確かめてから数える（材料: `ls ~/.claude/plugins/data/hirai-lite-v2-hirai-lite/`）。それまでは「対象外（ほかのリポがまだ使う）」 |
-| 11 | .gitignore | 手順 0 に `ok .gitignore` が出て、`tracked` の行が無い（`missing` か `tracked` があれば残り。手順 3b。`skip` なら「対象外」） |
+| 11 | .gitignore | 手順 0 に `ok .gitignore` が出て、`tracked` の行が無い（`missing` か `tracked` があれば残り。手順 3b。`tracked` が無く `skip` なら「対象外」） |
 
 ## 手順 1: 範囲を決めて入れる（項目 1）
 
@@ -107,7 +107,7 @@ P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&
 bash "$P/scripts/gitignore-sync.sh"
 ```
 
-`tracked <path>` が出たら、`.gitignore` に書くだけでは追跡が外れない。`bash "$P/scripts/gitignore-sync.sh" --untrack`（`tracked` のものだけを `git rm --cached` で外す）を承認カードで提案し、承認されたときだけ打つ（勝手に打たない）。カードの「注意」に「手元のファイルは残るが、この commit を取り込んだほかの worktree・clone では同じファイルが消える（要るものは先に控える）」「秘密の値は履歴に残るので作り直す」を書く。外した分も手順 8 の commit に入れる。
+`tracked <path>` が出たら、`.gitignore` に書くだけでは追跡が外れない。出た「外し方」の `(cd … --untrack)` の行（`tracked` のものだけを `git rm --cached` で外す）を承認カードで提案し、承認されたときだけ打つ（勝手に打たない）。カードの「注意」に「手元のファイルは残るが、この commit を取り込んだほかの worktree・clone では同じファイルが消える（要るものは先に控える）」「秘密の値は履歴に残るので作り直す」を書く。外した分も手順 8 の commit に入れる。
 
 ## 手順 4: env を設定する（項目 4）
 

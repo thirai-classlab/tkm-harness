@@ -109,7 +109,7 @@ Claude Code で次の 2 行を順に実行します。
 
 #### .gitignore に足す行
 
-`/tkm-harness:init`・`/tkm-harness:update`・`/tkm-harness:onboard`（v4.5.1）は、toplevel の `.gitignore` の末尾に**無い行だけ**を足します。既存の行は変えず、消しません。全部の深さに効く同じ意味の行があるとき、`!` の打ち消し（その行か、中の何かを残す行）があるときは足しません。`.gitignore` が symlink のときは書きません。`.env` は足しません（追跡する流儀があるため。無視も追跡もされていなければ 1 行知らせます）。全プロジェクト共通（`user`）の導入と、このリポに入れていないときの `/update` は触りません。
+`/tkm-harness:init`・`/tkm-harness:update`・`/tkm-harness:onboard`（v4.5.1）は、toplevel の `.gitignore` の末尾に**無い行だけ**を足します。既存の行は変えず、消しません。全部の深さに効く同じ意味の行があるとき、`!` の打ち消し（その行か、中の何かを残す行）があるときは足しません。`.gitignore` が symlink のときは書かず、追跡中のものだけを知らせます。追跡中かの判定は共有する `.gitignore` だけで行い、`.git/info/exclude` と各自のグローバルの除外は数えません。`.env` は足しません（追跡する流儀があるため。無視も追跡もされていなければ 1 行知らせます）。全プロジェクト共通（`user`）の導入と、このリポに入れていないときの `/update` は触りません。
 
 | 足す行 | 何のファイルか |
 |---|---|
@@ -126,6 +126,15 @@ Claude Code で次の 2 行を順に実行します。
 **無視しないもの**（追跡する前提）: `skills-lock.json`・`.claude/rules-archive/`・`.serena/project.yml`（共有する設定）。
 
 **すでに git の管理に入っているファイルは、`.gitignore` に書くだけでは外れません。** 見つけたときは `gitignore-sync.sh --untrack`（実際に無視されるファイルだけを `git rm --cached` で外す。手元のファイルは残る）を承認カードで提案し、承認されたときだけ打ちます。ただし、その commit を取り込んだほかの worktree・clone では同じファイルが消えます。秘密の値は履歴に残るので作り直してください。
+
+**既知の制限**（どれもまれな書き方。追跡を外すのは承認した後だけなので、黙って消えることはありません）:
+
+| 形 | 起きること | どうするか |
+|---|---|---|
+| 入れ子の `.gitignore` の打ち消し（`.tmp/.gitignore` に `*` と `!.gitignore` など） | toplevel に `.tmp/` を足し、残していた `.tmp/.gitignore` を `tracked` と出す | カードを断り、toplevel の `.gitignore` の末尾に `!/.tmp/` を足す |
+| 広い行と打ち消しの組（`.env*` と `!.env.test.local` など） | 後ろに足した `.env*.local` が勝ち、残していたファイルを `tracked` と出す | カードを断り、打ち消しの行（`!.env.test.local`）を末尾にもう一度書く |
+| toplevel だけの `.tmp/*` と `!.tmp/.gitkeep` | `kept` と出して `.tmp/` を足さないので、パッケージの `.tmp/` は無視されず、知らせも出ない | `**/*/.tmp/` のようにパッケージの側の行を自分で足す |
+| `HOME` を実体と大文字小文字だけ違う綴りにしている | ホームが git の toplevel のとき、見分けられずに書く | 足された行を消し、`HOME` の綴りを直す |
 
 ### 5. セッションを閉じて開き直し、もう一度 `/tkm-harness:init` と入力します
 
