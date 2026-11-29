@@ -7,7 +7,7 @@
 ## 1. 立ち上げの 4 手順
 
 1. Project を作り、リポに紐づける
-2. 組込の自動化を On にする（3 章の 4 本）
+2. 組込の自動化を設定する（3 章。On 5 本・Off 6 本）
 3. 項目「種別」を作る（4 章）
 4. wave と feature の issue を作り、並べ替える（5 章）
 
@@ -18,9 +18,13 @@
 - **止める依存**: blocked by で表す。wave の行の並び順が wave の並び
 - **止めた設計**: 種別「設計メモ」・Status「保留」の issue にする。理由と再開条件は本文に書く
 
-## 3. 組込の自動化 4 本の設定値（画面で On にする）
+## 3. 組込の自動化 11 本の設定値（On 5 本・Off 6 本。画面で設定する）
 
-Project の Workflows で次の 4 本を On にする。トークンは要らない。**API では On にできない**（GraphQL にあるのは読むことと `deleteProjectV2Workflow` だけ。2026-11-15 に [リファレンス](https://docs.github.com/en/graphql/reference/projects) で確認）。`hirai-task setup` は URL と設定値を表で出す。
+Project の Workflows（`/workflows`）で、**次の On 5 本を On に、Off 6 本を Off にする**。トークンは要らない。**API では On・Off を変えられない**（GraphQL にあるのは読むことと `deleteProjectV2Workflow` だけ。2026-11-15 に [リファレンス](https://docs.github.com/en/graphql/reference/projects) で確認）。`hirai-task setup` は URL と設定値を表で出す。
+
+作った直後の Project は、**11 本が全部 On** になっている。On の 5 本は設定値（対象・Set Status）も直す。Off の 6 本は、既定の行き先が置き換える前の Status（Todo・In Progress・Done）で、そのまま動くと 8 値の Status を壊す。
+
+**On にする 5 本**
 
 | 自動化 | 設定値 | 効果 |
 |---|---|---|
@@ -28,9 +32,21 @@ Project の Workflows で次の 4 本を On にする。トークンは要らな
 | Pull request linked to issue | Set Status = レビュー中 | PR が task に紐づいたらレビュー中 |
 | Item closed | 対象は issue だけ。Set Status = 完了 | merge で `Closes` が task を閉じたら完了 |
 | Auto-add to project | フィルタ `is:pr`（リポは紐づけたリポ） | PR が Project に入り、取り込みのビューに出る |
+| Auto-add sub-issues to project | On のまま | sub-issue が Project に入る |
 
+**Off にする 6 本**
+
+| 自動化 | Off にする理由 |
+|---|---|
+| Pull request merged | 完了は Item closed が付ける。既定の行き先は置き換え前の Done |
+| Auto-close issue | Status だけを動かして issue を閉じない（閉じるのは merge の `Closes`） |
+| Item reopened | 開き直したときの Status は人と `hirai-task` が決める。着手可へは人だけが動かす |
+| Code changes requested | レビューの出来事で Status を動かさない |
+| Code review approved | レビューの出来事で Status を動かさない |
+| Auto-archive items | アーカイブすると閉じた行が進みの数から消える |
+
+- **On・Off は読める**: `query{user(login:"<owner>"){projectV2(number:<n>){workflows(first:30){nodes{name enabled}}}}}`（組織は `organization(...)`）。**Set Status とフィルタの値は読めない**ので、On の 5 本の設定値は画面で目で確かめる。`hirai-task setup`（Project があるとき）は On/Off の食い違いを出し、`hirai-task ready` は食い違いがあるとき 1 行だけ足す（結果は 24 時間控える。`hirai-task onboarding --refresh` で取り直す）
 - **確かめ方**: 新しい PR の `projectItems.totalCount` が 1 になれば Auto-add が効いている。Item added と Item closed が issue だけに絞れたかは画面で見る
-- Auto-add sub-issues to project も On のままにする（sub-issue が Project に入る）
 
 ## 4. 項目とその値
 
@@ -83,7 +99,7 @@ Project の Workflows で次の 4 本を On にする。トークンは要らな
 
 ビュー 8 枚の作成と、名前・レイアウト・絞り込み・表示する項目（`visibleFieldIds`）は API で変えられる（`createProjectV2View`・`updateProjectV2View`。`hirai-task setup` が行う）。下の 3 つを変える入力は API に無い（2026-11-15 に GraphQL のスキーマ `UpdateProjectV2ViewInput`・`ProjectV2ViewConfigurationInput` と [リファレンス](https://docs.github.com/en/graphql/reference/projects) で確認）ので、人が画面で付ける。
 
-1. **階層表示**: 全体ビューで Hierarchy を On にする
+1. **階層表示**: 全体ビューで Hierarchy を On にする（済んだら `hirai-task onboarding --confirm hierarchy` で控える。画面下の「導入 残り」が消える）
 2. **並べ替え**: wave の並びを決める（全体ビューは並べ替えなしで、Project の行の並びに従う）
 3. **グループ化**: 種別でのグループ化は、どのビューに付けるかが決まっていない。付けるなら人が画面で決める
 
