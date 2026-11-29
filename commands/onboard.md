@@ -165,7 +165,7 @@ statusLine は **1 つしか使われず、プロジェクトの設定がユー�
 
 `run-current` → 無ければ `run-create` → `worker-start` → `assign` の順。`orca orchestration run-current --json` で Run を確かめ、無ければ `orca orchestration run-create --objective "<目的>" --json` で作る。Run が結びついていないと `worker-start` は `consumer_fenced` で失敗する。失敗したら `run-create` してから打ち直し、打ち直す前に receipt の `failedStage` を見て二重に立てない。
 
-コードを触る担当は `orca orchestration worker-start --worktree new-child`（並べて独立に進めるなら `new-top-level`）で、担当ごとに新しい worktree を作って立てる。本体の checkout・`current`・ほかの担当と同じ `path:` には立てない（同じ checkout で検査とレビューを並べると、一時ファイルが検査を壊した例がある）。担当に渡す変更（未コミットの作業・入れたばかりのスキル）は、先にブランチへコミットしてから立てる（新しい worktree はコミットからしか作られない）。読むだけの調査・レビューは同じ worktree でもよいが、検査を回す担当とは分ける。
+git に上げるコードを触る担当は `orca orchestration worker-start --worktree new-child`（並べて独立に進めるなら `new-top-level`）で、担当ごとに新しい worktree を作って立てる。本体の checkout・`current`・ほかの担当と同じ `path:` には立てない（同じ checkout で検査とレビューを並べると、一時ファイルが検査を壊した例がある）。担当に渡す変更（未コミットの作業・入れたばかりのスキル）は、先にブランチへコミットしてから立てる（新しい worktree はコミットからしか作られない）。読むだけの調査・レビューは同じ worktree でもよいが、検査を回す担当とは分ける。git に上げない作業（POC・調査・生成物をリポの外に置くだけの作業）は worktree を作らなくてよい（本体の git に入るファイルは触らない）。
 
 読むだけの担当を既存の checkout に立てるときは `--worktree path:<dir>` だけにし、`--repo`・`--name`・`--display-name`・`--setup` を付けない（新しい worktree を作るときだけのオプションで、付けると `invalid_argument`）。
 

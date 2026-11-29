@@ -3824,8 +3824,8 @@ JSONEOF
     grep -F -- '--worktree path:<dir>' "$ROOT/$of" | grep -F -- '--display-name' | grep -qF 'invalid_argument' \
       || pr_bad="$pr_bad $of に既存の checkout へ立てるときは --worktree path: だけ、の 1 行が無い"
     # コードを触る担当は新しい worktree に立て、渡す変更は先にコミットする
-    grep -qF -- 'worker-start --worktree new-child' "$ROOT/$of" && grep -qF '先にブランチへコミットしてから立てる' "$ROOT/$of" \
-      || pr_bad="$pr_bad $of にコードを触る担当は --worktree new-child・渡す変更は先にコミット、が無い"
+    grep -qF -- 'worker-start --worktree new-child' "$ROOT/$of" && grep -qF '先にブランチへコミットしてから立てる' "$ROOT/$of" && grep -qF 'worktree を作らなくてよい' "$ROOT/$of" \
+      || pr_bad="$pr_bad $of にコードを触る担当は --worktree new-child・渡す変更は先にコミット・git に上げない作業は worktree 不要、が無い"
   done
 
   # /onboard の要の文: 2.x が user の範囲なら disable は --scope project (update の例外)・settings.local.json の true が勝つ・
