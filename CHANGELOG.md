@@ -4,6 +4,14 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.5.1
+movie リポへの導入で、`.claude/state/latest.md`（`/tkm-harness:state save` の引き継ぎメモ）が git の管理に入ったまま、何度も commit に混ざった。4.5.0 の `commands/`・`scripts/`・`templates/` には `.gitignore` を扱う所が 1 つも無かった。
+
+- **`scripts/gitignore-sync.sh`（新しい）**: toplevel の `.gitignore` に、無い行だけを末尾に足す（`**/.claude/state/`・`**/.claude/settings.local.json`・`**/.claude/worktrees/`・`**/.claude/*.bak`・`**/docs/rules-reference/*.bak`・`.tmp/`・`**/.serena/cache/`・`**/.serena/project.local.yml`・`.env*.local`）。既存の行は変えない・消さない。同じ意味の行・`!` の打ち消しがあれば足さない。`skills-lock.json`・`.claude/rules-archive/`・`.serena/project.yml` は追跡する前提で無視しない
+- **`/tkm-harness:init`（手順 7）・`/tkm-harness:update`（手順 4）**: 上を打つ。全プロジェクト共通（`user`）では打たない。すでに追跡されているものは知らせ、`git rm --cached`（手元のファイルは残る）を承認カードで提案する（勝手に打たない）
+- **`/tkm-harness:onboard`**: 項目 11「.gitignore」を足した（手順 3b。上の行がすべてあり、追跡されていなければ済）
+- **試験**: smoke の case 10 に、無い行だけ足す・既存は変えない・二度目は何もしない・user 指定と未導入のリポでは書かない・打ち消し・追跡中は知らせるだけ、を足した（case・hook・skill の数は増やしていない）
+
 ## 4.5.0
 GitHub Project で使うリポを新しく導入する手順（個人アカウントのリポ。2.x〔`hirai-lite-v2`〕から移った）を手でやった記録から、繰り返せる形にした。手作業で見つかったのは 5 つ: (1) `hirai-task setup --apply` の紐づけが個人のリポで落ちた（`gh project link <n> --owner @me --repo app` が `Could not resolve to a Repository with the name '@me/app'` になる）。(2) 作った直後の Project は組込の自動化 11 本が全部 On なのに、文書は On にする 5 本しか書いておらず、Off にする 6 本が分からなかった。(3) 導入の順（範囲・移行・env・Project・画面の設定・worktree: block・2.x の uninstall）がどこにも 1 つにまとまっていなかった。(4) 画面下の表示が空になる・Orca に使用量が届かない（statusLine は 1 つしか使われず、プロジェクトの設定がユーザーの設定を隠す。Orca の道具は JSON を Orca へ送るだけで何も表示しない）。(5) smoke の case 9 が main で落ちていた（試験に実名の GitHub の名前が入っていた）。
 

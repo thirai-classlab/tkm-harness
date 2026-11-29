@@ -3359,6 +3359,59 @@ for name, cfg in servers.items():
 PY
 }
 
+# gitignore_issues <プラグインの root> -> 導入・更新の .gitignore の整え方の不備を stdout（無ければ空）。
+# /init の手順 7 と /update の手順 4 を逐語に取り出して走らせる。
+gitignore_issues() {
+  local r="$1" w bad="" ib ub rc out l blk='/^```bash$/ { b = ""; c = 1; next } c && /^```$/ { if (b ~ /rules-reference\/approval-template\.md/) { printf "%s", b; exit } c = 0; next } c { b = b $0 "\n" }'
+  ib="$(awk "$blk" "$r/commands/init.md")"; ub="$(awk "$blk" "$r/commands/update.md")"
+  w="$(mkt)"; mkdir -p "$w/h"
+  for l in p u pkg un up trk env; do git init -q "$w/$l" 2>/dev/null; done
+  gi_run() { (cd "$1" && env CLAUDE_PLUGIN_ROOT="$r" HOME="$w/h" GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 bash -c "$2" 2>&1); }
+  # (a) 無い行だけ足す・既存の行は 1 バイトも変えない（末尾の改行が無い file・同じ意味の行がある file）
+  printf 'node_modules/\n.tmp/\n/.claude/state' > "$w/p/.gitignore"; cp "$w/p/.gitignore" "$w/before"
+  gi_run "$w/p" "$ib" >/dev/null
+  head -c "$(wc -c < "$w/before" | tr -d ' ')" "$w/p/.gitignore" | cmp -s - "$w/before" || bad="$bad 既存の行が変わった"
+  [ "$(grep -c 'tmp/' "$w/p/.gitignore")" = 1 ] && [ "$(grep -c 'claude/state' "$w/p/.gitignore")" = 1 ] || bad="$bad ある行をもう一度足した"
+  for l in .claude/state/latest.md .claude/settings.local.json .claude/worktrees/a/f .claude/statusline.sh.bak \
+    docs/rules-reference/approval-template.md.bak .tmp/report.md .serena/cache/x .serena/project.local.yml .env.local apps/web/.env.production.local; do
+    git -C "$w/p" -c core.excludesFile=/dev/null check-ignore -q "$l" || bad="$bad 無視されない:$l"
+  done
+  for l in .serena/project.yml skills-lock.json .claude/rules-archive/.gitkeep .claude/statusline.sh .claude/settings.json .env .env.example notes.bak; do
+    git -C "$w/p" -c core.excludesFile=/dev/null check-ignore -q "$l" && bad="$bad 無視してはいけない:$l"
+  done
+  # (b) 二度目は何もしない
+  cp "$w/p/.gitignore" "$w/once"; gi_run "$w/p" "$ib" >/dev/null
+  cmp -s "$w/once" "$w/p/.gitignore" || bad="$bad 二度目に書き換えた"
+  # (c) user 指定では足さない
+  gi_run "$w/u" "${ib/SCOPE=;/SCOPE=user;}" >/dev/null
+  [ ! -e "$w/u/.gitignore" ] || bad="$bad user 指定で .gitignore を書いた"
+  # (d) パッケージから打っても toplevel の .gitignore に足す。root だけに効く既存の行では済にしない
+  mkdir -p "$w/pkg/apps/api"; printf '.claude/state/\n' > "$w/pkg/.gitignore"; gi_run "$w/pkg/apps/api" "$ib" >/dev/null
+  { [ ! -e "$w/pkg/apps/api/.gitignore" ] && grep -qxF '**/.claude/state/' "$w/pkg/.gitignore"; } || bad="$bad パッケージの控えが無視されない"
+  # (e) 打ち消し（!）の行があるものは足さない
+  printf '!.env*.local\n' > "$w/env/.gitignore"; gi_run "$w/env" "$ib" >/dev/null
+  grep -qxF '.env*.local' "$w/env/.gitignore" && bad="$bad 打ち消しの行を上書きする行を足した"
+  # (f) 追跡中のものは知らせるだけで外さない。--check は書かない
+  mkdir -p "$w/trk/.claude/state" "$w/trk/.serena"; echo s > "$w/trk/.claude/state/latest.md"; echo y > "$w/trk/.serena/project.yml"
+  git -C "$w/trk" add -A -f 2>/dev/null
+  out="$(gi_run "$w/trk" 'bash "$CLAUDE_PLUGIN_ROOT/scripts/gitignore-sync.sh" --check')"
+  { [ ! -e "$w/trk/.gitignore" ] && grep -qxF 'missing .tmp/' <<<"$out"; } || bad="$bad --check が書いた・足りない行を出さない:[$out]"
+  out="$(gi_run "$w/trk" "$ib")"
+  { grep -qxF 'tracked .claude/state/latest.md' <<<"$out" && grep -qF 'rm -r --cached' <<<"$out" && ! grep -qF 'tracked .serena/project.yml' <<<"$out"; } \
+    || bad="$bad 追跡中の控えを知らせない:[$out]"
+  git -C "$w/trk" ls-files --error-unmatch .claude/state/latest.md >/dev/null 2>&1 || bad="$bad 勝手に追跡を外した"
+  # (g) /update: このリポに入れてあれば足し、入れていない（全プロジェクト共通だけ）なら足さない
+  gi_run "$w/un" "$ub" >/dev/null
+  [ ! -e "$w/un/.gitignore" ] || bad="$bad /update が入れていないリポに .gitignore を書いた"
+  mkdir -p "$w/up/.claude/rules"; gi_run "$w/up" "$ub" >/dev/null
+  grep -qxF '**/.claude/settings.local.json' "$w/up/.gitignore" 2>/dev/null || bad="$bad /update が .gitignore を整えない"
+  git -C "$w/up" -c core.excludesFile=/dev/null check-ignore -q apps/api/.claude/state/coordinator || bad="$bad パッケージの state が無視されない"
+  # (h) 手順書の側: 承認カードで提案する・/onboard の確かめる項目に在る
+  for l in init.md update.md onboard.md; do grep -qF 'git rm --cached' "$r/commands/$l" || bad="$bad $l に git rm --cached の提案が無い"; done
+  grep -qF 'gitignore-sync.sh" --check' "$r/commands/onboard.md" && grep -qF '| 11 | .gitignore |' "$r/commands/onboard.md" || bad="$bad onboard.md に .gitignore の項目が無い"
+  rm -rf "$w"; printf '%s' "$bad"
+}
+
 case_10() {
   local f base name desc bad=""
   # (a) .mcp.json は妥当な JSON で、env の値が全て ${...} 参照 (実値の直書き禁止)
@@ -3911,6 +3964,9 @@ old-one@hirai-lite scope=local projectPath=$obw/here [このリポ]"
   [ "${n_up:-0}" -le 220 ] || pr_bad="$pr_bad update.md ${n_up} 行 (<=220)"
   n_in="$(grep -c '' "$ROOT/commands/init.md" | tr -d ' ')"
   [ "${n_in:-0}" -le 310 ] || pr_bad="$pr_bad init.md ${n_in} 行 (<=310)"
+  # 導入・更新は .gitignore に無い行だけを足す（user 指定では足さない・追跡中は知らせるだけ）。
+  local gi_bad; gi_bad="$(gitignore_issues "$ROOT")"
+  [ -z "$gi_bad" ] || pr_bad="$pr_bad .gitignore:[${gi_bad}]"
   # 「退避」はコピーを移動と誤解させる語。禁止を述べている 1 行 (…と書かない) 以外に出たら落とす。
   if grep -n '退避' "$ROOT/commands/update.md" | grep -qv 'と書かない'; then
     pr_bad="$pr_bad update.md にコピーを移動と誤解させる語 (退避) が残っている"

@@ -135,7 +135,8 @@ bash "$D/statusline.sh" </dev/null
 
 ```bash
 P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&1 && python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); r=[x for k,v in d.get("plugins",{}).items() if k.split("@",1)[0]==sys.argv[2] for x in v if x.get("installPath")]; r.sort(key=lambda x:[int(n) if n.isdigit() else 0 for n in re.split(r"[.]", str(x.get("version","0")).split("-",1)[0])]); print(r[-1]["installPath"] if r else "")' "$HOME/.claude/plugins/installed_plugins.json" tkm-harness 2>/dev/null)"; [ -d "$P" ] || P="$(ls -d "$HOME"/.claude/plugins/cache/*/tkm-harness/*/ 2>/dev/null | sort -V | tail -1)"; P="${P%/}"
-SCOPE=; if [ "$SCOPE" = user ]; then echo "skip 台帳 / 設計メモ / 記録帳 (全プロジェクト共通には作らない)"; elif ls -d .claude/tasks .claude/draft .claude/rules-reference 2>/dev/null | grep -q .; then echo "skip 旧レイアウト — .claude/ の書類を /tkm-harness:update で docs/ へ移してから作る"
+SCOPE=; [ "$SCOPE" = user ] || bash "$P/scripts/gitignore-sync.sh"  # .gitignore に無い行だけ足す
+if [ "$SCOPE" = user ]; then echo "skip 台帳 / 設計メモ / 記録帳 (全プロジェクト共通には作らない)"; elif ls -d .claude/tasks .claude/draft .claude/rules-reference 2>/dev/null | grep -q .; then echo "skip 旧レイアウト — .claude/ の書類を /tkm-harness:update で docs/ へ移してから作る"
 else BASE=docs; mkdir -p "$BASE/tasks" "$BASE/draft" "$BASE/rules-reference"; : > "$BASE/draft/.gitkeep"
 . "$P/scripts/tasks-path.sh"  # 台帳の 2 ファイルは tasks: が ledger のときだけ作る (github-project のリポには作らない)
 if [ "$(harness_tasks_form "$PWD")" = ledger ]; then
@@ -147,7 +148,7 @@ ls "$BASE/rules-reference/incidents.md" "$BASE/rules-reference/approval-template
 fi
 ```
 
-`docs/` が新しくできたかどうかを手元に控える (手順 9 の報告で 1 行使う)。`skip 旧レイアウト` と出たときは、手順 9 の報告で書類の行を出さず、代わりに `/tkm-harness:update` を案内する 1 行を書く。 **PR の本文の雛形**（`templates/pull_request_template.md`・4 種別）は、導入先に `pull_request_template.md` がリポ直下・`docs/`・`.github/` のどこにも無いときだけ `.github/pull_request_template.md` へ置く。あれば 1 バイトも触らない（`kept`）。`user` 指定時は置かない。置いたときは手順 9 の報告で 1 行足す（`✅ PR の本文の雛形を置きました → .github/pull_request_template.md`。画面のキャプチャを載せる道具は `hirai-pr-asset`）。
+`docs/` が新しくできたかどうかを手元に控える (手順 9 の報告で 1 行使う)。`skip 旧レイアウト` と出たときは、手順 9 の報告で書類の行を出さず、代わりに `/tkm-harness:update` を案内する 1 行を書く。 **PR の本文の雛形**（`templates/pull_request_template.md`・4 種別）は、導入先に `pull_request_template.md` がリポ直下・`docs/`・`.github/` のどこにも無いときだけ `.github/pull_request_template.md` へ置く。あれば 1 バイトも触らない（`kept`）。`user` 指定時は置かない。置いたときは手順 9 の報告で 1 行足す（`✅ PR の本文の雛形を置きました → .github/pull_request_template.md`。画面のキャプチャを載せる道具は `hirai-pr-asset`）。 **`.gitignore`**（toplevel。`user` 指定時は触らない）には、各自の控えと秘密の行を無いものだけ足す（`scripts/gitignore-sync.sh`。既存の行は変えない）。`added` が出たら手順 9 に 1 行足す: `✅ git に入れないファイルの指定を足しました → .gitignore（<件数> 行。commit してください）`。**`tracked <path>` が出たら**、`.gitignore` だけでは追跡が外れないので、出た `git rm --cached` のコマンドを**手順 5 の承認の型（承認カード → `AskUserQuestion`）で**提案し、承認されたときだけ打つ（勝手に打たない）。カードの「注意」に「手元のファイルは残るが、この commit を取り込んだほかの worktree・clone では同じファイルが消える」「秘密の値（`.env*.local` など）は履歴に残るので作り直す」を書く。
 
 ## 8. 二重ロードを調べる
 
@@ -304,7 +305,6 @@ echo "== 既存の書類 =="; find docs -name '*.md' 2>/dev/null | head -20; ech
 - 作ったと報告したファイルがすべて実在し、**中身が見出しだけのファイルが 1 つも無い**。
 
 ## 次回セッションの宿題 (ロードの実測)
-
 配置しただけではロードは検証できず、**同じセッションでは確認できない** (rules は起動時に読まれるため)。`/init` の終了条件には含めない。次にこのリポジトリでセッションを開いた時、冒頭で `core.md` の文言 (例: `commit 粒度`) が載っていて `tasks.md` の文言 (例: `台帳は 1 枚`) が載っておらず、台帳を Read した後に後者が載れば層は正しい。載り方が違えば該当ファイルの `paths:` を直す。
 
 ホーム側 (`user` 指定) に置いた場合、`~/.claude/rules/` が読まれること自体は[公式ドキュメント](https://code.claude.com/docs/en/memory.md)に明記があるが、`paths:` 付きファイルがホーム側でも「該当ファイルを開いた時だけ」読まれるかは明記が無い。上の宿題で実測して確かめる。

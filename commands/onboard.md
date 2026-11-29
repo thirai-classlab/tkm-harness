@@ -1,5 +1,5 @@
 ---
-description: このリポを tkm-harness の GitHub Project の形で使いはじめる手順を、いまの状態を調べて「済 / 残り」で見せ、残りを上から順に進める。範囲の選び方（Orca は project）・2.x からの移行・env の設定・Project の立ち上げ・GitHub の画面の設定（On 5 本・Off 6 本・階層表示）・worktree: block・2.x の uninstall・画面下の表示まで。何度打っても、済んだものは飛ばす。
+description: このリポを tkm-harness の GitHub Project の形で使いはじめる手順を、いまの状態を調べて「済 / 残り」で見せ、残りを上から順に進める。範囲の選び方（Orca は project）・2.x からの移行・env の設定・Project の立ち上げ・GitHub の画面の設定（On 5 本・Off 6 本・階層表示）・worktree: block・2.x の uninstall・画面下の表示・.gitignore まで。何度打っても、済んだものは飛ばす。
 disable-model-invocation: true
 ---
 
@@ -45,6 +45,7 @@ hirai-task setup --json | python3 -I -c 'import json,sys
 raw = sys.stdin.read()
 print("setup の steps =", len(json.loads(raw)["steps"]), "件") if raw.startswith("{") else print("setup を読めなかった（未確認）")'
 P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&1 && python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); r=[x for k,v in d.get("plugins",{}).items() if k.split("@",1)[0]==sys.argv[2] for x in v if x.get("installPath")]; r.sort(key=lambda x:[int(n) if n.isdigit() else 0 for n in re.split(r"[.]", str(x.get("version","0")).split("-",1)[0])]); print(r[-1]["installPath"] if r else "")' "$HOME/.claude/plugins/installed_plugins.json" tkm-harness 2>/dev/null)"; [ -d "$P" ] || P="$(ls -d "$HOME"/.claude/plugins/cache/*/tkm-harness/*/ 2>/dev/null | sort -V | tail -1)"; P="${P%/}"
+bash "$P/scripts/gitignore-sync.sh" --check
 for d in .claude "$HOME/.claude"; do
   [ -f "$d/statusline.sh" ] || [ -f "$d/tasks-path.sh" ] || continue
   for n in statusline.sh tasks-path.sh context-usage.sh; do
@@ -53,7 +54,7 @@ for d in .claude "$HOME/.claude"; do
 done
 ```
 
-出力から、次の 10 項目を **済 / 残り** で表にして見せる（表のあとに、残りの 1 つ目から進める）。判定は下の「済の条件」。読めなかった項目は「未確認」と書き、勝手に済にしない。
+出力から、次の 11 項目を **済 / 残り** で表にして見せる（表のあとに、残りの 1 つ目から進める）。判定は下の「済の条件」。読めなかった項目は「未確認」と書き、勝手に済にしない。
 
 | # | 項目 | 済の条件 |
 |---|---|---|
@@ -67,6 +68,7 @@ done
 | 8 | 画面下の表示 | `.claude/settings.json` か `settings.local.json` の `statusLine` が `tkm`、またはどちらも `なし` でユーザー設定が `Orca`・`なし` 以外（手順 7） |
 | 9 | worktree: block | `TKM_HARNESS_WORKTREE=block`（Orca の worktree で並行に進めるリポだけ。使わなければ「対象外」） |
 | 10 | 2.x の uninstall | `[このリポ]` の `hirai-lite-v2` の行が 0 件。`[別のリポ]` は数えない（そのリポで `/tkm-harness:onboard`）。`[消えた場所]` も数えない（掃除は任意）。`[全体]`（user）は、ほかに 2.x を使うリポが無いと利用者が確かめてから数える（材料: `ls ~/.claude/plugins/data/hirai-lite-v2-hirai-lite/`）。それまでは「対象外（ほかのリポがまだ使う）」 |
+| 11 | .gitignore | 手順 0 に `ok .gitignore` が出て、`tracked` の行が無い（`missing` か `tracked` があれば残り。手順 3b。`skip` なら「対象外」） |
 
 ## 手順 1: 範囲を決めて入れる（項目 1）
 
@@ -95,6 +97,17 @@ claude plugin install tkm-harness@tkm-harness --scope project
 **`/tkm-harness:update`・`/tkm-harness:config`・`/tkm-harness:project-setup` は `disable-model-invocation: true` で Claude からは呼べない。`$P/commands/<名前>.md`（`update.md`・`config.md`・`project-setup.md`。`$P` は手順 0 の素材行）を Read し、その手順をこの場で実行する**（利用者に打ち直してもらわない。端末で打つ `claude plugin …` は利用者。承認は相手の手順のカードを使う）。
 
 `update.md` の手順を行う（画面下の `statusline.sh`・`tasks-path.sh`・`context-usage.sh` の写しを最新にし、`mode.yml` の項目を `env` へ移す）。**2.x の控えの形が `none` だったときは `TKM_HARNESS_TASKS` が自動では書かれない**ので、手順 4 で手で書く。
+
+## 手順 3b: .gitignore を整える（項目 11）
+
+`missing` があれば、足す行を見せて**承認を取ってから**打つ（toplevel の `.gitignore` の末尾に無い行だけを足す。既存の行は変えない。手順 8 の commit に入れる）:
+
+```bash
+P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&1 && python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); r=[x for k,v in d.get("plugins",{}).items() if k.split("@",1)[0]==sys.argv[2] for x in v if x.get("installPath")]; r.sort(key=lambda x:[int(n) if n.isdigit() else 0 for n in re.split(r"[.]", str(x.get("version","0")).split("-",1)[0])]); print(r[-1]["installPath"] if r else "")' "$HOME/.claude/plugins/installed_plugins.json" tkm-harness 2>/dev/null)"; [ -d "$P" ] || P="$(ls -d "$HOME"/.claude/plugins/cache/*/tkm-harness/*/ 2>/dev/null | sort -V | tail -1)"; P="${P%/}"
+bash "$P/scripts/gitignore-sync.sh"
+```
+
+`tracked <path>` が出たら、`.gitignore` に書くだけでは追跡が外れない。出たコマンド（`git rm --cached`）を承認カードで提案し、**承認されたときだけ打つ**（勝手に打たない）。カードの「注意」に「手元のファイルは残るが、この commit を取り込んだほかの worktree・clone では同じファイルが消える（要るものは先に控える）」「秘密の値は履歴に残るので作り直す」を書く。外した分も手順 8 の commit に入れる。
 
 ## 手順 4: env を設定する（項目 4）
 
@@ -159,7 +172,7 @@ statusLine は **1 つしか使われず、プロジェクトの設定がユー�
 
 ## 手順 8: 設定を commit する
 
-ここまでに変えたファイルを 1 つの commit にして既定の branch に入れる: `.claude/settings.json`（`env`・`enabledPlugins`・`statusLine`）と、手順 3 で入れ替わった写し（`.claude/statusline.sh`・`tasks-path.sh`・`context-usage.sh`）。**承認を取ってから** commit する（承認カードの「承認すると」に、入るファイルの一覧と「戻すときは revert」を書く）。既定の branch への push・PR の merge は `/tkm-harness:commit` の決まりに従う。
+ここまでに変えたファイルを 1 つの commit にして既定の branch に入れる: `.gitignore`（と手順 3b で外した追跡）・`.claude/settings.json`（`env`・`enabledPlugins`・`statusLine`）と、手順 3 で入れ替わった写し（`.claude/statusline.sh`・`tasks-path.sh`・`context-usage.sh`）。**承認を取ってから** commit する（承認カードの「承認すると」に、入るファイルの一覧と「戻すときは revert」を書く）。既定の branch への push・PR の merge は `/tkm-harness:commit` の決まりに従う。
 
 ## Orca で担当を振り出すときの順番（手順 9 の前に伝える。Orca を使わなければ飛ばす）
 
@@ -209,9 +222,9 @@ claude plugin uninstall hirai-lite-v2@hirai-lite --scope <その行の範囲> --
 
 ## 手順 11: 報告する
 
-手順 0 をもう一度回し、10 項目の表（済 / 残り / 対象外 / 未確認）と、残りの次の 1 手だけを出す。残りが 0 なら「導入は済」と言う。
+手順 0 をもう一度回し、11 項目の表（済 / 残り / 対象外 / 未確認）と、残りの次の 1 手だけを出す。残りが 0 なら「導入は済」と言う。
 
 ## 判定できる終了条件
 
-- 手順 0 の 10 項目すべてが「済」か「対象外」で、`hirai-task onboarding` が「自動化」「階層表示」とも済。
+- 手順 0 の 11 項目すべてが「済」か「対象外」で、`hirai-task onboarding` が「自動化」「階層表示」とも済。
 - 2 回目に打ったとき、済の項目に何も書き込まず・承認も求めなかった（冪等）。
