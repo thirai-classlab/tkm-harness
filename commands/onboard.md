@@ -100,14 +100,14 @@ claude plugin install tkm-harness@tkm-harness --scope project
 
 ## 手順 3b: .gitignore を整える（項目 11）
 
-`missing` があれば、足す行を見せて**承認を取ってから**打つ（toplevel の `.gitignore` の末尾に無い行だけを足す。既存の行は変えない。手順 8 の commit に入れる）:
+`missing` があれば打ち、足した行（`added`）を見せる（toplevel の `.gitignore` の末尾に無い行だけを足す。既存の行は変えない。手順 3 の `update.md` で足し済みのこともある）。commit は手順 8（承認あり）に入れる:
 
 ```bash
 P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&1 && python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); r=[x for k,v in d.get("plugins",{}).items() if k.split("@",1)[0]==sys.argv[2] for x in v if x.get("installPath")]; r.sort(key=lambda x:[int(n) if n.isdigit() else 0 for n in re.split(r"[.]", str(x.get("version","0")).split("-",1)[0])]); print(r[-1]["installPath"] if r else "")' "$HOME/.claude/plugins/installed_plugins.json" tkm-harness 2>/dev/null)"; [ -d "$P" ] || P="$(ls -d "$HOME"/.claude/plugins/cache/*/tkm-harness/*/ 2>/dev/null | sort -V | tail -1)"; P="${P%/}"
 bash "$P/scripts/gitignore-sync.sh"
 ```
 
-`tracked <path>` が出たら、`.gitignore` に書くだけでは追跡が外れない。出たコマンド（`git rm --cached`）を承認カードで提案し、**承認されたときだけ打つ**（勝手に打たない）。カードの「注意」に「手元のファイルは残るが、この commit を取り込んだほかの worktree・clone では同じファイルが消える（要るものは先に控える）」「秘密の値は履歴に残るので作り直す」を書く。外した分も手順 8 の commit に入れる。
+`tracked <path>` が出たら、`.gitignore` に書くだけでは追跡が外れない。`bash "$P/scripts/gitignore-sync.sh" --untrack`（`tracked` のものだけを `git rm --cached` で外す）を承認カードで提案し、承認されたときだけ打つ（勝手に打たない）。カードの「注意」に「手元のファイルは残るが、この commit を取り込んだほかの worktree・clone では同じファイルが消える（要るものは先に控える）」「秘密の値は履歴に残るので作り直す」を書く。外した分も手順 8 の commit に入れる。
 
 ## 手順 4: env を設定する（項目 4）
 

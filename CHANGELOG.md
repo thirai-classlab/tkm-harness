@@ -5,10 +5,10 @@
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
 ## 4.5.1
-movie リポへの導入で、`.claude/state/latest.md`（`/tkm-harness:state save` の引き継ぎメモ）が git の管理に入ったまま、何度も commit に混ざった。4.5.0 の `commands/`・`scripts/`・`templates/` には `.gitignore` を扱う所が 1 つも無かった。
+導入先のリポで、`.claude/state/latest.md`（`/tkm-harness:state save` の引き継ぎメモ）が git の管理に入ったまま、何度も commit に混ざった。4.5.0 の `commands/`・`scripts/`・`templates/` には `.gitignore` を扱う所が 1 つも無かった。
 
-- **`scripts/gitignore-sync.sh`（新しい）**: toplevel の `.gitignore` に、無い行だけを末尾に足す（`**/.claude/state/`・`**/.claude/settings.local.json`・`**/.claude/worktrees/`・`**/.claude/*.bak`・`**/docs/rules-reference/*.bak`・`.tmp/`・`**/.serena/cache/`・`**/.serena/project.local.yml`・`.env*.local`）。既存の行は変えない・消さない。同じ意味の行・`!` の打ち消しがあれば足さない。`skills-lock.json`・`.claude/rules-archive/`・`.serena/project.yml` は追跡する前提で無視しない
-- **`/tkm-harness:init`（手順 7）・`/tkm-harness:update`（手順 4）**: 上を打つ。全プロジェクト共通（`user`）では打たない。すでに追跡されているものは知らせ、`git rm --cached`（手元のファイルは残る）を承認カードで提案する（勝手に打たない）
+- **`scripts/gitignore-sync.sh`（新しい）**: toplevel の `.gitignore` に、無い行だけを末尾に足す（`**/.claude/state/`・`**/.claude/settings.local.json`・`**/.claude/worktrees/`・`**/.claude/*.bak`・`**/docs/rules-reference/*.bak`・`.tmp/`・`**/.serena/cache/`・`**/.serena/project.local.yml`・`.env*.local`）。既存の行は変えない・消さない。全部の深さに効く同じ意味の行か、`!` の打ち消し（その行か、中の何かを残す行）があれば足さない。symlink の `.gitignore`・ホーム・git の外には書かない。追跡中の検出は `git check-ignore --no-index` に通し、実際に無視されるものだけを知らせる。`skills-lock.json`・`.claude/rules-archive/`・`.serena/project.yml` は追跡する前提で無視しない
+- **`/tkm-harness:init`（手順 7）・`/tkm-harness:update`（手順 4）**: 上を打つ。全プロジェクト共通（`user`）では打たない。すでに追跡されているものは知らせ、`gitignore-sync.sh --untrack`（知らせたものだけを `git rm --cached` で外す。手元のファイルは残る）を承認カードで提案する（勝手に打たない）
 - **`/tkm-harness:onboard`**: 項目 11「.gitignore」を足した（手順 3b。上の行がすべてあり、追跡されていなければ済）
 - **試験**: smoke の case 10 に、無い行だけ足す・既存は変えない・二度目は何もしない・user 指定と未導入のリポでは書かない・打ち消し・追跡中は知らせるだけ、を足した（case・hook・skill の数は増やしていない）
 

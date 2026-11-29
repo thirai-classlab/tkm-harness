@@ -93,7 +93,6 @@ Claude Code で次の 2 行を順に実行します。
 - `.claude/mode.yml` — mode（進め方）の予備（本体は各自の `.claude/settings.local.json`。→ [mode（進め方）とは](#mode進め方とは)）。**すでにホーム側（`~/.claude/mode.yml`）に持っている人には、プロジェクト側に新しく作りません**（そちらを黙って覆い隠さないため）
 - `CLAUDE.md` — このプロジェクトの説明（概要 / 使っている技術 / よく使うコマンド）の下書き。中身は**次の `/tkm-harness:init` で伺って埋めます**。すでにある場合は触りません
 - `docs/` — 書類の置き場。**無ければ作ります**（`docs/draft/` 設計メモ / `docs/rules-reference/` 困ったことの記録帳と承認の型）。**プロジェクトの書類は常にここです。** 旧版（v1.8.0 以前）で `.claude/tasks/` などに作った環境は、`/tkm-harness:update` が `docs/` へ移します（中身はそのまま移動します）
-
 - `.gitignore`（リポの toplevel） — 下の「[.gitignore に足す行](#gitignore-に足す行)」のうち無い行だけを足します
 
 **このとき、ファイルを作るためのシェルコマンド（`cp` `mkdir` `python3` など）を実行してよいか、そのつど聞かれます。**
@@ -110,7 +109,7 @@ Claude Code で次の 2 行を順に実行します。
 
 #### .gitignore に足す行
 
-`/tkm-harness:init`・`/tkm-harness:update`・`/tkm-harness:onboard`（v4.5.1）は、toplevel の `.gitignore` の末尾に**無い行だけ**を足します。既存の行は変えず、消しません。同じ意味の行や `!` の打ち消しがある行は足しません。全プロジェクト共通（`user`）の導入と、このリポに入れていないときの `/update` は触りません。
+`/tkm-harness:init`・`/tkm-harness:update`・`/tkm-harness:onboard`（v4.5.1）は、toplevel の `.gitignore` の末尾に**無い行だけ**を足します。既存の行は変えず、消しません。全部の深さに効く同じ意味の行があるとき、`!` の打ち消し（その行か、中の何かを残す行）があるときは足しません。`.gitignore` が symlink のときは書きません。`.env` は足しません（追跡する流儀があるため。無視も追跡もされていなければ 1 行知らせます）。全プロジェクト共通（`user`）の導入と、このリポに入れていないときの `/update` は触りません。
 
 | 足す行 | 何のファイルか |
 |---|---|
@@ -126,7 +125,7 @@ Claude Code で次の 2 行を順に実行します。
 
 **無視しないもの**（追跡する前提）: `skills-lock.json`・`.claude/rules-archive/`・`.serena/project.yml`（共有する設定）。
 
-**すでに git の管理に入っているファイルは、`.gitignore` に書くだけでは外れません。** 見つけたときは `git rm --cached`（手元のファイルは残る）を承認カードで提案し、承認されたときだけ打ちます。ただし、その commit を取り込んだほかの worktree・clone では同じファイルが消えます。秘密の値は履歴に残るので作り直してください。
+**すでに git の管理に入っているファイルは、`.gitignore` に書くだけでは外れません。** 見つけたときは `gitignore-sync.sh --untrack`（実際に無視されるファイルだけを `git rm --cached` で外す。手元のファイルは残る）を承認カードで提案し、承認されたときだけ打ちます。ただし、その commit を取り込んだほかの worktree・clone では同じファイルが消えます。秘密の値は履歴に残るので作り直してください。
 
 ### 5. セッションを閉じて開き直し、もう一度 `/tkm-harness:init` と入力します
 
