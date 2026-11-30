@@ -97,7 +97,7 @@ APPROVAL_TEMPLATE='docs/rules-reference/approval-template.md'
 #   その除外理由に「手順 8」と書いていた (実際の差分承認は手順 5、手順 8 は二重ロード検査)。
 #   v1.14.2 で誤記ごと解消し、検査対象に入れた。
 #   update.md / new-task.md は承認を求める箇所を持たない (報告して止まるだけ)。
-APPROVAL_SITES='init.md update.md add-rule.md state.md config.md new-draft.md start-task.md finish-task.md commit.md rules-audit.md verify.md'
+APPROVAL_SITES='init.md update.md onboard.md add-rule.md state.md config.md new-draft.md start-task.md finish-task.md commit.md rules-audit.md verify.md'
 
 # smoke 自体は外部通信しない。更新検知を要する case 7/8 だけが個別に on を渡す。
 export HARNESS_UPDATE_CHECK=off
@@ -1683,6 +1683,61 @@ case_1() {
     fail 1 "壊れた控え + 壊れた JSON でも 2 行 + exit 0" "exit=${rc} ${why}"; return
   fi
 
+  # 導入の残り (2 行目の末尾) と、notify: orca のときの Orca の道具への転送 (v4.5.0)。
+  #   残り: GitHub の形のとき、控え (hirai-task onboarding が書く) を読むだけで「導入 残り N: 項目 → /tkm-harness:onboard」を出し、
+  #         残りが無い・台帳の形・HC_STATUSLINE_NOTICE=off では出さない。どの場合も 2 行 + exit 0。
+  #   転送: notify が orca で ~/.orca/agent-hooks/claude-statusline.sh が実行できるときだけ、受けた JSON をそのまま背景で渡す。
+  #         off・道具なし・実行権なしでは渡さない。道具が遅い・失敗・大量に出力しても、この表示の 2 行・exit 0・速さは変わらない。
+  local ob ob_h ob_r ob_f ob_out ob_bad="" ob_i ob_t0 ob_dt
+  ob="$(mkt)"; ob_h="$ob/h"; ob_r="$ob/r"
+  ob_f="$ob_h/.claude/plugins/data/tkm-harness-tkm-harness/onboard-ex-org-ex-repo.json"
+  mkdir -p "$ob_r/.claude" "$ob_h/.orca/agent-hooks" "$(dirname "$ob_f")"
+  git -C "$ob_r" init -q 2>/dev/null; git -C "$ob_r" remote add origin https://github.com/ex-org/ex-repo.git 2>/dev/null
+  ob_settings() { printf '{"env":{"TKM_HARNESS_TASKS":"%s","TKM_HARNESS_NOTIFY":"%s"}}\n' "$1" "$2" > "$ob_r/.claude/settings.json"; }
+  ob_default='{"rate_limits":{"five_hour":{"used_percentage":3}}}'
+  ob_run() { printf '%s' "${OB_INPUT:-$ob_default}" \
+      | env -i PATH="$PATH" HOME="$ob_h" NO_COLOR=1 CLAUDE_PROJECT_DIR="$ob_r" "$@" bash "$sl" 2>&1; }
+  printf '{\n  "remaining": "自動化・階層表示",\n  "remaining_count": 2\n}\n' > "$ob_f"
+  ob_settings github-project off
+  ob_out="$(ob_run)"; rc=$?
+  [ "$rc" -eq 0 ] && [ -z "$(sl_shape "$ob_out")" ] && printf '%s' "$ob_out" | sed -n 2p | grep -qF '導入 残り 2: 自動化・階層表示 → /tkm-harness:onboard' \
+    || ob_bad="$ob_bad [残りがあるのに出ない/2 行でない: $ob_out]"
+  ob_out="$(ob_run HC_STATUSLINE_NOTICE=off)"
+  printf '%s' "$ob_out" | grep -qF '導入 残り' && ob_bad="$ob_bad [HC_STATUSLINE_NOTICE=off でも出る]"
+  ob_settings ledger off
+  ob_out="$(ob_run)"
+  printf '%s' "$ob_out" | grep -qF '導入 残り' && ob_bad="$ob_bad [台帳の形でも出る]"
+  ob_settings github-project off
+  printf '{\n  "remaining": "",\n  "remaining_count": 0\n}\n' > "$ob_f"
+  ob_out="$(ob_run)"
+  printf '%s' "$ob_out" | grep -qF '導入 残り' && ob_bad="$ob_bad [残りが空でも出る]"
+  rm -f "$ob_f"
+  ob_out="$(ob_run)"; rc=$?
+  { [ "$rc" -eq 0 ] && [ -z "$(sl_shape "$ob_out")" ] && ! printf '%s' "$ob_out" | grep -qF '導入 残り'; } || ob_bad="$ob_bad [控えが無いとき 2 行・出さない・exit 0 にならない]"
+  # 転送
+  printf '#!/bin/sh\ncat > "%s/got.json"\n' "$ob" > "$ob_h/.orca/agent-hooks/claude-statusline.sh"; chmod +x "$ob_h/.orca/agent-hooks/claude-statusline.sh"
+  ob_settings github-project orca
+  ob_out="$(OB_INPUT='{"rate_limits":{"five_hour":{"used_percentage":7}},"x":"payload-1"}' ob_run)"; rc=$?
+  for ob_i in 1 2 3 4 5 6 7 8 9 10; do [ -s "$ob/got.json" ] && break; sleep 0.3; done
+  { [ "$rc" -eq 0 ] && [ -z "$(sl_shape "$ob_out")" ]; } || ob_bad="$ob_bad [orca 転送時に 2 行 + exit 0 でない: $ob_out]"
+  [ "$(cat "$ob/got.json" 2>/dev/null)" = '{"rate_limits":{"five_hour":{"used_percentage":7}},"x":"payload-1"}' ] || ob_bad="$ob_bad [notify: orca で受けた JSON が Orca の道具に届かない: $(cat "$ob/got.json" 2>/dev/null)]"
+  rm -f "$ob/got.json"; ob_settings github-project off
+  ob_out="$(ob_run)"; sleep 1
+  [ ! -e "$ob/got.json" ] || ob_bad="$ob_bad [notify: off なのに転送した]"
+  ob_settings github-project orca; chmod -x "$ob_h/.orca/agent-hooks/claude-statusline.sh"
+  ob_out="$(ob_run)"; rc=$?; sleep 1
+  { [ ! -e "$ob/got.json" ] && [ "$rc" -eq 0 ] && [ -z "$(sl_shape "$ob_out")" ]; } || ob_bad="$ob_bad [実行権が無い道具へ転送した/表示が崩れた]"
+  rm -f "$ob_h/.orca/agent-hooks/claude-statusline.sh"
+  ob_out="$(ob_run)"; rc=$?
+  { [ "$rc" -eq 0 ] && [ -z "$(sl_shape "$ob_out")" ]; } || ob_bad="$ob_bad [Orca の道具が無いとき表示が崩れた]"
+  # 遅い・失敗・大量出力の道具でも、表示は 2 行・exit 0 で速く返り (道具の sleep 4 を待たない)、出力を引き継がない
+  printf '#!/bin/sh\nsleep 4\nyes noise | head -c 200000\nexit 3\n' > "$ob_h/.orca/agent-hooks/claude-statusline.sh"; chmod +x "$ob_h/.orca/agent-hooks/claude-statusline.sh"
+  ob_t0="$(date +%s)"; ob_out="$(ob_run)"; rc=$?; ob_dt=$(( $(date +%s) - ob_t0 ))
+  { [ "$rc" -eq 0 ] && [ -z "$(sl_shape "$ob_out")" ] && [ "$ob_dt" -lt 4 ] && ! grep -q noise <<<"$ob_out"; } \
+    || ob_bad="$ob_bad [遅い・失敗・大量出力の道具で表示が待たされた/崩れた: ${ob_dt} 秒 exit=${rc}]"
+  rm -rf "$ob"
+  if [ -n "$ob_bad" ]; then fail 1 "statusline の導入の残りと notify: orca の転送" "$ob_bad"; return; fi
+
   # 進め方 (mode) の一致検査。セッション冒頭 (session-start.sh) と画面下部 (statusline.sh) が
   # 別々に mode.yml を探すと、片方だけホーム側を見て「冒頭は normal・下部は loop」と食い違う
   # (v1.0.0 の実害)。両者を scripts/tasks-path.sh の harness_mode 1 本に通したことを、
@@ -2074,7 +2129,7 @@ EOF6
   fi
   if [ -n "$bad6" ]; then fail 1 "new-task・start-task・finish-task は形の見分けを先に行い、github-project の形で hirai-task を呼び、台帳を書かない" "$bad6"; return; fi
 
-  pass 1 "session-start.sh は対象ファイル不在でも exit 0 / ${lines} 行 / [harness] prefix あり / statusline も空 stdin・壊れた JSON・控え不在/空/壊れで 2 行 + 設定リンク常時 + exit 0 (色あり/NO_COLOR とも) / 進め方は置き場 5 通りで冒頭と画面下部が一致し /config は在る側に書く / /update 手順 2-2 の移行は中身を保ち同名は上書きせず両方残し、移行後は冒頭と画面下部が docs/ の台帳を読む / /init 第 2 段階は 事実収集 → 範囲提示 → grilling 呼び出し の順で、事実収集の bash は中身ありでも空でも exit 0、grilling へ渡す指示に範囲の制約 (調達・法務へ踏み込まない / 不要な質問は落とす / 事実は自分で調べる) が入っている / tasks: の形は settings の env（4.x の間は mode.yml も）が決め (自動で見分けない)、台帳の形 5 場合 (remote 無し・GitHub 以外・gh が失敗・Project 0 件・tasks: github-project で hirai-task 無し) で冒頭と画面下部が尋ねず exit 0・5 行以内・gh を 1 回も呼ばず、hirai-task 無しは入れ方を 1 行示し、tasks: github-project + hirai-task は冒頭が取り直しを待たず画面下部が --refresh を付けずに あなたの番 を出す / PATH に hirai-task が無くても開始時と画面下が installed_plugins.json の版が最大の行から足すプラグインを見つけ、mode.yml の引用符・行末コメントを外して読み、項目ごとにプロジェクト > ホームの順で読み、notify: orca でも開始時は 5 行以内、/update 手順 2b は末尾 / の remote でも 2.x の控えを見つけて github-project を書き痕跡が無ければ書かずホームに書かず、/init 手順 7 は ledger のときだけ台帳を作る (/bin/bash 3.2) / new-task・start-task・finish-task は形の見分けを先に行い、GitHub Project の形の節は hirai-task を呼び入れ方を示し台帳を書かず、土台は harness_ghp_* を直接呼ばない"
+  pass 1 "session-start.sh は対象ファイル不在でも exit 0 / ${lines} 行 / [harness] prefix あり / statusline も空 stdin・壊れた JSON・控え不在/空/壊れで 2 行 + 設定リンク常時 + exit 0 (色あり/NO_COLOR とも) / 導入の残りは GitHub の形で控えがあるときだけ 2 行目の末尾に出て (台帳・残り空・NOTICE=off・控え無しでは出さない)・notify: orca のときだけ受けた JSON を Orca の道具へ背景で渡し (off・道具なし・実行権なし・遅い/失敗/大量出力でも 2 行・exit 0・道具の 4 秒を待たない) / 進め方は置き場 5 通りで冒頭と画面下部が一致し /config は在る側に書く / /update 手順 2-2 の移行は中身を保ち同名は上書きせず両方残し、移行後は冒頭と画面下部が docs/ の台帳を読む / /init 第 2 段階は 事実収集 → 範囲提示 → grilling 呼び出し の順で、事実収集の bash は中身ありでも空でも exit 0、grilling へ渡す指示に範囲の制約 (調達・法務へ踏み込まない / 不要な質問は落とす / 事実は自分で調べる) が入っている / tasks: の形は settings の env（4.x の間は mode.yml も）が決め (自動で見分けない)、台帳の形 5 場合 (remote 無し・GitHub 以外・gh が失敗・Project 0 件・tasks: github-project で hirai-task 無し) で冒頭と画面下部が尋ねず exit 0・5 行以内・gh を 1 回も呼ばず、hirai-task 無しは入れ方を 1 行示し、tasks: github-project + hirai-task は冒頭が取り直しを待たず画面下部が --refresh を付けずに あなたの番 を出す / PATH に hirai-task が無くても開始時と画面下が installed_plugins.json の版が最大の行から足すプラグインを見つけ、mode.yml の引用符・行末コメントを外して読み、項目ごとにプロジェクト > ホームの順で読み、notify: orca でも開始時は 5 行以内、/update 手順 2b は末尾 / の remote でも 2.x の控えを見つけて github-project を書き痕跡が無ければ書かずホームに書かず、/init 手順 7 は ledger のときだけ台帳を作る (/bin/bash 3.2) / new-task・start-task・finish-task は形の見分けを先に行い、GitHub Project の形の節は hirai-task を呼び入れ方を示し台帳を書かず、土台は harness_ghp_* を直接呼ばない"
 }
 
 # ---------- case 2: UserPromptSubmit の 2 本は、出してよい時だけ出す ----------
@@ -2626,7 +2681,7 @@ case_5() {
   elif ! grep -qF "$APPROVAL_TEMPLATE" "$tk"; then
     bad5="$bad5 tasks.md:承認テンプレートへのポインタが無い"
   fi
-  # GitHub Project の形の立ち上げ手順 (タスク管理の機能の T2): 4 手順・自動化 4 本 (設定値つき)・ビュー 8 枚・画面でしか付けられない 3 つ
+  # GitHub Project の形の立ち上げ手順 (タスク管理の機能の T2): 4 手順・自動化 On 5 本 (設定値つき)・Off 6 本・ビュー 8 枚・画面でしか付けられない 3 つ
   local ps="$ROOT/docs/rules-reference/project-setup.md" it badps=""
   if [ ! -f "$ps" ]; then badps="project-setup.md が無い"
   else
@@ -2636,7 +2691,8 @@ case_5() {
     # 章ごとに区切って数える (別の章に同じ語があっても通さない)
     sec() { awk -v h="$1" '$0 ~ "^## "h"\\." {f=1;next} /^## /{f=0} f' "$ps"; }
     [ "$(sec 1 | grep -cE '^[1-4]\. ')" -eq 4 ] || badps="$badps 1章:番号つきの手順が 4 本でない"
-    [ "$(sec 3 | grep -cE '^\| (Item added to project|Pull request linked to issue|Item closed|Auto-add to project) ')" -eq 4 ] || badps="$badps 3章:自動化の表が 4 本でない"
+    [ "$(sec 3 | grep -cE '^\| (Item added to project|Pull request linked to issue|Item closed|Auto-add to project|Auto-add sub-issues to project) ')" -eq 5 ] || badps="$badps 3章:On の自動化の表が 5 本でない"
+    [ "$(sec 3 | grep -cE '^\| (Pull request merged|Auto-close issue|Item reopened|Code changes requested|Code review approved|Auto-archive items) ')" -eq 6 ] || badps="$badps 3章:Off の自動化の表が 6 本でない"
     sec 3 | grep -E '^\| Item added to project ' | grep -qF 'Set Status = 承認待ち' && sec 3 | grep -E '^\| Item added to project ' | grep -q 'issue だけ' || badps="$badps 3章:Item added の設定値(issue だけ・承認待ち)が無い"
     sec 3 | grep -E '^\| Pull request linked to issue ' | grep -qF 'Set Status = レビュー中' || badps="$badps 3章:Pull request linked の設定値(レビュー中)が無い"
     sec 3 | grep -E '^\| Item closed ' | grep -qF 'Set Status = 完了' && sec 3 | grep -E '^\| Item closed ' | grep -q 'issue だけ' || badps="$badps 3章:Item closed の設定値(issue だけ・完了)が無い"
@@ -2653,7 +2709,7 @@ case_5() {
   grep -qF '2 つの形の区別' "$rr/task-ledger.md" || badt2="$badt2 task-ledger.md に 2 つの形の区別が無い"
   if [ -n "$badt2" ]; then fail 5 "T2 は形を区別して書く (台帳の形が既定・GitHub Project は足すプラグイン)" "$badt2"; return; fi
 
-  pass 5 "T0 層の rule は許可リストどおり ${n} 本 <= ${T0_MAX} (${names# }) / core.md に承認の 1 行 (カードの 7 語入り・2 行以内) / _meta.md 条 5 は承認された全文 (例外は worktree: block の 1 つ) / tasks.md から T2 テンプレートへのポインタ / project-setup.md に 4 手順・自動化 4 本・ビュー 8 枚・画面でしか付けられない 3 つ / T2 は 2 つの形を区別して書く"
+  pass 5 "T0 層の rule は許可リストどおり ${n} 本 <= ${T0_MAX} (${names# }) / core.md に承認の 1 行 (カードの 7 語入り・2 行以内) / _meta.md 条 5 は承認された全文 (例外は worktree: block の 1 つ) / tasks.md から T2 テンプレートへのポインタ / project-setup.md に 4 手順・自動化 On 5 本と Off 6 本・ビュー 8 枚・画面でしか付けられない 3 つ / T2 は 2 つの形を区別して書く"
 }
 
 # ---------- case 6: 数の予算 (hook<=6 / skill<=3 / smoke case<=10。command は v2.7.0 で上限を外し、数だけ出す) ----------
@@ -3188,6 +3244,51 @@ PYEOF
   if [ "$ghp_id" != "$want_id" ]; then
     fail 9 "ghp-path.sh の HARNESS_GHP_ID が <entry 名>-<カタログ名> と一致" "want=${want_id} ghp-path.sh=${ghp_id:-無}"; return
   fi
+  # 導入の残りの控え (hirai-task onboarding が書き、画面下が sed で読む) は、書く側 (bin/hirai-task) と読む側 (tasks-path.sh) が同じパスを指す
+  # (どちらも <HOME>/.claude/plugins/data/<entry 名>-<カタログ名>/onboard-<owner>-<repo>.json)。片方の置き場だけを変えると画面下に出なくなる。
+  local ob9 ob9_sh ob9_py
+  ob9="$(mkt)"; git -C "$ob9" init -q 2>/dev/null; git -C "$ob9" remote add origin "https://github.com/ex-org/ex-repo.git" 2>/dev/null
+  ob9_sh="$(cd "$ob9" && env -i PATH="$PATH" HOME="$ob9/h" bash -c ". \"$PM/scripts/tasks-path.sh\"; harness_onboard_file \"$ob9\"" 2>/dev/null)"
+  ob9_py="$(cd "$ob9" && env -i PATH="$PATH" HOME="$ob9/h" python3 -I -c "
+import sys
+from importlib import machinery, util
+sys.dont_write_bytecode = True
+loader = machinery.SourceFileLoader('hirai_task_ob', '$PM/bin/hirai-task')
+module = util.module_from_spec(util.spec_from_loader('hirai_task_ob', loader)); sys.modules['hirai_task_ob'] = module; loader.exec_module(module)
+print(module._onboard_file())" 2>/dev/null)"
+  # 通し: hirai-task が組んで書いた控え (gh なし) を、画面下が使う harness_onboard_remaining がそのまま読める
+  local ob9_read
+  (cd "$ob9" && env -i PATH="$PATH" HOME="$ob9/h" python3 -I -c "
+import sys
+from importlib import machinery, util
+sys.dont_write_bytecode = True
+loader = machinery.SourceFileLoader('hirai_task_ob', '$PM/bin/hirai-task')
+module = util.module_from_spec(util.spec_from_loader('hirai_task_ob', loader)); sys.modules['hirai_task_ob'] = module; loader.exec_module(module)
+diff = {'on': [], 'off': ['Auto-close issue'], 'unread': [], 'unreadOn': []}
+module._write_onboard(module.onboarding_state({}, diff, 'https://example.invalid/p/1', 1, 1))" 2>/dev/null)
+  ob9_read="$(cd "$ob9" && env -i PATH="$PATH" HOME="$ob9/h" bash -c ". \"$PM/scripts/tasks-path.sh\"; harness_onboard_remaining \"$ob9\"" 2>/dev/null)"
+  rm -rf "$ob9"
+  if [ "$ob9_read" != '2: 自動化・階層表示' ]; then
+    fail 9 "hirai-task が書いた導入の控えを harness_onboard_remaining が読める" "read=[${ob9_read}]"; return
+  fi
+  # 公開の文書の TKM_HARNESS_PEOPLE の例 (GitHub の名前=表示名) は、example- で始まる架空の名前だけ (実在の人の名前を載せない)
+  local people_hits
+  people_hits="$(cd "$ROOT" && python3 -I -c '
+import re, sys
+for path in sys.argv[1:]:
+    for number, line in enumerate(open(path, encoding="utf-8"), 1):
+        if "TKM_HARNESS_PEOPLE" not in line and "名前の対応表" not in line:
+            continue
+        for login in re.findall(r"([A-Za-z0-9][A-Za-z0-9-]{2,})=[\u4e00-\u9fff]", line):
+            if not login.startswith("example-"):
+                print(f"{path}:{number}")
+' CHANGELOG.md README.md skills/github-project/SKILL.md 2>&1 | head -3)"
+  if [ -n "$people_hits" ]; then
+    fail 9 "CHANGELOG・README・SKILL.md の人の名前の例は example- の架空の名前" "$people_hits"; return
+  fi
+  if [ -z "$ob9_sh" ] || [ "$ob9_sh" != "$ob9_py" ] || [ "${ob9_sh##*/data/}" != "${want_id}/onboard-ex-org-ex-repo.json" ]; then
+    fail 9 "導入の残りの控えのパスが、書く側 (bin/hirai-task) と読む側 (tasks-path.sh) と entry 名で一致" "sh=${ob9_sh} py=${ob9_py} want=*/data/${want_id}/onboard-ex-org-ex-repo.json"; return
+  fi
   # 名前の付け替え (TKM-R5・fork してそのまま使える): 動く部品に旧い名前・持ち主・リポの名前が残っていない。
   # 残してよいのは、旧系列 hirai-lite-v2 から移る道 (退役の hirai-lite-v2・その控え) と、出典を書いた文書だけ。
   local namehits
@@ -3199,13 +3300,13 @@ PYEOF
     fail 9 "動く部品に旧い名前 (hirai-lite・hirai-project-method・HIRAI_METHOD_) と持ち主・リポの名前が残っていない" "$namehits"; return
   fi
   # 退役した 2.x の entry 名 (hirai-lite-v2) の決め打ちが、土台と足すプラグインの動く部品に残っていない。
-  # 残してよいのは、2.x から移る手順の説明 (update.md・init.md の「退役」の行・tasks-path.sh の
+  # 残してよいのは、2.x から移る手順の説明 (update.md・init.md の「退役」の行・onboard.md の 2.x の行を調べる・uninstall する段・tasks-path.sh の
   # 2.x の控えを読む 1 か所・ghp-path.sh のコメント) だけ。ほかに出たら、本体探しが退役した版へ落ちる。
   local v2hits
   v2hits="$(grep -rn 'hirai-lite-v2\|HARNESS_V2_ENTRY_NAME' "$ROOT/hooks" "$ROOT/scripts" "$ROOT/bin" "$ROOT/templates" \
             "$PM/bin" "$PM/scripts" "$PM/commands" "$PM/skills" "$ROOT/commands" "$ROOT/rules" 2>/dev/null \
             | grep -v 'scripts/tasks-path\.sh:\|scripts/update-check\.sh:\|scripts/ghp-path\.sh:' \
-            | grep -v 'commands/update\.md:\|commands/init\.md:' | head -3)"
+            | grep -v 'commands/update\.md:\|commands/init\.md:\|commands/onboard\.md:' | head -3)"
   if [ -n "$v2hits" ]; then
     fail 9 "hirai-lite-v2 の決め打ちが動く部品に残っていない" "$v2hits"; return
   fi
@@ -3256,6 +3357,156 @@ for name, cfg in servers.items():
     if not any("| `%s` |" % line in r for r in rows):
         print("%s:README の表の起動方法が .mcp.json と違う" % name)
 PY
+}
+
+# gitignore_issues <プラグインの root> -> 導入・更新の .gitignore の整え方の不備を stdout（無ければ空）。
+# /init の手順 7 と /update の手順 4 を逐語に取り出して走らせる。
+gitignore_issues() {
+  local r="$1" w bad="" ib ub out out2 l f n d blk='/^```bash$/ { b = ""; c = 1; next } c && /^```$/ { if (b ~ /rules-reference\/approval-template\.md/) { printf "%s", b; exit } c = 0; next } c { b = b $0 "\n" }'
+  local -x GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1   # 呼んだ人の git の設定を読まない
+  ib="$(awk "$blk" "$r/commands/init.md")"; ub="$(awk "$blk" "$r/commands/update.md")"
+  w="$(mkt)" || { printf '一時の dir を作れない'; return; }
+  mkdir -p "$w/h"
+  gi_new() { git init -q "$w/$1" 2>/dev/null; }
+  gi_run() { (cd "$1" && env CLAUDE_PLUGIN_ROOT="$r" HOME="${3:-$w/h}" bash -c "$2" 2>&1); }
+  gi_sync() { local dir="$1"; shift; (cd "$dir" && env HOME="$w/h" bash "$r/scripts/gitignore-sync.sh" "$@" 2>&1); }
+  gi_ignored() { git -C "$1" -c core.excludesFile=/dev/null check-ignore -q --no-index "$2"; }
+  gi_tracked() { git -C "$1" -c core.quotepath=false ls-files --error-unmatch -- ":(literal)$2" >/dev/null 2>&1; }
+  gi_put() { mkdir -p "$(dirname "$1/$2")"; echo x > "$1/$2"; git -C "$1" add -f -- ":(literal)$2" 2>/dev/null; }
+  # (a) 無い行だけ足す・既存の行は 1 バイトも変えない（末尾の改行が無い file・同じ意味の行がある file）
+  gi_new p; printf 'node_modules/\n.tmp/\n**/.claude/state' > "$w/p/.gitignore"; cp "$w/p/.gitignore" "$w/before"
+  gi_run "$w/p" "$ib" >/dev/null
+  n="$(wc -c < "$w/before" | tr -d ' ')"
+  { head -c "$n" "$w/p/.gitignore" | cmp -s - "$w/before" && [ "$(tail -c "+$((n + 1))" "$w/p/.gitignore" | head -c 1 | od -An -c | tr -d ' ')" = '\n' ]; } || bad="$bad 既存の行が変わった"
+  [ "$(grep -c 'tmp/' "$w/p/.gitignore")" = 1 ] && [ "$(grep -c 'claude/state' "$w/p/.gitignore")" = 1 ] || bad="$bad ある行をもう一度足した"
+  for l in .claude/state/latest.md .claude/settings.local.json .claude/worktrees/a/f .claude/statusline.sh.bak \
+    docs/rules-reference/approval-template.md.bak .tmp/report.md .serena/cache/x .serena/project.local.yml .env.local apps/web/.env.production.local; do
+    gi_ignored "$w/p" "$l" || bad="$bad 無視されない:$l"
+  done
+  for l in .serena/project.yml skills-lock.json .claude/rules-archive/.gitkeep .claude/statusline.sh .claude/settings.json .env .env.example notes.bak; do
+    gi_ignored "$w/p" "$l" && bad="$bad 無視してはいけない:$l"
+  done
+  # (b) 二度目は何もしない
+  cp "$w/p/.gitignore" "$w/once"; gi_run "$w/p" "$ib" >/dev/null
+  cmp -s "$w/once" "$w/p/.gitignore" || bad="$bad 二度目に書き換えた"
+  # (c) user 指定では足さない
+  gi_new u; gi_run "$w/u" "${ib/SCOPE=;/SCOPE=user;}" >/dev/null
+  [ ! -e "$w/u/.gitignore" ] || bad="$bad user 指定で .gitignore を書いた"
+  # (d) パッケージから打っても toplevel の .gitignore に足す。root だけに効く既存の行では済にしない（toplevel で打っても）
+  gi_new pkg; mkdir -p "$w/pkg/apps/api"; printf '.claude/state/\n' > "$w/pkg/.gitignore"; gi_run "$w/pkg/apps/api" "$ib" >/dev/null
+  { [ ! -e "$w/pkg/apps/api/.gitignore" ] && grep -qxF '**/.claude/state/' "$w/pkg/.gitignore"; } || bad="$bad パッケージの控えが無視されない"
+  gi_new root; printf '/.claude/state/\n/.tmp/\n' > "$w/root/.gitignore"; gi_sync "$w/root" >/dev/null
+  { gi_ignored "$w/root" apps/api/.claude/state/latest.md && gi_ignored "$w/root" apps/api/.tmp/r.md; } || bad="$bad root だけの行で済にした"
+  # (d-2) git と同じに読む: 行末のタブ・ディレクトリだけの行は別の意味・先頭の BOM は読み飛ばす
+  gi_new tab; printf '.tmp/\t\n.env*.local/\n' > "$w/tab/.gitignore"; gi_sync "$w/tab" >/dev/null
+  { gi_ignored "$w/tab" .tmp/r && gi_ignored "$w/tab" .env.local; } || bad="$bad 行末のタブ・末尾の / の行を同じ意味に数えた"
+  gi_new bom; printf '\xEF\xBB\xBF.tmp/\n' > "$w/bom/.gitignore"; gi_sync "$w/bom" >/dev/null
+  [ "$(grep -c 'tmp/' "$w/bom/.gitignore")" = 1 ] || bad="$bad BOM の行を重ねて足した"
+  # (e) 打ち消し（!）の行があるもの・中の何かを残す打ち消しがあるものは足さない。残すと決めたものを tracked と言わない
+  gi_new env; printf '!.env*.local\n' > "$w/env/.gitignore"; gi_put "$w/env" .env.test.local
+  out="$(gi_sync "$w/env")"
+  grep -qxF '.env*.local' "$w/env/.gitignore" && bad="$bad 打ち消しの行を上書きする行を足した"
+  grep -qF 'tracked .env.test.local' <<<"$out$(gi_sync "$w/env" --check)" && bad="$bad 打ち消したものを tracked と言う"
+  gi_new neg; printf '.env*.local\n!.env.test.local\n' > "$w/neg/.gitignore"; gi_put "$w/neg" .env.test.local
+  grep -qF 'tracked .env.test.local' <<<"$(gi_sync "$w/neg")$(gi_sync "$w/neg" --check)" && bad="$bad 後ろの打ち消しで残したものを tracked と言う"
+  for d in "" apps/api; do
+    gi_new "keep${d%%/*}"; f="$w/keep${d%%/*}"; mkdir -p "$f/apps/api"; printf '.tmp/*\n!.tmp/.gitkeep\n' > "$f/.gitignore"; gi_put "$f" .tmp/.gitkeep
+    out="$(gi_sync "$f${d:+/$d}")"
+    { grep -qF 'kept .tmp/' <<<"$out" && ! grep -qxF '.tmp/' "$f/.gitignore" && ! gi_ignored "$f" .tmp/.gitkeep && ! grep -qF 'tracked .tmp/.gitkeep' <<<"$out"; } \
+      || bad="$bad .tmp/* の打ち消しを無効にした(${d:-toplevel}):[$out]"
+  done
+  # (f) 追跡中のものは知らせるだけで外さない。--check は書かない
+  gi_new trk; gi_put "$w/trk" .claude/state/latest.md; gi_put "$w/trk" .serena/project.yml
+  out="$(gi_sync "$w/trk" --check)"
+  { [ ! -e "$w/trk/.gitignore" ] && grep -qxF 'missing .tmp/' <<<"$out" && grep -qxF 'tracked .claude/state/latest.md' <<<"$out"; } \
+    || bad="$bad --check が書いた・足りない行か追跡中を出さない:[$out]"
+  out="$(gi_run "$w/trk" "$ib")"
+  { grep -qxF 'tracked .claude/state/latest.md' <<<"$out" && grep -qF -- '--untrack' <<<"$out" && ! grep -qF 'tracked .serena/project.yml' <<<"$out"; } \
+    || bad="$bad 追跡中の控えを知らせない:[$out]"
+  gi_tracked "$w/trk" .claude/state/latest.md || bad="$bad 勝手に追跡を外した"
+  # (f-2) 出した外し方をそのまま打つと、tracked に出たものだけが外れる（path に ' と空白があっても。手元のファイルは残る）
+  d="$w/it's a repo"; git init -q "$d" 2>/dev/null; printf '.env*.local\n!.env.test.local\n' > "$d/.gitignore"
+  for f in .claude/state/latest.md .env.local '.env.*.local' .env.test.local .serena/project.yml .env.example; do gi_put "$d" "$f"; done
+  out="$(gi_sync "$d")"
+  gi_new other; gi_put "$w/other" .claude/state/b.md; printf '.claude/state/\n' > "$w/other/.gitignore"
+  out2="$(cd "$w/other" && export HOME="$w/h" && eval "$(sed -n 's/^外し方.*: \((cd .*--untrack)\)$/\1/p' <<<"$out")" 2>&1)"
+  gi_tracked "$w/other" .claude/state/b.md || bad="$bad 外し方が打った場所のリポを外した"
+  for f in .claude/state/latest.md .env.local '.env.*.local'; do
+    { ! gi_tracked "$d" "$f" && [ -f "$d/$f" ]; } || bad="$bad --untrack が外さない・消した:$f:[$out2]"
+  done
+  for f in .env.test.local .serena/project.yml .env.example; do gi_tracked "$d" "$f" || bad="$bad --untrack が残すものを外した:$f"; done
+  # (f-5) プラグインと toplevel の path に空白と日本語・パッケージから --untrack・HEAD とも手元とも違う staged があっても外れる
+  mkdir -p "$w/plug in" && cp -R "$r/scripts" "$w/plug in/"
+  d="$w/日本 語 repo"; git init -q "$d" 2>/dev/null; mkdir -p "$d/apps/api"; printf '.claude/state/\n**/.claude/state/\n' > "$d/.gitignore"
+  gi_put "$d" .claude/state/a.md; gi_put "$d" apps/api/.claude/state/b.md; echo two > "$d/.claude/state/a.md"
+  out="$(cd "$d/apps/api" && env HOME="$w/h" bash "$w/plug in/scripts/gitignore-sync.sh" 2>&1)"
+  out2="$(cd "$w" && export HOME="$w/h" && eval "$(sed -n 's/^外し方.*: \((cd .*--untrack)\)$/\1/p' <<<"$out")" 2>&1)"
+  { ! gi_tracked "$d" .claude/state/a.md && ! gi_tracked "$d" apps/api/.claude/state/b.md && [ "$(cat "$d/.claude/state/a.md")" = two ]; } \
+    || bad="$bad 空白のある path・staged の差で外し方が効かない:[$out2]"
+  grep '^外し方' <<<"$out" | iconv -f UTF-8 -t UTF-8 >/dev/null 2>&1 || bad="$bad 外し方の行が UTF-8 として壊れている"
+  gi_put "$d" apps/api/.claude/state/c.md; gi_sync "$d/apps/api" --untrack >/dev/null
+  { ! gi_tracked "$d" apps/api/.claude/state/c.md && [ -f "$d/apps/api/.claude/state/c.md" ]; } || bad="$bad パッケージから --untrack が効かない"
+  gi_sync "$d" --untrack --check >/dev/null; [ "$?" = 2 ] || bad="$bad --untrack をほかの引数と一緒に打てる"
+  # (f-6) その clone だけの除外（.git/info/exclude・core.excludesFile）は数えない。入れ子の .gitignore は読む
+  local -x XDG_CONFIG_HOME="$w/xdg"; mkdir -p "$w/xdg/git"; printf '.tmp/\n' > "$w/xdg/git/ignore"   # 各自のグローバルの除外
+  gi_new ex; printf '.tmp/*\n!.tmp/.gitkeep\n' > "$w/ex/.gitignore"; mkdir -p "$w/ex/.git/info" "$w/ex/apps/api"
+  printf '.tmp/\n' >> "$w/ex/.git/info/exclude";
+  printf '!.env.test.local\n' > "$w/ex/apps/api/.gitignore"
+  for f in .tmp/.gitkeep apps/x/.tmp/r.md .serena/project.yml apps/api/.env.test.local; do gi_put "$w/ex" "$f"; done
+  printf '**/.claude/state/\n' >> "$w/ex/.gitignore"; gi_put "$w/ex" .claude/state/a.md
+  printf '.env*.local\n' >> "$w/ex/.gitignore"
+  out="$(gi_sync "$w/ex/apps/api")"; gi_sync "$w/ex/apps/api" --untrack >/dev/null
+  for f in .tmp/.gitkeep apps/x/.tmp/r.md apps/api/.env.test.local; do
+    { gi_tracked "$w/ex" "$f" && ! grep -qxF "tracked $f" <<<"$out"; } || bad="$bad その clone だけの除外を数えた・残すものを外した:$f"
+  done
+  ! gi_tracked "$w/ex" .claude/state/a.md || bad="$bad info/exclude のあるリポで控えを外さない"
+  # (f-7) 中の 1 ファイルを残す打ち消しだけ（組の <dir>/* が無い）なら足す。行が足りないうちは外し方のコマンドを出さない
+  gi_new lone; printf '!.claude/state/keep.md\n' > "$w/lone/.gitignore"; gi_put "$w/lone" .claude/state/latest.md
+  out="$(gi_sync "$w/lone" --check)"
+  { grep -qxF 'missing **/.claude/state/' <<<"$out" && grep -qF '先に' <<<"$out" && ! grep -qF -- '&& bash' <<<"$out"; } || bad="$bad 行が足りないのに外し方のコマンドを出す:[$out]"
+  gi_sync "$w/lone" >/dev/null
+  gi_ignored "$w/lone" .claude/state/latest.md || bad="$bad 単独の打ち消しで控えが無視されない"
+  # (f-3) 書けないときも追跡中を知らせてから exit 1
+  gi_new ro; gi_put "$w/ro" .claude/state/latest.md; : > "$w/ro/.gitignore"; chmod 444 "$w/ro/.gitignore"
+  if [ ! -w "$w/ro/.gitignore" ]; then
+    out="$(gi_sync "$w/ro")"; n=$?
+    { [ "$n" = 1 ] && grep -qxF 'tracked .claude/state/latest.md' <<<"$out"; } || bad="$bad 書けないときに追跡中を知らせない:$n:[$out]"
+  fi
+  # (f-4) .env が無視も追跡もされていなければ知らせる（足さない）
+  gi_new dot; echo s > "$w/dot/.env"
+  grep -qF 'warn .env' <<<"$(gi_sync "$w/dot")" || bad="$bad .env を知らせない"
+  # (g) 書かない場所: git のリポでない・toplevel がホーム（symlink の HOME も）・HOME が無い・.gitignore が symlink
+  mkdir -p "$w/plain"; (cd "$w/plain" && env HOME="$w/h" GIT_CEILING_DIRECTORIES="$w" bash "$r/scripts/gitignore-sync.sh") >/dev/null 2>&1
+  [ ! -e "$w/plain/.gitignore" ] || bad="$bad git の外に書いた"
+  gi_new hr; ln -s "$w/hr" "$w/hl"
+  for f in "$w/hr" "$w/hl" ""; do
+    (cd "$w/hr" && env HOME="$f" bash "$r/scripts/gitignore-sync.sh") >/dev/null 2>&1
+    [ ! -e "$w/hr/.gitignore" ] || { bad="$bad ホームに書いた(HOME=${f##*/})"; rm -f "$w/hr/.gitignore"; }
+  done
+  gi_new ln; echo mine > "$w/outside"; ln -s "$w/outside" "$w/ln/.gitignore"; gi_put "$w/ln" .claude/state/a.md
+  out="$(gi_sync "$w/ln")$(gi_sync "$w/ln" --check)"
+  { [ "$(cat "$w/outside")" = mine ] && grep -qF 'skip .gitignore（symlink' <<<"$out" && ! grep -qF 'ok .gitignore' <<<"$out" && grep -qxF 'tracked .claude/state/a.md' <<<"$out"; } || bad="$bad symlink の .gitignore に書いた:[$out]"
+  # (h) /update: このリポに入れてあれば足し、入れていなければ足さない。追跡中は知らせるだけ
+  gi_new un; mkdir -p "$w/un/.claude/rules"; echo m > "$w/un/.claude/rules/mine.md"
+  printf '{"enabledPlugins":{"tkm-harness@tkm-harness":false}}\n' > "$w/un/.claude/settings.json"
+  printf '{"env":{"TKM_HARNESS_MODE":"loop"}}\n' > "$w/un/.claude/settings.local.json"
+  gi_run "$w/un" "$ub" >/dev/null
+  [ ! -e "$w/un/.gitignore" ] || bad="$bad /update が入れていないリポに .gitignore を書いた"
+  gi_new loc; mkdir -p "$w/loc/.claude"; printf '{"enabledPlugins": {"tkm-harness@tkm-harness": true}}\n' > "$w/loc/.claude/settings.local.json"
+  gi_run "$w/loc" "$ub" >/dev/null
+  [ -f "$w/loc/.gitignore" ] || bad="$bad /update が local の導入を見ない"
+  gi_new up; mkdir -p "$w/up/.claude/rules"; : > "$w/up/.claude/rules/core.md"; gi_put "$w/up" .claude/state/latest.md
+  out="$(gi_run "$w/up" "$ub")"
+  grep -qxF '**/.claude/settings.local.json' "$w/up/.gitignore" 2>/dev/null || bad="$bad /update が .gitignore を整えない"
+  gi_ignored "$w/up" apps/api/.claude/state/coordinator || bad="$bad パッケージの state が無視されない"
+  { grep -qxF 'tracked .claude/state/latest.md' <<<"$out" && gi_tracked "$w/up" .claude/state/latest.md; } || bad="$bad /update が追跡中を知らせない・外した:[$out]"
+  # (i) 手順書の側: 外すのは承認の後（注意 2 つと同じ段落）・/onboard の確かめる項目に在る
+  for l in init.md update.md onboard.md; do
+    grep -F -- '--untrack' "$r/commands/$l" | grep -F '承認されたときだけ' | grep -F 'worktree・clone' | grep -qF '作り直す' \
+      || bad="$bad $l の --untrack の段落に承認・注意が無い"
+  done
+  grep -qF 'gitignore-sync.sh" --check' "$r/commands/onboard.md" && grep -qF '| 11 | .gitignore |' "$r/commands/onboard.md" || bad="$bad onboard.md に .gitignore の項目が無い"
+  chmod 644 "$w/ro/.gitignore" 2>/dev/null; rm -rf "$w"; printf '%s' "$bad"
 }
 
 case_10() {
@@ -3714,11 +3965,105 @@ JSONEOF
   grep -nE '/Use''rs/' "$PM/bin/hirai-task" "$PM/scripts/hirai_task_selftest.py" >/dev/null 2>&1 \
     && pr_bad="$pr_bad bin/hirai-task か selftest に絶対パスが入っている"
 
+  # Orca の担当の振り出しの順 (run-current → run-create → worker-start → assign) と、consumer_fenced の直し方 (receipt の failedStage) が 3 か所に在る
+  local of
+  for of in skills/github-project/SKILL.md commands/onboard.md README.md; do
+    grep -qF 'orca orchestration run-create --objective' "$ROOT/$of" && grep -qF 'run-current' "$ROOT/$of" \
+      && grep -qF 'consumer_fenced' "$ROOT/$of" && grep -qF 'failedStage' "$ROOT/$of" \
+      || pr_bad="$pr_bad $of に run-current → run-create → worker-start の順か consumer_fenced の直し方が無い"
+    grep -F -- '--worktree path:<dir>' "$ROOT/$of" | grep -F -- '--display-name' | grep -qF 'invalid_argument' \
+      || pr_bad="$pr_bad $of に既存の checkout へ立てるときは --worktree path: だけ、の 1 行が無い"
+    # コードを触る担当は新しい worktree に立て、渡す変更は先にコミットする
+    grep -qF -- 'worker-start --worktree new-child' "$ROOT/$of" && grep -qF '先にブランチへコミットしてから立てる' "$ROOT/$of" && grep -qF 'worktree を作らなくてよい' "$ROOT/$of" \
+      || pr_bad="$pr_bad $of にコードを触る担当は --worktree new-child・渡す変更は先にコミット・git に上げない作業は worktree 不要、が無い"
+  done
+
+  # /onboard の要の文: 2.x が user の範囲なら disable は --scope project (update の例外)・settings.local.json の true が勝つ・
+  # uninstall はこのリポの行だけ・disable-model-invocation のコマンドは Read して行う
+  local on="$ROOT/commands/onboard.md" need
+  for need in 'update の手順 1 の例外' 'disable hirai-lite-v2@hirai-lite --scope project' '`.claude/settings.json` の `false` に勝つ' \
+    '`[このリポ]` の `hirai-lite-v2@hirai-lite` の行を 1 本ずつ' '`[別のリポ]` の行には触れない' '`$P/commands/<名前>.md`' 'setup の steps' '写し 古いか無い'; do
+    grep -qF -- "$need" "$on" || pr_bad="$pr_bad onboard.md に「${need}」が無い"
+  done
+
+  # /onboard 手順 0 の行のラベル (逐語実行): このリポ・別のリポ・消えた場所・全体を分け、dict の形と 1.x の行も読み、git の外ではこのリポにしない
+  local obw ob_in ob_out0
+  obw="$(mkt)"; git init -q "$obw/here" 2>/dev/null; git init -q "$obw/other" 2>/dev/null; mkdir -p "$obw/here/sub" "$obw/plain"
+  awk "/<<'PY'/ {f=1; next} /^PY\$/ {f=0} f" "$on" > "$obw/step0.py"
+  printf '{"plugins":{"tkm-harness@tkm-harness":{"scope":"user"},"hirai-lite-v2@hirai-lite":[{"scope":"local","projectPath":"%s"},{"scope":"local","projectPath":"%s"},{"scope":"local","projectPath":"%s"},{"scope":"local","projectPath":"%s"}],"old-one@hirai-lite":[{"scope":"local","projectPath":"%s"}]}}\n' \
+    "$obw/here/sub" "$obw/other" "$obw/gone" "$obw/plain" "$obw/here" > "$obw/in.json"
+  ob_out0="$(cd "$obw/here" && python3 -I - "$obw/in.json" "$(git rev-parse --git-common-dir)" < "$obw/step0.py" 2>&1 | sed -E 's/ version=[^ ]*//')"
+  ob_in="tkm-harness@tkm-harness scope=user projectPath=- [全体]
+hirai-lite-v2@hirai-lite scope=local projectPath=$obw/here/sub [このリポ]
+hirai-lite-v2@hirai-lite scope=local projectPath=$obw/other [別のリポ]
+hirai-lite-v2@hirai-lite scope=local projectPath=$obw/gone [消えた場所]
+hirai-lite-v2@hirai-lite scope=local projectPath=$obw/plain [別のリポ]
+old-one@hirai-lite scope=local projectPath=$obw/here [このリポ]"
+  [ "$ob_out0" = "$ob_in" ] || pr_bad="$pr_bad onboard 手順 0 のラベルが違う:[${ob_out0}]"
+  ob_out0="$(cd "$obw/plain" && GIT_CEILING_DIRECTORIES="$obw" python3 -I - "$obw/in.json" "" < "$obw/step0.py" 2>&1)"
+  { [ -n "$ob_out0" ] && ! grep -qF '[このリポ]' <<<"$ob_out0"; } || pr_bad="$pr_bad onboard 手順 0 が git の外でこのリポと言う:[${ob_out0}]"
+  rm -rf "$obw"
+
+  # /onboard 手順 0 の bash 全体 (逐語実行・偽の HOME と偽の hirai-task): 写しの cmp・setup の steps・statusLine の分類が出る
+  local w0 w0_sh w0_out w0_n
+  w0="$(mkt)"; mkdir -p "$w0/bin" "$w0/h/.claude" "$w0/r/.claude"; git -C "$w0/r" init -q 2>/dev/null
+  printf '#!/bin/sh\ncase "$1" in setup) echo "{\\"steps\\": [1, 2]}" ;; *) echo "onboarding $*" ;; esac\n' > "$w0/bin/hirai-task"; chmod +x "$w0/bin/hirai-task"
+  printf '{"statusLine":{"command":"sh \\"$HOME/.orca/agent-hooks/claude-statusline.sh\\""}}\n' > "$w0/h/.claude/settings.json"
+  printf '{"statusLine":{"command":"bash \\"${CLAUDE_PROJECT_DIR:-.}/.claude/statusline.sh\\""}}\n' > "$w0/r/.claude/settings.json"
+  cp "$ROOT/scripts/statusline.sh" "$w0/r/.claude/"; echo old > "$w0/r/.claude/tasks-path.sh"
+  awk '/^```bash/ {f=1; n++; next} f && /^```/ {f=0} f && n == 1' "$on" > "$w0/step0.sh"
+  for w0_sh in bash zsh; do
+    command -v "$w0_sh" >/dev/null 2>&1 || continue
+    w0_out="$(cd "$w0/r" && env -i PATH="$w0/bin:$PATH" HOME="$w0/h" CLAUDE_PLUGIN_ROOT="$ROOT" "$w0_sh" "$w0/step0.sh" 2>&1)"
+    for w0_n in 'onboarding onboarding --refresh --json' 'setup の steps = 2 件' '写し 最新 .claude/statusline.sh' '写し 古いか無い .claude/tasks-path.sh' \
+      '写し 古いか無い .claude/context-usage.sh' 'statusLine=tkm' 'statusLine=Orca'; do
+      grep -qF -- "$w0_n" <<<"$w0_out" || pr_bad="$pr_bad onboard 手順 0(${w0_sh}) に「${w0_n}」が出ない:[${w0_out}]"
+    done
+  done
+  rm -rf "$w0"
+
+  # /onboard 手順 9 (逐語実行): 変えた file だけを commit し (index のほかの変更は入れない)・mode.yml の消した行も入れ・
+  # commit が落ちたら block を戻し・未 commit の変更があれば何も書かない。Bash ツールは zsh のことがあるので在れば zsh でも回す
+  local w9 w9_sh w9_out
+  w9="$(mkt)"
+  awk '/^```bash/ {f=1; b=""; next} f && /^```/ {f=0; if (b ~ /harness_settings_set worktree block/) printf "%s", b; next} f {b = b $0 "\n"}' "$on" > "$w9/step9.sh"
+  for w9_sh in bash zsh; do
+    command -v "$w9_sh" >/dev/null 2>&1 || continue
+    w9_repo() {
+      rm -rf "$w9/r" "$w9/h"; mkdir -p "$w9/r/.claude" "$w9/h"; git -C "$w9/r" init -q
+      git -C "$w9/r" config user.email t@example.invalid; git -C "$w9/r" config user.name t; git -C "$w9/r" config commit.gpgsign false
+      printf '{\n  "env": {}\n}\n' > "$w9/r/.claude/settings.json"; printf 'worktree: warn\nmode: normal\n' > "$w9/r/.claude/mode.yml"
+      git -C "$w9/r" add -A; git -C "$w9/r" commit -qm init
+    }
+    w9_run() { (cd "$w9/r" && env -i PATH="$PATH" HOME="$w9/h" CLAUDE_PLUGIN_ROOT="$ROOT" "$w9_sh" "$w9/step9.sh" 2>&1); }
+    w9_repo; echo x > "$w9/r/other"; git -C "$w9/r" add other
+    w9_out="$(w9_run)"
+    [ "$(git -C "$w9/r" show --name-only --format= HEAD | sort | tr '\n' ' ')" = '.claude/mode.yml .claude/settings.json ' ] \
+      && [ "$(git -C "$w9/r" status --porcelain)" = 'A  other' ] && grep -qF '"TKM_HARNESS_WORKTREE": "block"' "$w9/r/.claude/settings.json" \
+      || pr_bad="$pr_bad onboard 手順 9(${w9_sh}) が block の 2 file だけを commit しない:[${w9_out}]"
+    w9_repo; printf '#!/bin/sh\nexit 1\n' > "$w9/r/.git/hooks/pre-commit"; chmod +x "$w9/r/.git/hooks/pre-commit"
+    w9_out="$(w9_run)"
+    [ -z "$(git -C "$w9/r" status --porcelain)" ] && grep -qF 'block を戻した' <<<"$w9_out" \
+      || pr_bad="$pr_bad onboard 手順 9(${w9_sh}) が commit の失敗で block を戻さない:[${w9_out}]"
+    w9_repo; printf '{\n  "env": {"A": "1"}\n}\n' > "$w9/r/.claude/settings.json"
+    w9_out="$(w9_run)"
+    [ "$(git -C "$w9/r" log --oneline | grep -c .)" = 1 ] && ! grep -qF 'TKM_HARNESS_WORKTREE' "$w9/r/.claude/settings.json" \
+      || pr_bad="$pr_bad onboard 手順 9(${w9_sh}) が未 commit の変更があるのに書く:[${w9_out}]"
+  done
+  rm -rf "$w9"
+
+  # /onboard の最後の段は、worktree: block を書く行と commit が同じ bash のかたまりに在る (別の呼び出しにすると見張りが commit を止める)
+  awk '/^```bash/ {f=1; w=0; next} /^```/ {f=0} f && /harness_settings_set worktree block/ {w=1} f && w && /git commit/ {ok=1} END {exit ok?0:1}' "$ROOT/commands/onboard.md" \
+    || pr_bad="$pr_bad onboard.md に worktree block を書いて同じ呼び出しで commit する bash が無い"
+
   # /update の分量と、控え (コピー) の作法。「退避」はコピーを移動と誤解させるので使わない。
   n_up="$(grep -c '' "$ROOT/commands/update.md" | tr -d ' ')"
   [ "${n_up:-0}" -le 220 ] || pr_bad="$pr_bad update.md ${n_up} 行 (<=220)"
   n_in="$(grep -c '' "$ROOT/commands/init.md" | tr -d ' ')"
   [ "${n_in:-0}" -le 310 ] || pr_bad="$pr_bad init.md ${n_in} 行 (<=310)"
+  # 導入・更新は .gitignore に無い行だけを足す（user 指定では足さない・追跡中は知らせるだけ）。
+  local gi_bad; gi_bad="$(gitignore_issues "$ROOT")"
+  [ -z "$gi_bad" ] || pr_bad="$pr_bad .gitignore:[${gi_bad}]"
   # 「退避」はコピーを移動と誤解させる語。禁止を述べている 1 行 (…と書かない) 以外に出たら落とす。
   if grep -n '退避' "$ROOT/commands/update.md" | grep -qv 'と書かない'; then
     pr_bad="$pr_bad update.md にコピーを移動と誤解させる語 (退避) が残っている"

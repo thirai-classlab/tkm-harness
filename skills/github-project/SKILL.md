@@ -49,6 +49,8 @@ description: GitHub Project でやること（wave・feature・task の issue �
 
 ### 担当を Orca で立てるとき（表の「担当」と「いまやっていること」の出どころ）
 
+- **順番は `run-current` → 無ければ `run-create` → `worker-start` → `assign`**: `orca orchestration worker-start` は、コーディネーターの端末に Run が結びついていないと `consumer_fenced`（`worker-start requires the coordinator terminal currently bound to the Task Run.`）で失敗する。先に `orca orchestration run-current --json` で確かめ、無ければ `orca orchestration run-create --objective "<目的>" --json` で作る（作ると `run-current` が Run を返す） ／ `consumer_fenced` で失敗したら、`run-create` してから打ち直す。打ち直す前に receipt の `failedStage` を見て、立ててしまった担当を二重に立てない ／ 読むだけの担当を既存の checkout に立てるときは `--worktree path:<dir>` だけにし、`--repo`・`--name`・`--display-name`・`--setup` を付けない（新しい worktree を作るときだけのオプションで、付けると `invalid_argument`） ／ 失効: なし
+- **git に上げるコードを触る担当は新しい worktree に立てる**: git に上げるコードを触る担当は `orca orchestration worker-start --worktree new-child`（並べて独立に進めるなら `new-top-level`）で、担当ごとに新しい worktree を作って立てる。本体の checkout・`current`・ほかの担当と同じ `path:` には立てない（同じ checkout で検査とレビューを並べると、一時ファイルが検査を壊した例がある）。担当に渡す変更（未コミットの作業・入れたばかりのスキル）は、先にブランチへコミットしてから立てる（新しい worktree はコミットからしか作られない）。読むだけの調査・レビューは同じ worktree でもよいが、検査を回す担当とは分ける。git に上げない作業（POC・調査・生成物をリポの外に置くだけの作業）は worktree を作らなくてよい（本体の git に入るファイルは触らない） ／ 例: `orca orchestration worker-start --spec '<依頼>' --worktree new-child --agent claude` ／ 失効: なし
 - **`worker-start` のすぐあとに `assign` を打つ**: メインエージェント（コーディネーター）は、`orca orchestration worker-start` で担当を立てたら、続けて `hirai-task assign <issue> <担当> [順]` を打つ ／ 例: `hirai-task assign 40 sess-a 1`（打たないと表の担当の列が空になる） ／ 失効: なし
 - **作業ツリーに題と番号を付ける**: メインエージェントは、担当の作業ツリーに `orca worktree set --worktree path:<path> --display-name '<#番号 短い題>' --issue <番号>` を付ける ／ 例: `--display-name '#40 通知の設定画面' --issue 40`（表の担当の名前と番号はここから出る） ／ 失効: なし
 - **していることが変わったら書く**: 担当は、していることが変わったら `hirai-notify note '<いまやっていること>'` を打つ（60 字で切れる。空なら消える。Orca が無い・`notify` が off なら何もしない。`hirai-notify done` を送れたら「完了報告済み」に変わる） ／ 例: `hirai-notify note 'CI の赤を直している'` ／ 失効: なし
@@ -79,7 +81,7 @@ description: GitHub Project でやること（wave・feature・task の issue �
 
 `start` と `assign` は、Assignees が空なら動かしている GitHub ユーザーを入れる。ほかの人（複数人を含む）が入っていたら警告を 1 行出す（その人の開いている PR も）。空でも、ほかの人の開いている PR がその task を閉じるなら、入れずに警告する。PR を確かめられないときも入れない。上書き・追加はしない。確かめられないときは標準エラーに 1 行で、着手や割り振りの結果は変わらない。
 
-**ほかの人が担当の task は取らない（4.3.0）**: Assignees に自分以外が居て自分が居ない task は、`ready` の一覧から外れ（末尾に `ほかの人が担当（取らない）: #n（川嶋）` の 1 行）、`start` は `#n は <名前> が担当。取るなら --take` と断って exit 2。取ってよいと言われたときだけ `start <n> --take`。名前は `TKM_HARNESS_PEOPLE`（`GitHub の名前=表示名,…`）で直す。進みの表は、次のタスクの行の末尾に担当の列を出し、「いま動いている」のあとに「人ごと（開いている task）」（担当者ごと・状態ごと。自分のアカウントは AI の担当と人の作業に分ける）を出す。板の控えに担当者が無い古い形のときは、先頭に「控えに担当者が無い。取り直す: hirai-task load」と出る。
+**ほかの人が担当の task は取らない（4.3.0）**: Assignees に自分以外が居て自分が居ない task は、`ready` の一覧から外れ（末尾に `ほかの人が担当（取らない）: #n（佐藤）` の 1 行）、`start` は `#n は <名前> が担当。取るなら --take` と断って exit 2。取ってよいと言われたときだけ `start <n> --take`。名前は `TKM_HARNESS_PEOPLE`（`GitHub の名前=表示名,…`）で直す。進みの表は、次のタスクの行の末尾に担当の列を出し、「いま動いている」のあとに「人ごと（開いている task）」（担当者ごと・状態ごと。自分のアカウントは AI の担当と人の作業に分ける）を出す。板の控えに担当者が無い古い形のときは、先頭に「控えに担当者が無い。取り直す: hirai-task load」と出る。
 
 ### 止まったとき
 

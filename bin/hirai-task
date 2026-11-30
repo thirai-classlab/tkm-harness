@@ -10,6 +10,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   全体像: board（HTML・--text の木・--summary の要約。--publish <issue> で要約を issue の目印の間に書く）
   立ち上げ: setup（GitHub Project の作成・紐づけ・項目・ビュー。既定は計画だけで、--apply で書く。scripts/hirai_project_setup.py）
   カード: card <issue> [--sync]（承認・判断・人の作業のカードを読んで形を確かめ、承認カードを項目「ひとこと」「推奨」に写す）／ card --lint（読むだけ）
+  導入: onboarding [--refresh] [--json] [--confirm hierarchy]（自動化の On/Off が目標〔On 5 本・Off 6 本〕と合うかと、階層表示を済んだか残りで出す。控えは 24 時間。ready は食い違いがあれば末尾に 1 行足す。HIRAI_TASK_ONBOARD_CHECK=off で ready の確かめを止める）
   表示: line [--refresh]（やることの 1 行。土台の会話の開始時・画面下が呼ぶ。控えを読むだけで、--refresh で背景の取り直しを起こす）
   ほか: sync（field・option の id の取り直し）/ --selftest（gh を使わない自己検査）
 
@@ -1423,6 +1424,9 @@ def cmd_ready() -> int:
         people = _people_map()
         print('ほかの人が担当（取らない）: ' + '、'.join(
             f"#{i['number']}（{'・'.join(_display_name(x, people) for x in i['assignees'])}）" for i in taken))
+    hint = ready_onboarding_hint(project_number)  # 自動化の On/Off が目標と違うときだけ 1 行（控えは 24 時間。失敗しても ready は変えない）
+    if hint:
+        print(hint)
     return 0
 
 
@@ -6880,6 +6884,201 @@ def _load_setup_module():
     return hirai_project_setup
 
 
+# ── 導入の残り（自動化の On/Off・階層表示）の控え ─────────────────────────────
+# 画面下の「導入 残り N: …」は gh を呼ばず、この控えを読むだけで出す（scripts/tasks-path.sh の harness_onboard_remaining）。
+# 書くのは ready（24 時間に 1 回まで）・setup・onboarding。置き場所は件数の控え（scripts/ghp-path.sh）と同じ
+# <HOME>/.claude/plugins/data/tkm-harness-tkm-harness/ で、リポごと（<owner>-<repo>）。worktree をまたいで共有される。
+# 1 行 1 キーの JSON（値に引用符とカンマを入れない）。シェル側が sed で読むため、この形を変えるときは両方を直す。
+ONBOARD_DATA_ID = 'tkm-harness-tkm-harness'
+ONBOARD_CACHE_SECONDS = 24 * 60 * 60
+ONBOARD_RETRY_SECONDS = 60 * 60  # 読めなかったあと、ready・setup が問い合わせ直さない間
+ONBOARD_JOIN = '・'
+ONBOARD_WORKFLOWS_QUERY = """
+query($owner:String!, $name:String!, $number:Int!) {
+  repository(owner:$owner, name:$name) {
+    projectV2(number:$number) { url workflows(first: 30) { nodes { name enabled } } } } }
+"""
+
+
+def _onboard_file() -> str:
+    slug = (REPO or 'unknown').replace('/', '-')
+    return os.path.join(os.path.expanduser('~'), '.claude', 'plugins', 'data', ONBOARD_DATA_ID, f'onboard-{slug}.json')
+
+
+def _read_onboard() -> dict:
+    try:
+        with open(_onboard_file(), encoding='utf-8') as f:
+            data = json.load(f)
+    except Exception:  # noqa: BLE001 - 無い・壊れているは「まだ調べていない」
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    for key in ('project', 'checked_at', 'failed_at'):  # 型の違う値は「無い」と同じ
+        if not isinstance(data.get(key), int):
+            data.pop(key, None)
+    return data
+
+
+def _write_onboard(state: dict) -> bool:
+    """控えを書く。書けなくても呼び元の結果は変えない（False を返すだけ）。"""
+    path = _onboard_file()
+    try:
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path), prefix='.onboard-', suffix='.tmp')  # 並行に書いても混ざらない
+        try:
+            with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                json.dump(state, f, ensure_ascii=False, indent=2)
+                f.write('\n')
+            os.replace(tmp, path)
+        finally:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+        return True
+    except OSError:
+        return False
+
+
+def onboarding_state(prev: dict, diff: dict | None, url: str, project: int, now: int) -> dict:
+    """控えの中身を組む（純粋な関数）。diff は workflow_diff の答え。None は読めなかった（前の値を残す）。
+    remaining は「自動化」（まだ調べていないか、On/Off が目標と違うか、On にするはずのものが読めない）と
+    「階層表示」（人が画面で On にして --confirm で控える。別の Project の済は引き継がない）。"""
+    prev = prev if isinstance(prev, dict) else {}
+    if diff is not None:
+        on, off = ONBOARD_JOIN.join(diff['on']), ONBOARD_JOIN.join(diff['off'])
+        unread_on = ONBOARD_JOIN.join(diff['unreadOn'])
+        unread_off = ONBOARD_JOIN.join(n for n in diff['unread'] if n not in diff['unreadOn'])
+    else:
+        on, off, unread_on, unread_off = (str(prev.get(k) or '') for k in ('on_missing', 'off_missing', 'unread_on', 'unread_off'))
+    same_project = prev.get('project') in (project, 0, None)  # 0 は、一度も調べずに --confirm した控え
+    hierarchy = 'done' if prev.get('hierarchy') == 'done' and same_project else ''
+    checked = diff is not None or bool(prev.get('checked_at'))  # 一度も読んでいない自動化は済にしない（--confirm だけを先に打った場合）
+    pending_workflows = not checked or bool(on or off or unread_on)
+    remaining = [name for name, pending in (('自動化', pending_workflows), ('階層表示', not hierarchy)) if pending]
+    return {'checked_at': now, 'project': project, 'url': url or str(prev.get('url') or ''),
+            'on_missing': on, 'off_missing': off, 'unread_on': unread_on, 'unread_off': unread_off, 'hierarchy': hierarchy,
+            'remaining': ONBOARD_JOIN.join(remaining), 'remaining_count': len(remaining)}
+
+
+def fetch_workflow_diff(project_number: int) -> tuple[dict, str]:
+    """Project の組込の自動化の On/Off を読み、目標との食い違い（workflow_diff）と Project の URL を返す。
+    読めない（権限・通信・自動化が 1 本も返らない）ときは例外（GhError ほか）。"""
+    data = graphql(ONBOARD_WORKFLOWS_QUERY, {'owner': OWNER, 'name': REPO_NAME, 'number': project_number})
+    node = (data.get('repository') or {}).get('projectV2') or {}
+    setup = _load_setup_module()
+    workflows = setup.merge_workflows((node.get('workflows') or {}).get('nodes'))
+    if not workflows:
+        die(f'Project #{project_number} の自動化が 1 本も返らなかった（Project の番号と権限を確かめる）', 1)
+    return setup.workflow_diff(workflows), str(node.get('url') or '')
+
+
+def _seconds_since(stamp) -> float:
+    return time.time() - stamp if isinstance(stamp, int) else -1
+
+
+def refresh_onboarding(project_number: int | None = None, *, force: bool = False, quiet: bool = True) -> dict | None:
+    """導入の残りの控えを新しくして返す。24 時間以内で同じ Project なら gh を呼ばず控えを返す（force で必ず取り直す）。
+    quiet（ready・setup）は、取れなかったら None を返して失敗の時刻だけを控え、1 時間は問い合わせない。
+    quiet でない（利用者が打つ onboarding）は、理由の例外をそのまま上げる。"""
+    try:
+        prev = _read_onboard()
+        if quiet and not force and 0 <= _seconds_since(prev.get('failed_at')) < ONBOARD_RETRY_SECONDS:
+            return None
+        number = project_number if project_number is not None else discover_project_number()
+        if not force and prev.get('project') == number and 0 <= _seconds_since(prev.get('checked_at')) < ONBOARD_CACHE_SECONDS:
+            return prev
+        diff, url = fetch_workflow_diff(number)
+        # 書く直前に読み直す（gh を待つ間に打たれた --confirm を消さない）
+        state = onboarding_state(_read_onboard(), diff, url, number, int(time.time()))
+        _write_onboard(state)
+        return state
+    except Exception:  # noqa: BLE001 - quiet のときだけ飲む
+        if not quiet:
+            raise
+        _write_onboard({**_read_onboard(), 'failed_at': int(time.time())})
+        return None
+
+
+def _onboard_findings(state: dict) -> list[str]:
+    """食い違いと、読めなかった On の自動化を「ラベル: 名前」で返す。"""
+    labels = (('On にする', 'on_missing'), ('Off にする', 'off_missing'), ('読めなかった（画面で確かめる）', 'unread_on'))
+    return [f'{label}: {state[key]}' for label, key in labels if state.get(key)]
+
+
+def onboarding_hint(state: dict | None) -> str:
+    """ready の末尾に足す 1 行。食い違いが無い・控えが無いなら空。"""
+    parts = _onboard_findings(state or {})
+    if not parts:
+        return ''
+    where = f'（{state["url"]}/workflows）' if state.get('url') else ''
+    return '自動化の On/Off が目標と違う — ' + ' ／ '.join(parts) + where + '。直したら hirai-task onboarding --refresh'
+
+
+def ready_onboarding_hint(project_number: int) -> str:
+    """ready が足す 1 行。HIRAI_TASK_ONBOARD_CHECK=off なら調べない。失敗しても ready は変えない（空を返す）。"""
+    if os.environ.get('HIRAI_TASK_ONBOARD_CHECK', '').strip().lower() == 'off':
+        return ''
+    return onboarding_hint(refresh_onboarding(project_number))
+
+
+def _onboarding_items(state: dict) -> list[dict]:
+    findings = _onboard_findings(state)
+    checked = bool(state.get('checked_at'))
+    workflows_done = checked and not findings
+    unread_off = state.get('unread_off') or ''
+    done_detail = '目標どおり（On 5 本・Off 6 本。設定値は画面で目で確かめる）' \
+        + (f'。Project に出なかった Off の対象: {unread_off}' if unread_off else '')
+    return [
+        {'id': 'workflows', 'label': '自動化', 'done': workflows_done,
+         'detail': 'まだ調べていない（hirai-task onboarding --refresh で読む）' if not checked else
+                   done_detail if workflows_done else ' ／ '.join(findings)},
+        {'id': 'hierarchy', 'label': '階層表示', 'done': state.get('hierarchy') == 'done',
+         'detail': '済（控えた）' if state.get('hierarchy') == 'done' else
+                   '全体ビューで Hierarchy を On にする（画面でだけできる）。済んだら hirai-task onboarding --confirm hierarchy'},
+    ]
+
+
+def cmd_onboarding(tail: list[str]) -> int:
+    """導入の残り（自動化の On/Off・階層表示）を、済 / 残り で出す。--refresh は控えを取り直す（gh を呼ぶ）。
+    --confirm hierarchy は、人が画面で階層表示を On にしたと控える（gh は呼ばない）。--json は機械向け。"""
+    refresh, as_json, confirm = False, False, None
+    args = list(tail)
+    while args:
+        arg = args.pop(0)
+        if arg == '--refresh':
+            refresh = True
+        elif arg == '--json':
+            as_json = True
+        elif arg == '--confirm':
+            if not args or args[0] != 'hierarchy':
+                die('使い方: hirai-task onboarding [--refresh] [--json] [--confirm hierarchy]', 2)
+            confirm = args.pop(0)
+        else:
+            die('使い方: hirai-task onboarding [--refresh] [--json] [--confirm hierarchy]', 2)
+    if confirm:
+        prev = _read_onboard()
+        state = onboarding_state({**prev, 'hierarchy': 'done'}, None, '', prev.get('project', 0), prev.get('checked_at', 0))
+        if not _write_onboard(state):
+            die(f'控えを書けなかった: {_onboard_file()}', 1)
+    else:
+        try:
+            state = refresh_onboarding(None, force=refresh, quiet=False)
+        except (GhError, OSError) as exc:  # 不具合（ほかの例外）は握りつぶさない
+            die(f'導入の残りを読めなかった: {exc}', getattr(exc, 'code', 1))
+    items = _onboarding_items(state)
+    if as_json:
+        print(json.dumps({'project': state.get('project'), 'url': state.get('url'), 'checkedAt': state.get('checked_at'),
+                          'items': items, 'remaining': [i['id'] for i in items if not i['done']]}, ensure_ascii=False, indent=2))
+        return 0
+    for item in items:
+        print(f"{'済' if item['done'] else '残り'}  {item['label']}: {item['detail']}")
+    return 0
+
+
+def _refresh_onboarding_after_setup() -> None:
+    """setup --apply のあとに控えを取り直す（Project を作った・直したあとの食い違いを、画面下と ready に反映する）。失敗は黙って飛ばす。"""
+    refresh_onboarding(None, force=True)
+
+
 def _run_selftest() -> int:
     """gh を使わない自己検査（scripts/hirai_task_selftest.py）を走らせる。"""
     scripts_dir = os.path.join(_plugin_root(), 'scripts')
@@ -6910,7 +7109,8 @@ def main(argv: list[str]) -> int:
         ' [--out <path>] [--refresh | --from <json>]\n'
         '           setup [--title <名前>] [--from-template <owner>/<番号>] [--apply] [--json]\n'
         '           card <issue> [--sync] | card --lint\n'
-        '           line [--refresh]'
+        '           line [--refresh]\n'
+        '           onboarding [--refresh] [--json] [--confirm hierarchy]'
     )
     if not argv:
         die(usage, 2)
@@ -6934,10 +7134,15 @@ def main(argv: list[str]) -> int:
         state = coordinator_state()
         return 0 if state == 'coordinator' else (LOAD_EXIT_UNCHANGED if state == 'unknown' else 1)
     if sub == 'setup':  # 既定は計画だけ。--apply で書く。前提の検査はモジュールが持つ（repo・Project の番号は設定の読みで決めて渡す）。
-        return _load_setup_module().main(tail, repo=REPO, project=PROJECT_NUMBER_OVERRIDE)  # 設定の読みで決めた値を渡す
+        code = _load_setup_module().main(tail, repo=REPO, project=PROJECT_NUMBER_OVERRIDE)  # 設定の読みで決めた値を渡す
+        if code == 0 and '--apply' in tail and REPO:  # 計画だけ・--help では gh も控えも触らない
+            _refresh_onboarding_after_setup()
+        return code
     _require_repo()
     if sub == 'ready':
         return cmd_ready()
+    if sub == 'onboarding':  # 導入の残り（自動化の On/Off・階層表示）。--confirm は gh を呼ばない
+        return cmd_onboarding(tail)
     if sub == 'pending':
         return cmd_pending()
     if sub == 'blocked':
