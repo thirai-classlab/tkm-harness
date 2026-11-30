@@ -2839,7 +2839,7 @@ def _assignee_checks(t, tmp_dir: str) -> None:
     gh_task.is_coordinator, gh_task.ensure_assignee = (lambda: False), (lambda number: False)
     gh_task.LOAD_OVERLAY = os.path.join(tempfile.mkdtemp(dir=tmp_dir), 'load-overlay.json')
     gh_task.PROJECT_NUMBER_OVERRIDE = ''
-    people_env = 'skawashimaclasslab-ai=川嶋,thirai-classlab=平井'
+    people_env = 'skawashimaclasslab-ai=川嶋,other-account=平井'
 
     def with_people(fn):
         before = os.environ.get('TKM_HARNESS_PEOPLE')
