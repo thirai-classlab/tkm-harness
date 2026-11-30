@@ -104,7 +104,7 @@ def skip_flags(r, with_value=()):
     return r
 
 
-def strip_prefix(w, depth):
+def strip_prefix(w, depth, match):
     # 前置き（代入・制御の語・env・timeout・time・nice・command・exec・sudo・nohup）を引数ごと飛ばす。
     # bash -c '<文>' は文をもう一度判定にかけ、その真偽（bool）を返す。残った語の並び（list）を返すこともある
     while w:
@@ -117,7 +117,7 @@ def strip_prefix(w, depth):
             r = w[1:]
             while r and r[0].startswith("-") and r[0] != "-":
                 if re.fullmatch(r"-[A-Za-z]*c[A-Za-z]*", r[0]) and len(r) > 1:
-                    return starts(r[1], depth + 1)
+                    return starts(r[1], depth + 1, match)
                 r = r[1:]
             w = r
         elif base == "timeout":
@@ -140,13 +140,13 @@ def strip_prefix(w, depth):
     return w
 
 
-def is_start(seg, depth=0):
+def hits(seg, depth, match):
     # コマンドの位置の語だけで決める。引用の中の文は語の 1 つになるので当たらない
     try:
         w = shlex.split(seg)
     except ValueError:
         return False
-    w = strip_prefix(w, depth)
+    w = strip_prefix(w, depth, match)
     if isinstance(w, bool):
         return w
     if not w:
@@ -154,6 +154,10 @@ def is_start(seg, depth=0):
     base, rest = os.path.basename(w[0]), w[1:]
     if "--help" in rest or "-h" in rest:
         return False
+    return match(base, rest)
+
+
+def is_start(base, rest):
     if base in ("hirai-task", "gh-task.sh"):
         for a in rest:
             if a.startswith("-"):
@@ -169,10 +173,21 @@ def is_start(seg, depth=0):
     return False
 
 
-def starts(cmd, depth=0):
+def is_check(base, rest):
+    return base == "orca" and rest[:2] == ["orchestration", "check"]
+
+
+def starts(cmd, depth=0, match=is_start):
     if depth > MAX_DEPTH:
         return False
-    return any(is_start(seg, depth) for seg in (segments(strip_heredocs(cmd)) or []))
+    return any(hits(seg, depth, match) for seg in (segments(strip_heredocs(cmd)) or []))
+
+
+def has_no_message(response):
+    # 出力に "messages":[] が読め、message の id がどこにも無いときだけ「知らせ 0 件」。読めない形は 0 件と決めない
+    values = response.values() if isinstance(response, dict) else [response]
+    text = "\n".join(v for v in values if isinstance(v, str))
+    return bool(re.search(r'"messages"\s*:\s*\[\s*\]', text)) and not re.search(r"msg_[0-9a-z]", text)
 
 
 try:
@@ -182,10 +197,8 @@ try:
     if d.get("tool_name") == "Bash":
         if starts(cmd):
             kind = "table"
-        if kind == "0":
-            out = json.dumps(d.get("tool_response"), ensure_ascii=False)
-            if re.search(r"(^|[;&|\s])orca\s+orchestration\s+check(\s|$)", cmd) and (re.search(r"msg_[0-9a-z]", out) or re.search(r"\s--ack\b", cmd)):
-                kind = "notice"
+        if kind == "0" and starts(cmd, match=is_check) and not has_no_message(d.get("tool_response")):
+            kind = "notice"
     print(kind)
     print(d.get("cwd") or "")
 except Exception:

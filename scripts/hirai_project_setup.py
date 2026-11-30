@@ -91,6 +91,41 @@ WORKFLOWS = (
     ('Auto-add to project', 'フィルタ is:pr（リポは紐づけたリポ）'),
     ('Auto-add sub-issues to project', 'On のまま'),
 )
+# 作った直後の Project は、組込の 11 本が全部 On になっている。次の 6 本は Off にする（On のままだと動きを壊す）。
+WORKFLOWS_OFF = (
+    ('Pull request merged', '完了は Item closed が付ける。既定の行き先は置き換え前の Done'),
+    ('Auto-close issue', '状態だけの変更で issue を閉じない（閉じるのは merge の Closes）'),
+    ('Item reopened', '開き直しの Status は人と hirai-task が決める'),
+    ('Code changes requested', 'レビューの出来事で Status を動かさない'),
+    ('Code review approved', 'レビューの出来事で Status を動かさない'),
+    ('Auto-archive items', 'アーカイブすると閉じた行が進みの数から消える'),
+)
+
+
+def merge_workflows(nodes: list | None) -> dict:
+    """API の自動化の一覧を 名前 → On/Off にする。同じ名前が複数あるときは、1 本でも目標と違えばそちらを採る
+    （Off にする名前は 1 本でも On なら On、ほかは 1 本でも Off なら Off）。"""
+    off_targets = {n for n, _ in WORKFLOWS_OFF}
+    merged: dict = {}
+    for node in nodes or []:
+        if not node or not node.get('name'):
+            continue
+        name, enabled = node['name'], bool(node.get('enabled'))
+        if name in merged:
+            enabled = (merged[name] or enabled) if name in off_targets else (merged[name] and enabled)
+        merged[name] = enabled
+    return merged
+
+
+def workflow_diff(workflows: dict | None) -> dict:
+    """読めた自動化の On/Off（名前 → bool）を目標と比べる。{'on': On にする名前, 'off': Off にする名前,
+    'unread': 読めなかった名前, 'unreadOn': そのうち On にするはずの名前}。
+    読めなかった（Project に出ない）自動化は on・off に数えない。On にするはずの名前は、呼び元が残りに数える。"""
+    have = workflows or {}
+    return {'on': [n for n, _ in WORKFLOWS if n in have and not have[n]],
+            'off': [n for n, _ in WORKFLOWS_OFF if have.get(n)],
+            'unread': [n for n, _ in WORKFLOWS + WORKFLOWS_OFF if n not in have],
+            'unreadOn': [n for n, _ in WORKFLOWS if n not in have]}
 NEW_PROJECT_STATUS = ('Todo', 'In Progress', 'Done')  # 作った直後の既定（行が無いので置き換えてよい）
 MUTATION_TAGS = ('update-field', 'create-view', 'update-view', 'update-view-columns')
 READ_TAGS = ('state', 'project')  # 読むだけの問い合わせ。selftest はこれ以外をすべて書き込みとみなす
@@ -212,7 +247,7 @@ def normalize(node: dict | None) -> dict | None:
         'id': node.get('id'), 'number': node['number'], 'title': node.get('title') or '', 'url': node.get('url') or '',
         'repos': [r['nameWithOwner'] for r in (node.get('repositories') or {}).get('nodes') or [] if r],
         'fields': fields, 'views': [v for v in (node.get('views') or {}).get('nodes') or [] if v],
-        'workflows': {w['name']: bool(w.get('enabled')) for w in (node.get('workflows') or {}).get('nodes') or [] if w},
+        'workflows': merge_workflows((node.get('workflows') or {}).get('nodes')),
     }
 
 
@@ -262,7 +297,7 @@ def plan_existing(project: dict, ctx: dict, *, fresh: bool) -> tuple[list[dict],
     steps, conflicts = [], []
     if ctx['repo'] not in project['repos']:
         steps.append({'kind': 'link', 'summary': f'Project をリポ {ctx["repo"]} に紐づける',
-                      'command': f'gh project link {num} --owner {own} --repo {ctx["name"]}'})
+                      'command': f'gh project link {num} --owner {ctx["owner"]} --repo {ctx["repo"]}'})
     for name, wanted, dtype in ((STATUS_FIELD, STATUS_OPTIONS, 'SINGLE_SELECT'),
                                 (KIND_FIELD, KIND_OPTIONS, 'SINGLE_SELECT'), (ORDER_FIELD, None, 'NUMBER'),
                                 (HEADLINE_FIELD, None, 'TEXT'), (RECOMMEND_FIELD, RECOMMEND_OPTIONS, 'SINGLE_SELECT')):
@@ -320,8 +355,9 @@ def view_url(ctx: dict, view: dict | None) -> str:
 def checklist(project: dict | None, ctx: dict, route: str) -> list[dict]:
     """画面でしかできない作業。自動化の On/Off は読めるが、設定値（対象・Set Status）は読めない。"""
     rows = []
+    existing = project is not None and route == 'existing'
     for name, value in WORKFLOWS:
-        if project is not None and route == 'existing':
+        if existing:
             state = ('On（設定値は画面で確かめる）' if project['workflows'][name] else 'Off → On にする') \
                 if name in project['workflows'] else '読めなかった（画面で確かめる）'
         elif route == 'template':
@@ -331,6 +367,15 @@ def checklist(project: dict | None, ctx: dict, route: str) -> list[dict]:
         else:
             state = '作ったあとで On にする'
         rows.append({'what': f'組込の自動化「{name}」', 'where': f'{ctx["base"]}/workflows', 'value': value, 'state': state})
+    for name, why in WORKFLOWS_OFF:
+        if existing:
+            state = ('Off（済）' if not project['workflows'][name] else 'On → Off にする') \
+                if name in project['workflows'] else '読めなかった（画面で確かめる）'
+        elif route == 'template':
+            state = '複製で引き継ぐか未確認（画面で確かめる。On なら Off にする）'
+        else:
+            state = '作った直後は On。Off にする'
+        rows.append({'what': f'組込の自動化「{name}」を Off に', 'where': f'{ctx["base"]}/workflows', 'value': f'Off（{why}）', 'state': state})
     whole = next((v for v in (project or {}).get('views', []) if v['name'] == '全体'), None)
     rows.append({'what': '全体ビューの階層表示（Hierarchy）', 'where': view_url(ctx, whole),
                  'value': '階層 On・並べ替えなし', 'state': '画面で On にする（API で設定できない）'})
@@ -350,7 +395,9 @@ def base_url(ctx: dict, project: dict | None) -> str:
 def execute(step: dict, project: dict, ctx: dict) -> None:
     num, own = str(project['number']), ctx['gh_owner']
     if step['kind'] == 'link':
-        gh_write(['project', 'link', num, '--owner', own, '--repo', ctx['name']])
+        # @me と repo 名だけを渡すと「Could not resolve to a Repository with the name '@me/<repo>'」で落ちる。
+        # link は本物のログイン名と owner/name で渡す（個人・組織とも）。create・field-create は @me のままでよい。
+        gh_write(['project', 'link', num, '--owner', ctx['owner'], '--repo', ctx['repo']])
     elif step['kind'] == 'field-create':
         args = ['project', 'field-create', num, '--owner', own, '--name', step['field'], '--data-type', step['dataType']]
         gh_write(args + (['--single-select-options', step['optionNames']] if step['optionNames'] else []))
@@ -481,7 +528,8 @@ def run(args: dict) -> dict:
     return {'applied': args['apply'], 'repo': ctx['repo'], 'ownerType': 'Organization' if org else 'User', 'route': route,
             'project': {k: shown.get(k) for k in ('number', 'title', 'url')} if shown else None,
             'steps': [{k: s.get(k) for k in ('kind', 'summary', 'command')} | {'done': bool(s.get('done'))} for s in steps],
-            'checklist': rows, 'templateHint': hint, 'warnings': warnings}
+            'checklist': rows, 'templateHint': hint, 'warnings': warnings,
+            'workflowDiff': workflow_diff(shown.get('workflows')) if (args['apply'] or route == 'existing') and shown else None}
 
 
 def render(result: dict) -> str:
@@ -505,6 +553,11 @@ def render(result: dict) -> str:
         lines.append(f'     {s["command"]}')
     lines += ['', '画面で行うこと（API ではできない・読めない）:', '| 何を | どこで | どの値で | いま |', '|---|---|---|---|']
     lines += [f'| {r["what"]} | {r["where"]} | {r["value"]} | {r["state"]} |' for r in result['checklist']]
+    diff = result.get('workflowDiff')
+    if diff and (diff['on'] or diff['off']):
+        lines += ['', '自動化の On/Off が目標と違う: ' + ' ／ '.join(
+            part for part in (('On にする: ' + '・'.join(diff['on'])) if diff['on'] else '',
+                              ('Off にする: ' + '・'.join(diff['off'])) if diff['off'] else '') if part)]
     if result['templateHint']:
         lines += ['', f'ほかのリポでも同じ形で始めるなら、組織のテンプレートにする: {result["templateHint"]}'
                       '（次からは --from-template で複製できる）']
@@ -652,7 +705,7 @@ def selftest() -> int:
     rc, out, calls = run_case({'graphql': {'state': empty}}, [])
     expect('dry-run（Project なし・組織）は書き込みを 1 回も呼ばない', (0, []), (rc, writes(calls)))
     expect('dry-run は作成・紐づけ・項目 4・Status・ビュー 8 を計画する', (True, True, 4, True, 8),
-           ('gh project create --owner acme' in out, 'gh project link <番号> --owner acme --repo app' in out,
+           ('gh project create --owner acme' in out, 'gh project link <番号> --owner acme --repo acme/app' in out,
             out.count('gh project field-create'), '既定 Todo・In Progress・Done は置き換える' in out, out.count('createProjectV2View')))
     expect('組織の URL は orgs/', True, 'https://github.com/orgs/acme/projects/<作った番号>/workflows' in out)
     expect('項目「ひとこと」は文字（TEXT）・「推奨」は 3 択で作る', (True, True),
@@ -665,6 +718,17 @@ def selftest() -> int:
     rc, out, calls = run_case({'graphql': {'state': _state([], org=False, viewer='acme')}}, [])
     expect('個人（本人）は --owner @me・URL は users/', (0, True, True),
            (rc, 'gh project create --owner @me' in out, 'https://github.com/users/acme/projects/' in out))
+    expect('個人（本人）でも紐づけは @me でなく本物の login と owner/name（@me/<repo> は GitHub が解決できない）', (True, False),
+           ('gh project link <番号> --owner acme --repo acme/app' in out, '@me --repo' in out.split('gh project create')[1].split('field-create')[0]))
+    mine_sc = {'create': {'number': 3}, 'graphql': {'state': _state([], org=False, viewer='acme'), 'project': _pq(
+        _proj(3, org=False, status=full, kind=['wave', 'feature', 'task', '設計メモ'], order=True, cards=True, views=VIEWS,
+              workflows={n: True for n, _ in WORKFLOWS + WORKFLOWS_OFF})), 'update-view-columns': {'data': {}}}}
+    rc, out, calls = run_case(mine_sc, ['--apply'])
+    linked_argv = next((c['argv'] for c in calls if c['argv'][:2] == ['project', 'link']), [])
+    expect('個人（本人）の --apply の紐づけは、gh に渡す引数が本物の login と owner/name（@me を渡さない）',
+           (['3', '--owner', 'acme', '--repo', 'acme/app'], False), (linked_argv[2:], '@me' in linked_argv))
+    expect('作ったあとの --apply でも、食い違い（Off にする 6 本）の行を出す', True,
+           'Off にする: ' + '・'.join(n for n, _ in WORKFLOWS_OFF) in out)
     rc, out, calls = run_case({'graphql': {'state': _state([], org=False, viewer='other')}}, ['--apply'])
     expect('個人で本人でないなら --apply は exit 1 で何も書かない', (1, []), (rc, writes(calls)))
 
@@ -684,7 +748,7 @@ def selftest() -> int:
     status_vars = next(c['vars'] for c in calls if c['tag'] == 'update-field')
     expect('新規の Status は 8 値だけにする（既定は置き換える）', full, [o['name'] for o in status_vars['options']])
     link = next(c['argv'] for c in calls if c['argv'][:2] == ['project', 'link'])
-    expect('紐づけは番号・owner・リポ名', ['3', '--owner', 'acme', '--repo', 'app'], link[2:])
+    expect('紐づけは番号・owner の login・owner/name（@me と名前だけを渡さない）', ['3', '--owner', 'acme', '--repo', 'acme/app'], link[2:])
     views = [c['vars'] for c in calls if c['tag'] == 'update-view']
     expect('ビューの絞り込みは 6 章の値', [f for _, f in VIEWS], [v['filter'] for v in views])
 
@@ -777,9 +841,30 @@ def selftest() -> int:
     seq = [c['tag'] or ' '.join(c['argv'][:2]) for c in calls]
     expect('テンプレートの --apply は 複製 → 読み直し → 紐づけ → ビュー 1', ['auth status', 'state', 'project', 'project copy', 'project',
                                                                           'project link', 'create-view', 'update-view', 'project'], seq)
+    # 自動化の On/Off（On 5 本・Off 6 本）。作った直後は 11 本とも On なので、Off にする 6 本が食い違いに出る。
+    mixed = {**{n: True for n, _ in WORKFLOWS}, 'Item closed': False,
+             **{n: False for n, _ in WORKFLOWS_OFF if n != 'Pull request merged'}, 'Auto-close issue': True}
+    expect('workflow_diff は On にする・Off にする・読めなかったを分ける', (['Item closed'], ['Auto-close issue'], ['Pull request merged']),
+           (lambda d: (d['on'], d['off'], d['unread']))(workflow_diff(mixed)))
+    expect('workflow_diff は目標どおりなら空', {'on': [], 'off': [], 'unread': [], 'unreadOn': []},
+           workflow_diff({**{n: True for n, _ in WORKFLOWS}, **{n: False for n, _ in WORKFLOWS_OFF}}))
+    expect('同じ名前の自動化が 2 本なら、1 本でも目標と違う側を採る（順番に依らない）', {'Auto-add to project': False, 'Auto-close issue': True},
+           merge_workflows([{'name': 'Auto-add to project', 'enabled': False}, {'name': 'Auto-add to project', 'enabled': True},
+                            {'name': 'Auto-close issue', 'enabled': True}, {'name': 'Auto-close issue', 'enabled': False}]))
+    fresh = {n: True for n, _ in WORKFLOWS + WORKFLOWS_OFF}
+    allon = _proj(11, repos=('acme/app',), status=full, kind=['wave', 'feature', 'task', '設計メモ'], order=True,
+                  views=VIEWS, workflows=fresh, cards=True)
+    rc, out, calls = run_case({'graphql': {'state': _state([allon]), 'project': _pq(allon)}}, [])
+    expect('作った直後（11 本とも On）は Off にする 6 本を表に出し、書かない', (0, True, 6, []),
+           (rc, 'Off にする: ' + '・'.join(n for n, _ in WORKFLOWS_OFF) in out, out.count('On → Off にする'), writes(calls)))
+    ok = _proj(12, repos=('acme/app',), status=full, kind=['wave', 'feature', 'task', '設計メモ'], order=True, views=VIEWS, cards=True,
+               workflows={**{n: True for n, _ in WORKFLOWS}, **{n: False for n, _ in WORKFLOWS_OFF}})
+    rc, out, _ = run_case({'graphql': {'state': _state([ok]), 'project': _pq(ok)}}, [])
+    expect('目標どおりなら食い違いの行を出さず、Off の 6 本は「Off（済）」', (0, False, 6),
+           (rc, '自動化の On/Off が目標と違う' in out, out.count('Off（済）')))
     rc, out, _ = run_case({'graphql': {'state': _state([done])}}, ['--json'])
     parsed = json.loads(out) if rc == 0 else {}
-    expect('--json は機械可読（route・steps・checklist）', ('existing', 0, 7),
+    expect('--json は機械可読（route・steps・checklist）', ('existing', 0, 13),
            (parsed.get('route'), len(parsed.get('steps', [1])), len(parsed.get('checklist', []))))
     if failures:
         print(f'FAIL: hirai_project_setup selftest（{len(failures)} 件）')

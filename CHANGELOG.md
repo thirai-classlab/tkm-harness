@@ -4,7 +4,7 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
-## 4.5.0
+## 4.6.0
 heyapro-app のコーディネーターから（2026-12-01）。`/tkm-harness:state save` は `latest.md` を上書きするだけで、`resume` は前回の 1 本しか読まなかった。退避（`<日時>.md`）は任意で、heyapro-app には 170 本たまっていたが、だれも読んでいなかった。そのため「なぜ今こうなっているか」「もう決めたことか」「前にも詰まったか」「何が残ったか」が、2 回前より前の分は分からなかった。テックリードが 2026-12-01 に、経緯まで辿れる索引の形を決めた。**save のたびに索引 `.claude/state/index.md` へ 1 回分を足し、resume で末尾を読むようにした**。
 
 - **索引**（`scripts/state-index.sh` の `harness_state_index_append "$S"`。本文は標準入力）: 履歴だけを残す台帳。古い順・追記のみで、既存の行は書き換えない（書くのは最後の 1 回の `>>` だけ）。1 回分の見出し `## YYYY-MM-DD HH:MM` は関数が付け、索引が無ければ頭書きを付けて作る。中身は 3 つ: したこと・決めたこと（何を・なぜを 1 行ずつ）／ `- 学び:` ／ `成果物:` の下に名前・置き場・状態を 1 行ずつ。書き方の決まり（1 行だけ読んで分かる文・問いの番号や案の記号を使わない・指しは末尾に添えるだけ・成果物は消える場所を指さない・長いものは指す）は `commands/state.md` の save の手順 7。見本はテックリードが良いとした形
@@ -15,8 +15,53 @@ heyapro-app のコーディネーターから（2026-12-01）。`/tkm-harness:st
 - **zsh と包まれた grep**: Claude Code の Bash ツール（zsh）から source しても動く。利用者の shell が `grep` を関数で包んでいても（ugrep など）行の番号を取り違えないよう、`grep`・`cat` は `command` で呼ぶ
 - **試験**: `tests/smoke.sh` case 10 に、関数の振る舞い（`r6_state_checks`。索引を作って足す〔bash・zsh〕・追記のみ〔手で足した行も残る〕・鍵の形 10 通りで止まり値を出さない・似ているだけの語では止めない・grep が動かないと書かない・空の本文と見出しの行で止まる・末尾の 3 回分を古い順に出し回数を渡せる〔dir を渡さなければ exit 2〕・開始時に索引を前回の続きにしない）と、手順書の並び（退避 → 上書き → 索引に足す → 次回に効くもの、resume で末尾を読む → 直近の経緯 → grep）を足した。壊した複製 14 通りがどれも狙いの検査で FAIL する。試験の鍵の値は実行のときに組み立て、本物の形の文字列をリポに置いていない
 - **手順書の行数の上限**: `commands/state.md` の上限を 150 → 170 行にした（索引の手順に 20 行ほど要り、既存の文を削ると意味が落ちる。`/state` を打ったときだけ読まれる手順書で、常時読まれる予算には載らない）
-- **smoke case 9 を緑に戻した**: 4.3.0 から main でも落ちていた（`scripts/hirai_task_selftest.py` の担当の検査の例に持ち主のアカウント名が入り、「動く部品に持ち主・リポの名前を書かない」に当たっていた。case 9 は最初の失敗で抜けるので、後ろの版の一致などの検査も回っていなかった）。検査で使っていない例の名前を `other-account` に差し替えた
 - **残り**: 作業ツリー（Orca の担当）で save すると、索引は作業ツリーの `.claude/state/` に置かれ、作業ツリーを消すと一緒に消える（latest.md と同じ置き場。決まった形のまま）
+
+## 4.5.3
+導入先のリポで、もう 1 人のエンジニアの機械ではハーネスが効いていなかった。前身の `hirai-lite` が動いていて `tkm-harness` は入っておらず、本人は自分で `git worktree` を切って作業していた。だれも気づかなかった。プラグインは「有効」と commit しても各自の機械には入らず、入っていなくても画面に何も出ない。`/tkm-harness:onboard` は「設定がそろっているか」までしか見ていなかった。
+
+- **プラグインが入っていない人への見張り（新しい）**: `templates/plugin-check.sh` を `scripts/plugin-check-sync.sh` が導入先の `.claude/hooks/tkm-harness-check.sh` に写し、`.claude/settings.json` の SessionStart に登録する（承認を取ってから）。入っていない機械でだけ、入れる 1 行と「開き直す」を context に足す。前身（`hirai-lite`・`hirai-lite-v2`）だけの機械では「入れる → 開き直す → 前身を外す」の順を、`worktree: warn`・`block` で Orca の作業ツリーでない会話では `orca worktree create` を足す（判定は `worktree-guard.sh` と同じ関数を写しに埋める）。何も止めない
+- **`/tkm-harness:onboard`**: 項目 12「Orca」（`scripts/orca-onboard.sh`。CLI・一覧・いまの会話・Orca の外で切った作業ツリー・`hirai-notify`。読むだけ）と項目 13「見張り」を足した。前身だけの機械の順を手順 2 に書いた。`init`・`update` にも見張りの段を足した
+- **会話の始まりの 1 行**: `notify: orca` か `worktree: warn`・`block` のリポで `Orca: 使える` ／ `Orca: 見つからない` を足す（打つのは `command -v orca` だけ）
+- **あとから入る人の道（`scripts/onboard-state.sh`、新しい）**: 導入済みのリポでは「導入を受け持つ人か」を 1 回聞き、受け持たない人には持ち主の作業を名前だけ出して、書き込みと commit を提案しない
+- **版の比べ**: このリポの行が入手先の手元の版より古ければ `版 古い` を出し、項目 1 を残りにする。画面下の「更新あり」も入手先の手元の版を見る（4.4.0 の機械で出なかったのは、取得結果を 24 時間使い回し、取得した時点では 4.4.0 が最新だったため）
+- **`worktree: block` のリポ**: Orca の作業ツリーでない会話では、リポを書き換える手順を始めない。拒否の文と開始時の文に「やりかけの変更は先に自分の端末で commit」と、`orca` が打てないときの入れ方を足した（止める条件は変えていない）。全員が Orca の作業ツリーで作業し、人ごとに外す道は作らない
+- **写し**: 「無い」と「違う」を分けた。tkm の写しでない同名の file は判定にも入れ替えにも入れない
+- **画面下**: `hirai-task` が見つからないときは、入れる 2 行を出し、`/tkm-harness:config` を出さない
+- **手順 0 の細かい直し**: `hirai-task` が無ければそこで止まる・素材の場所はこのリポの行を先に使う・`hirai-lite` のほかの場所の行は件数だけ・開き直しの確かめは `claude plugin list` の版・gh の scope の直し方を添える
+- **版を上げたあとに進みの表が出なくなる道を塞いだ**: 実物の控えは 4.4.0・4.5.1 のどちらでも読めた（板の控えの版は 2 のまま）。再現したのは設定の違いで、控えは全部の作業ツリーで共有するのに、鍵が `<repo>#<番号>` と `<repo>#auto`（`TKM_HARNESS_PROJECT` の無い作業ツリー）で違うと「無い」と読んでいた（導入先で実際に起きたときの引き金は未確認）。同じ Project なら読む（番号の設定が無い側は、別の Project の控えを使わない）。読めない控えは理由を標準エラーに出し、コーディネーターの会話の始まりが背景の `hirai-task load-repair` で取り直す（同じ指定では 1 時間に 1 回まで・失敗しても何も止めない・前回の表の印は変えない）
+- **版を上げても古いまま残る写し**: 開始時に、`.claude/` の写し（`statusline.sh` ほか・見張り）がプラグインと違えば 1 行で言う（書き換えない）
+- **`in_orca_wt`** を `scripts/orca-worktree.sh` の 1 本にした（`worktree-guard.sh` と `orca-context.sh` にあった写しをやめた。判定は変えていない。このファイルが読めないとき guard は止めない）
+- **`hirai-notify --help`** が exit 0 になった（引数なし・知らない引数は今までどおり exit 2）
+- **試験**: `tests/onboard-orca.sh`（偽の `orca`・使い捨ての HOME）を smoke の case 10 に足し、壊した写しで落ちることを確かめる（case・hook・skill の数は増やしていない）
+
+## 4.5.2
+テックリードが「コンテキストへの注入と表示はHookでやるって言ってなかった?」と指摘した。`hirai-task` の `assign`・`start`・`done`・`after-merge` が自分の出力に表を出すときに「前回」の印を進め、直後の hook が「動いていない」と見て何も出していなかった。コマンドの出力は AI にしか見えないので、人の画面には表が出なかった。
+
+- **hook の「前回」を分けた**: hook は `load --cached --changed --detail --hook` を呼び、専用の印（`<git の共通 dir>/hirai-task/load-hook.json`）と比べる。進めるのは hook だけ。コマンドの表の出力と、手で打つ `load --changed` の印（`load-last.json`）は今までどおり
+- **振り出し・完了のあとは必ず出す**: 動いていれば全体の 1 行 + 作業中の詳細、動いていなければ全体の 1 行だけ（控えが無い・load の失敗・時間切れでは出さない）
+- **知らせはコマンドで当てる**: `orca orchestration check` を打てば、出力に message の id が無くても当たる。出力に `"messages":[]` が読めて id が無いときは黙る。動いていれば表も出し、動いていなければ今までの案内の 1 行
+- **試験**: `tests/smoke-tasks.sh` に case 14（本物の `hirai-task` と hook・偽の `gh` と `orca`）を足し、case 7・13 を合わせた
+
+## 4.5.1
+導入先のリポで、`.claude/state/latest.md`（`/tkm-harness:state save` の引き継ぎメモ）が git の管理に入ったまま、何度も commit に混ざった。4.5.0 の `commands/`・`scripts/`・`templates/` には `.gitignore` を扱う所が 1 つも無かった。
+
+- **`scripts/gitignore-sync.sh`（新しい）**: toplevel の `.gitignore` に、無い行だけを末尾に足す（`**/.claude/state/`・`**/.claude/settings.local.json`・`**/.claude/worktrees/`・`**/.claude/*.bak`・`**/docs/rules-reference/*.bak`・`.tmp/`・`**/.serena/cache/`・`**/.serena/project.local.yml`・`.env*.local`）。既存の行は変えない・消さない。全部の深さに効く同じ意味の行か、`!` の打ち消し（その行か、中の何かを残す行）があれば足さない。symlink の `.gitignore`・ホーム・git の外には書かない。追跡中の検出は `git check-ignore --no-index` に通し、共有の `.gitignore` が実際に無視するものだけを知らせる（`.git/info/exclude` とグローバルの除外は数えない）。直さなかった形は README の「既知の制限」。`skills-lock.json`・`.claude/rules-archive/`・`.serena/project.yml` は追跡する前提で無視しない
+- **`/tkm-harness:init`（手順 7）・`/tkm-harness:update`（手順 4）**: 上を打つ。全プロジェクト共通（`user`）では打たない。すでに追跡されているものは知らせ、`gitignore-sync.sh --untrack`（知らせたものだけを `git rm --cached` で外す。手元のファイルは残る）を承認カードで提案する（勝手に打たない）
+- **`/tkm-harness:onboard`**: 項目 11「.gitignore」を足した（手順 3b。上の行がすべてあり、追跡されていなければ済）
+- **試験**: smoke の case 10 に、無い行だけ足す・既存は変えない・二度目は何もしない・user 指定と未導入のリポでは書かない・打ち消し・追跡中は知らせるだけ、を足した（case・hook・skill の数は増やしていない）
+
+## 4.5.0
+GitHub Project で使うリポを新しく導入する手順（個人アカウントのリポ。2.x〔`hirai-lite-v2`〕から移った）を手でやった記録から、繰り返せる形にした。手作業で見つかったのは 5 つ: (1) `hirai-task setup --apply` の紐づけが個人のリポで落ちた（`gh project link <n> --owner @me --repo app` が `Could not resolve to a Repository with the name '@me/app'` になる）。(2) 作った直後の Project は組込の自動化 11 本が全部 On なのに、文書は On にする 5 本しか書いておらず、Off にする 6 本が分からなかった。(3) 導入の順（範囲・移行・env・Project・画面の設定・worktree: block・2.x の uninstall）がどこにも 1 つにまとまっていなかった。(4) 画面下の表示が空になる・Orca に使用量が届かない（statusLine は 1 つしか使われず、プロジェクトの設定がユーザーの設定を隠す。Orca の道具は JSON を Orca へ送るだけで何も表示しない）。(5) smoke の case 9 が main で落ちていた（試験に実名の GitHub の名前が入っていた）。
+
+- **`/tkm-harness:onboard`（新しいコマンド）**: いまの状態を調べて 10 項目（範囲・2.x からの移行・写しの同期・env・Project・自動化・階層表示・画面下の表示・worktree: block・2.x の uninstall）を 済 / 残り で表にし、残りを上から進める。何度打っても済は飛ばす。Project を作る・設定を書く・commit する前は承認カード。範囲は Orca の worktree で並行に進めるなら `project`（`enabledPlugins` を commit でき、worktree も読み込む）を勧める。2.x の移行は `/tkm-harness:update` の手順 1 を指し、写さない。`worktree: block` は最後（書く Bash と commit を同じ呼び出しで）。uninstall はこのリポの `projectPath` の行ごと（別のリポの行には触れない・消えた場所の行は対象外）。2.x が user の範囲なら、disable を `--scope project` で打つ（`/tkm-harness:update` の手順 1 の例外。ほかのリポの 2.x は止めない）
+- **`hirai-task setup` の紐づけを直した**: `gh project link` に本物の owner のログイン名と `owner/name` を渡す（個人・組織とも）。`@me` は作成・項目の追加にだけ使う
+- **Orca で担当を振り出す順番を書いた**: `worker-start` は、コーディネーターの端末に Run が結びついていないと `consumer_fenced` で失敗する。`run-current` で確かめ、無ければ `run-create --objective` で作ってから `worker-start` → `assign` の順に打つ。失敗したら `run-create` してから打ち直し、打ち直す前に receipt の `failedStage` を見て二重に立てない（skill `github-project`・`/tkm-harness:onboard`・README の「Orca で並行に進める」。smoke の case 10 が 3 か所を検査）。**コードを触る担当は `--worktree new-child`（独立に並べるなら `new-top-level`）で新しい worktree に立て、本体の checkout・`current`・ほかの担当と同じ `path:` には立てない。渡す変更は先にブランチへコミットする**（同じ 3 か所に書き、smoke の case 10 が検査。hook の警告は足していない）。読むだけの担当を既存の checkout に立てるときは `--worktree path:<dir>` だけにする（`--repo`・`--name`・`--display-name`・`--setup` を付けると `invalid_argument`）
+- **自動化は On 5 本・Off 6 本**: `docs/rules-reference/project-setup.md` の 3 章と `setup` の「画面で行うこと」の表に Off の 6 本（Pull request merged・Auto-close issue・Item reopened・Code changes requested・Code review approved・Auto-archive items）と理由を足した。Auto-add sub-issues to project は On の 5 本目の表に入れた。Project があるときは On/Off を読み、食い違う名前を「自動化の On/Off が目標と違う」の行と `--json` の `workflowDiff` に出す
+- **`hirai-task ready` が自動化の食い違いを 1 行だけ足す**: 目標と違うときだけ末尾に 1 行（On にする・Off にする・`/workflows` の URL）。結果は `<HOME>/.claude/plugins/data/tkm-harness-tkm-harness/onboard-<owner>-<repo>.json` に 24 時間控え、通信・権限の失敗は黙って飛ばし 1 時間は問い直さない（出力・終了コードは今までどおり）。On にするはずの自動化が返らないときも 1 行と「残り」に出す。`HIRAI_TASK_ONBOARD_CHECK=off` で止まる
+- **`hirai-task onboarding [--refresh] [--json] [--confirm hierarchy]`（新しいサブコマンド）**: 自動化と階層表示を 済 / 残り で出す。階層表示は画面でだけできて読めないので、人が On にしたら `--confirm hierarchy` で控える。`setup --apply` が成功したあとも控えを取り直す。読めないときは gh の理由を出して exit 1。**4.4.0 までに階層表示を On にしたリポも、機械ごとに 1 回 `--confirm hierarchy` が要る**
+- **画面下**: (1) 導入に残りがあるとき、2 行目の末尾に `導入 残り 2: 自動化・階層表示 → /tkm-harness:onboard`（GitHub の形のときだけ。控えを読むだけで gh を呼ばない。残りが無ければ出ない。`HC_STATUSLINE_NOTICE=off` で止まる）。(2) `notify: orca` のとき、受けた JSON をそのまま `~/.orca/agent-hooks/claude-statusline.sh` にも背景で渡す（道具が無い・実行できない・遅い・失敗・大量に出力しても、2 行と終了コードは変わらない。`notify: off` では渡さない）。`scripts/tasks-path.sh` に `harness_onboard_file`・`harness_onboard_remaining` を足した。写しの入れ替えは `/tkm-harness:update`
+- **試験**: smoke case 9 の失敗（`hirai_task_selftest.py` の実名）を中立の名前に直した。`hirai_project_setup.py --selftest`（紐づけの引数・Off 6 本・食い違い）、`hirai-task --selftest`（ready の 1 行・24 時間の控え・失敗しても ready を変えない・`--confirm`・setup のあとの取り直し）、smoke case 1（導入の残りの出し分け・Orca への転送の on/off・遅い/失敗/大量出力）、case 5（自動化の表が On 5・Off 6）、case 10（`onboard.md` が承認カードを持つ）を足した。smoke の case・hook・skill の数は増やしていない
 
 ## 4.4.0
 テックリードが 2026-11-28 夜に、表を「変じゃない? サマリーと作業中の詳細はわけてよ」と指摘した。セクションの表と「いま動いている」が同じ桁の並びで続くため 1 つの表に見え、境目が分からなかった。人の画面（hook の `systemMessage`）で表の中ほど（セクションの 5 行・見出し・最初の行の計 9 行ほど）が抜けて見えたとも指摘された。調べると、hook が出す JSON の `systemMessage` には行が全部入っていた（実物で 43 行・2,086 字・最大幅 102。旧形式は 56 行・3,812 字・最大幅 127 で 10,000 字の切りにも掛からない）。抜けは端末の描画側（長い行の折り返し）の可能性が高いので、**どの行も幅 120 桁以内**に収めた。
@@ -36,10 +81,10 @@ heyapro-app のコーディネーターから（2026-12-01）。`/tkm-harness:st
 
 - **担当の列**: 「次のタスク」の行の末尾に「誰の番」の右へ「担当」の列（無ければ「—」・複数なら「・」でつなぐ）。桁は見出しとそろう
 - **人ごとの段**: 「いま動いている」のあと・「あなたの番」の前に「人ごと（開いている task）」。担当者ごと（ほかの人 → 自分 → 担当なし）に状態（進行中・レビュー中・止まり〔CI 赤・衝突〕・判断待ち・人の作業・着手可・ほか）の順。PR があれば `（PR #n・CI 緑）` の段つき。状態ごとに 3 件までは 1 件 1 行、超えたら番号だけ先頭 3 件と「ほか N」。自分のアカウント（`gh` の今のユーザー。控えの PR の問い合わせが持つ `me`）の行は「AI の担当」（作業ツリーがある task）と「人の作業」に分ける。担当なしは状態ごとの数 1 行
-- **名前の対応表**: `TKM_HARNESS_PEOPLE`（`skawashimaclasslab-ai=川嶋,thirai-classlab=平井`）。環境変数 > settings の file の `env` の順（他の設定と同じ）。大文字小文字を分けず、対応表に無い人は GitHub の名前のまま。「いま動いている」のほかの開発者の行の右端も表示名にした
-- **ほかの人が担当の task を取らない**: `hirai-task ready` は、Assignees に自分以外が居て自分が居ない task を一覧から外し、末尾に `ほかの人が担当（取らない）: #n（川嶋）、…` の 1 行を出す。`start` は同じ task を `#n は <名前> が担当。取るなら --take` と断って exit 2（何も書かない）。`--take` を付けたときだけ通る。Assignees なし・自分が入っている task はこれまでどおり。自分のアカウントを引けないときは、`start` は断り、`ready` は外さずに標準エラーへ 1 行
+- **名前の対応表**: `TKM_HARNESS_PEOPLE`（`example-dev-a=佐藤,example-dev-b=鈴木`）。環境変数 > settings の file の `env` の順（他の設定と同じ）。大文字小文字を分けず、対応表に無い人は GitHub の名前のまま。「いま動いている」のほかの開発者の行の右端も表示名にした
+- **ほかの人が担当の task を取らない**: `hirai-task ready` は、Assignees に自分以外が居て自分が居ない task を一覧から外し、末尾に `ほかの人が担当（取らない）: #n（佐藤）、…` の 1 行を出す。`start` は同じ task を `#n は <名前> が担当。取るなら --take` と断って exit 2（何も書かない）。`--take` を付けたときだけ通る。Assignees なし・自分が入っている task はこれまでどおり。自分のアカウントを引けないときは、`start` は断り、`ready` は外さずに標準エラーへ 1 行
 - **担当者の出どころ**: 板の控え（`gh-board-cache.json`）の issue ごとに `assignees` を持つようにした（板を取る GraphQL に `assignees(first: 10)` を 1 つ足しただけ。問い合わせの本数は同じ）。`--cached` と hook は GitHub を叩かないまま。**鍵の無い古い控えでも落ちず**、担当の列を「—」で出し、先頭に「控えに担当者が無い。取り直す: hirai-task load」の 1 行を出す（`hirai-task load` の普通の呼び出しは、10 分以内の控えでも鍵が無ければ取り直す）
-- **進捗率を戻した**（テックリード 2026-11-28「情報量減ってない? 進捗率とか見たいんやけど 全体も含めて」。4.2.0 で件数と段の語に置き換えたときに消えていた）: セクションの行は `80/92  87%`（件数のあとに %）。全体の 1 行の下に `残り 171: 進行中 N・レビュー中 N・着手可 N・判断待ち N・承認待ち N・依存待ち N・保留 N・人の作業 N`（合計は開いている task の数。0 の区分は出さない）。「いま動いている」は段の語のあとに進捗率（`CI 緑 70%`・`着手 20%`・`draft 50%`・`ready 60%`。止まり〔衝突・CI 赤〕の行は % を出さず、止まる前の段を括弧で `衝突（CI 緑）`・`CI 赤（ready）`・`衝突（draft）`）、task の番号に PR の番号（`#43・#44（PR #150）`。同じ PR の隣り合う task は 1 つに）、控えの順番がある行は番号を `→` でつなぐ（無ければ `・`）。「人ごと」の見出しは `川嶋 7（進行中 1・レビュー中 4・止まり 1・判断待ち 1）`、3 件を超えて番号だけにする行にも PR の番号を付けた。4.1.0 の表と見比べて消えていたもの（PR の番号・順番の `→`・段ごとの %）を戻した。戻していないのは「止まっているもの: #n（理由）」の独立した行（4.2.0 で意図して畳んだ。止まりは段の語と人ごとの「止まり」に出る）
+- **進捗率を戻した**（テックリード 2026-11-28「情報量減ってない? 進捗率とか見たいんやけど 全体も含めて」。4.2.0 で件数と段の語に置き換えたときに消えていた）: セクションの行は `80/92  87%`（件数のあとに %）。全体の 1 行の下に `残り 171: 進行中 N・レビュー中 N・着手可 N・判断待ち N・承認待ち N・依存待ち N・保留 N・人の作業 N`（合計は開いている task の数。0 の区分は出さない）。「いま動いている」は段の語のあとに進捗率（`CI 緑 70%`・`着手 20%`・`draft 50%`・`ready 60%`。止まり〔衝突・CI 赤〕の行は % を出さず、止まる前の段を括弧で `衝突（CI 緑）`・`CI 赤（ready）`・`衝突（draft）`）、task の番号に PR の番号（`#43・#44（PR #150）`。同じ PR の隣り合う task は 1 つに）、控えの順番がある行は番号を `→` でつなぐ（無ければ `・`）。「人ごと」の見出しは `佐藤 7（進行中 1・レビュー中 4・止まり 1・判断待ち 1）`、3 件を超えて番号だけにする行にも PR の番号を付けた。4.1.0 の表と見比べて消えていたもの（PR の番号・順番の `→`・段ごとの %）を戻した。戻していないのは「止まっているもの: #n（理由）」の独立した行（4.2.0 で意図して畳んだ。止まりは段の語と人ごとの「止まり」に出る）
 - **自分の行の区分**: 「AI の担当」（作業ツリー）・「人の作業」（題に `[User]`・`[操作]`）・「担当の居ないもの」（進行中・レビュー中で作業ツリーも印も無い）・それ以外は状態ごと。Assignees が自分以外だけの task は、作業ツリーが手元にあってもその担当者の行に出す
 - **そのまま**: `--json` の鍵は消さず足すだけ（`me`・`remaining`・`assignees_known`・`by_assignee`・`unassigned`、`sections[].next` に `assignees`・`assignee_names`、`others[]` に `author_name`、`settings` に `people`）。表の見出しは `セクション 完了 次のタスク 誰の番 担当` になった
 - **試験**: `HIRAI_SELFTEST_ONLY=assignees`（ready・start の検査）と `load`（表の検査。assignees も回る）で絞って回せる

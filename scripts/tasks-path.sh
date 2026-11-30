@@ -458,6 +458,34 @@ harness_notify() {
   return 0
 }
 
+# harness_onboard_file [root] -> 導入の残り (自動化の On/Off・階層表示) の控えのパスを stdout。リポが決まらなければ空 + rc 1。通信しない・作らない。
+# 書くのは `hirai-task onboarding`・ready・setup (bin/hirai-task の _onboard_file)。置き場は件数の控え (scripts/ghp-path.sh) と同じ
+# <HOME>/.claude/plugins/data/<entry 名>-<カタログ名>/ で、リポごと (<owner>-<repo>)。リポは設定の repo > git remote (origin) の順 (hirai-task と同じ)。
+harness_onboard_file() {
+  local root="${1:-${CLAUDE_PROJECT_DIR:-$PWD}}" slug url
+  slug="$(harness_setting repo "$root" 2>/dev/null || true)"
+  if ! [[ "$slug" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]]; then
+    slug=""
+    url="$(git -C "$root" remote get-url origin 2>/dev/null || true)"
+    case "$url" in *github.com*) slug="$(printf '%s' "$url" | sed -E 's#^.*github\.com[:/]##; s#/+$##; s#\.git$##')" ;; esac
+    [[ "$slug" =~ ^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$ ]] || return 1
+  fi
+  printf '%s/.claude/plugins/data/tkm-harness-tkm-harness/onboard-%s.json' "$HOME" "${slug//\//-}"
+}
+
+# harness_onboard_remaining [root] -> 導入の残りを "<件数>: <項目・項目>" で stdout。残りが無い・控えが無い・読めないときは空 + rc 1。
+# 控えは 1 行 1 キーの JSON (値に引用符もカンマも無い) なので sed で読む (gh も python も呼ばない)。
+harness_onboard_remaining() {
+  local f items n
+  [ -d "${HOME:-}/.claude/plugins/data/tkm-harness-tkm-harness" ] || return 1   # 控えの置き場が無ければ、リポ名を引かない
+  f="$(harness_onboard_file "${1:-}")" || return 1
+  [ -f "$f" ] || return 1
+  items="$(sed -n 's/^[[:space:]]*"remaining"[[:space:]]*:[[:space:]]*"\([^",]*\)",\{0,1\}[[:space:]]*$/\1/p' "$f" 2>/dev/null | head -1)"
+  [ -n "$items" ] || return 1
+  n="$(sed -n 's/^[[:space:]]*"remaining_count"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\),\{0,1\}[[:space:]]*$/\1/p' "$f" 2>/dev/null | head -1)"
+  printf '%s: %s' "${n:-1}" "$items"
+}
+
 # harness_yml_unset <file> <キー> -> その file の <キー>: の行を消す (他の行は 1 バイトも触らない)。file が無い・行が無いときは何もしない。
 harness_yml_unset() (
   set -uo pipefail

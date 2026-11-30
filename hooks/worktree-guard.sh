@@ -148,25 +148,12 @@ could_block() {
   return 1
 }
 
-# in_orca_wt <top> -> rc 0 なら Orca の worktree の会話（scripts/orca-context.sh に同じ判定の写しがある。直すときは両方）
-in_orca_wt() {
-  local top="$1" gd gc wc idpath
-  [ -n "${ORCA_WORKTREE_ID:-}" ] || return 1
-  gd="$(git -C "$top" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
-  gc="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-  [ -n "$gd" ] && [ -n "$gc" ] && [ "$gd" != "$gc" ] || return 1
-  idpath="${ORCA_WORKTREE_ID##*::}"
-  case "$idpath" in
-    /*)
-      [ -d "$idpath" ] || return 1
-      wc="$(git -C "$idpath" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-      [ -n "$wc" ] && [ "$wc" -ef "$gc" ] || return 1
-      [ "$top" -ef "$idpath" ] && return 0
-      case "$top" in */.claude/worktrees/*) return 0 ;; esac
-      return 1 ;;
-  esac
-  return 0
-}
+# in_orca_wt <top>（Orca の worktree の会話かの判定）は scripts/orca-worktree.sh の 1 本（orca-context・onboard の調べと共有）。
+# 読めないときは通す（fail-open。判定できないまま Orca の worktree の編集を止めない）
+case "${BASH_SOURCE[0]}" in */*) orca_lib="${BASH_SOURCE[0]%/*}" ;; *) orca_lib=. ;; esac   # 毎回走るので外部コマンドを起こさない
+orca_lib="$orca_lib/../scripts/orca-worktree.sh"
+[ -f "$orca_lib" ] && . "$orca_lib" 2>/dev/null
+command -v in_orca_wt >/dev/null 2>&1 || exit 0
 
 emit_deny() {
   local r="$1"
@@ -178,7 +165,7 @@ emit_deny() {
 }
 
 deny() {
-  emit_deny "$1 このリポは worktree: block です（.claude/settings.json の env TKM_HARNESS_WORKTREE）。Orca の worktree で作業してください: orca worktree create --name <名前> --base-branch <基の branch> （作った worktree の会話で同じ操作をする）。別のリポへの commit は git -C <dir> commit で（cd では追えません）"
+  emit_deny "$1 このリポは worktree: block です（.claude/settings.json の env TKM_HARNESS_WORKTREE）。Orca の worktree で作業してください: orca worktree create --name <名前> --base-branch <基の branch> （作った worktree の会話で同じ操作をする）。$(orca_howto)別のリポへの commit は git -C <dir> commit で（cd では追えません）"
   exit 0
 }
 
