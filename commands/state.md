@@ -1,5 +1,5 @@
 ---
-description: セッション状態を .claude/state/latest.md に保存 (/state save) し、そこから作業を再開する (/state resume)。
+description: セッション状態を .claude/state/latest.md に保存して経緯を索引 index.md に足し (/state save)、そこから作業を再開する (/state resume)。
 ---
 
 # /state save | /state resume [loop]
@@ -16,7 +16,7 @@ context 使用率 50% 到達時と、作業を中断する時に実行する。
 
 1. `git rev-parse --abbrev-ref HEAD` / `git log --oneline -5` / `git status --porcelain` を実行し、現在の git 状態を実測する。控えの置き場 `$S` は `. "$P/scripts/tasks-path.sh"; S="$(harness_state_dir "$PWD")"` が返す dir（`$P` の探し方は `start-task` の「形の見分け」と同じ）。渡された dir → `harness_root` の順で控えが在る方で、無ければ `harness_root` の下に新しく作る（開始時の「前回の続き」も同じ関数を通す。`apps/api` で保存しても、toplevel で開き直して読める）。以降の `$S` はこの値。
 2. 進行中のタスクを 1 件控える。形は `.claude/settings.json` の `env`（`TKM_HARNESS_TASKS`。4.x の間は mode.yml の `tasks:` も読む） が決める（`. "$P/scripts/tasks-path.sh"; harness_tasks_form "$PWD"` が `ledger` か `github-project` を返す。`$P` の探し方は `start-task` の「形の見分け」と同じ）。`github-project` なら進行中の issue を控える（番号は user に聞くか、直近の commit 件名の `(#n)` から取る）。`ledger` なら台帳 (`$HARNESS_TASKS_FILE` > `docs/tasks/list.md` > 旧レイアウトの `.claude/tasks/list.md`。`harness_tasks_file "$PWD"`) を Read し、status が `進行中` の行と `未着手` の行の id を取り出す。
-3. `$S/latest.md` を以下の書式で**上書き**保存する。ディレクトリが無ければ `mkdir -p "$S"` で作る。
+3. 前の控えを必ず退避する: `mkdir -p "$S"; if [ -f "$S/latest.md" ]; then cp "$S/latest.md" "$S/$(date +%Y%m%d-%H%M).md"; fi`。そのうえで `$S/latest.md` を以下の書式で**上書き**保存する。
 
 ```markdown
 # session state — YYYY-MM-DD HH:MM
@@ -45,18 +45,34 @@ context 使用率 50% 到達時と、作業を中断する時に実行する。
 4. 「次に実行するコマンド」は 1 つだけ書く。複数書かない。
 5. 「判明した事実」には実行結果で確認できたものだけ書く。推測は書かない。
 6. 保存後に `wc -l "$S/latest.md"` を実行し、120 行を超えていたら「判明した事実」の古い行から削って 120 行以内にする。
+7. **索引 `$S/index.md` に今回の 1 回分を足す**（履歴だけを残す台帳。古い順・追記のみで、既存の行は書き換えない。見出し `## 日付 時刻` は関数が付ける）。中身は 3 つ: **したこと・決めたこと**（何を・なぜを 1 行ずつ）/ `- 学び:`（詰まったこと・うまくいったこと・分かったこと）/ `成果物:` の下に名前・置き場・状態（取り込み済み・作業中・Draft など）を 1 行ずつ（無ければ `成果物: なし`）。見本:
+
+```bash
+P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&1 && python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); r=[x for k,v in d.get("plugins",{}).items() if k.split("@",1)[0]==sys.argv[2] for x in v if x.get("installPath")]; r.sort(key=lambda x:[int(n) if n.isdigit() else 0 for n in re.split(r"[.]", str(x.get("version","0")).split("-",1)[0])]); print(r[-1]["installPath"] if r else "")' "$HOME/.claude/plugins/installed_plugins.json" tkm-harness 2>/dev/null)"; [ -d "$P" ] || P="$(ls -d "$HOME"/.claude/plugins/cache/*/tkm-harness/*/ 2>/dev/null | sort -V | tail -1)"; P="${P%/}"
+. "$P/scripts/tasks-path.sh"; . "$P/scripts/state-index.sh"; S="$(harness_state_dir "$PWD")"; harness_state_index_append "$S" <<'EOF'
+- AI が確認なしで本番の terraform apply を打てた穴をふさいだ
+- terraform destroy・秘密の書き換え・STG への配布も、確認で止めることにした
+- 学び: 止める行を * で始めると grep の文字にも当たるが、外すと $PWD などの打ち方で抜ける。抜けるほうが怖いので * のまま
+成果物:
+- PR #2205 確認で止める設定を 38 行足した（取り込み済み）
+EOF
+```
+
+   - 1 行だけ読んで分かる文で書く。問いの番号（Q1）や案の記号（a・e・f・B）を使わない。指し（PR 番号・path）は詳しく見たい人のために末尾に添えるだけ
+   - 成果物は消える場所を指さない（作業ツリーの `.tmp/` は作業ツリーと一緒に消える）。残すものは消えない場所へ写してから書く。中身の長いもの（調査の生の結果など）は書かずに置き場を指す
+   - 鍵の形（`ghp_`・`github_pat_`・`xox`・`AKIA`・`sk-` など）があると 1 バイトも書かずに exit 2 で止まる（形と行の番号だけを言う）。その値を消すか伏せて打ち直す
 
 ## 次回に効くものを置く
 
 state ファイルは**次のセッションの最初の 1 手**を渡すもので、会話が終われば役目を終える。ここでやるのは別の仕事 — このセッションで確定して**次回以降も効くもの**を、次回も読み込まれる場所へ移す。層の選び方に迷ったら `/tkm-harness:context-engineering` を読む（どこに置くと・いつ読まれるかの公式の根拠が入っている）。
 
-7. 次の 3 種を列挙する。**意思決定**（採った案と、採らなかった案とその理由）/ **教訓**（失敗、詰まった点、うまくいった手順）/ **取り決め**（会話の中で決まったルール的なもの）。実際に決まった / 実際に詰まったものだけを書き、推測を混ぜない。
-8. **0 件なら「次回に効くものはありません」と 1 行返してこの節を終える。** 無理に記録を作らない（既定は入れない）。ここで作った 1 件が来年も毎セッション載り続ける。
-9. 各件の置き場を `.claude/rules/_meta.md` の条文で決める（条 1 = 事故 1 回目は記録して終わり / 条 2 = 既定は T1 / 条 5 = 元に戻せない操作だけ `settings.json` の `deny` / `ask` / 条 8 = 追加は承認必須）。4 択に整理した表は上の skill の §3 にある。**新しい判定基準を作らない。**
-10. **自動で書いてよいもの**（承認不要。**追記のみ**で、既存行の書き換え・削除はしない）。
+8. 次の 3 種を列挙する。**意思決定**（採った案と、採らなかった案とその理由）/ **教訓**（失敗、詰まった点、うまくいった手順）/ **取り決め**（会話の中で決まったルール的なもの）。実際に決まった / 実際に詰まったものだけを書き、推測を混ぜない。
+9. **0 件なら「次回に効くものはありません」と 1 行返してこの節を終える。** 無理に記録を作らない（既定は入れない）。ここで作った 1 件が来年も毎セッション載り続ける。
+10. 各件の置き場を `.claude/rules/_meta.md` の条文で決める（条 1 = 事故 1 回目は記録して終わり / 条 2 = 既定は T1 / 条 5 = 元に戻せない操作だけ `settings.json` の `deny` / `ask` / 条 8 = 追加は承認必須）。4 択に整理した表は上の skill の §3 にある。**新しい判定基準を作らない。**
+11. **自動で書いてよいもの**（承認不要。**追記のみ**で、既存行の書き換え・削除はしない）。
     - 事故 1 回目 / 背景・経緯 / 詳細 → 事故記録（`tasks-path.sh` の `harness_incidents_file "$PWD"` が返すパス。通常は `docs/rules-reference/incidents.md`）か `docs/rules-reference/` の該当ファイル
     - 意思決定の記録 → `docs/` の該当ファイル（技術判断なら `docs/architecture.md`）
-11. **ルールの追加（T0 / T1 / `settings.json`）は自分で書かない。** 本文に承認カード（**決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく**）をこの語で示し（型と記入例、選ぶ UI が使えないときの平文の出し方は `docs/rules-reference/approval-template.md`）、そのうえで `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）を出す。カードは本文に書き、選択肢の説明文に詰め込まない。**承認されたものだけ** `/tkm-harness:add-rule "<ルール案 1 行>"` に渡す（分類 → 重複検査 → 層決定 → 記述最適化 → 予算 → 配置とロード検証の 6 工程）。承認が得られなければ 1 バイトも書かない（`_meta.md` 条 8）。ここで自前の追記手順を作らない。実際に出す文面の例:
+12. **ルールの追加（T0 / T1 / `settings.json`）は自分で書かない。** 本文に承認カード（**決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく**）をこの語で示し（型と記入例、選ぶ UI が使えないときの平文の出し方は `docs/rules-reference/approval-template.md`）、そのうえで `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）を出す。カードは本文に書き、選択肢の説明文に詰め込まない。**承認されたものだけ** `/tkm-harness:add-rule "<ルール案 1 行>"` に渡す（分類 → 重複検査 → 層決定 → 記述最適化 → 予算 → 配置とロード検証の 6 工程）。承認が得られなければ 1 バイトも書かない（`_meta.md` 条 8）。ここで自前の追記手順を作らない。実際に出す文面の例:
 
     ```
     決めること: 数を数えるコマンドの落とし穴を、決まりに1行足すか。推奨: 承認する
@@ -68,30 +84,28 @@ state ファイルは**次のセッションの最初の 1 手**を渡すもの�
     詳しく: .claude/rules/code.md に足す1行の全文は下に
     ```
     カードの下に全文を置く:「メインエージェントは、`grep -c` の結果を `tr -cd '0-9'` に通してから数値比較する ／ 例: `n="$(grep -c x f | tr -cd '0-9')"` ／ 失効: なし」
-12. `docs/` に新しいファイルを作った場合だけ、`CLAUDE.md` の Documents index に 1 行足す（実在しない行は消す、という既存の方針に従う）。
-13. 何をどこに置いたかを 1 行ずつ報告する。承認待ちのものは「承認待ち」と明示する。
-
-## 履歴を残す場合
-
-上書き前の内容を残すなら、保存の直前に `[ -f "$S/latest.md" ] && cp "$S/latest.md" "$S/$(date +%Y%m%d-%H%M).md"` で退避する。
+13. `docs/` に新しいファイルを作った場合だけ、`CLAUDE.md` の Documents index に 1 行足す（実在しない行は消す、という既存の方針に従う）。
+14. 何をどこに置いたかを 1 行ずつ報告する。承認待ちのものは「承認待ち」と明示する。
 
 ## 判定できる終了条件 (save)
 
 - `ls "$S/latest.md"` が exit 0。
 - `head -1 "$S/latest.md"` が `# session state` で始まる。
 - `wc -l "$S/latest.md"` が 120 以下。
+- 索引への追記（手順 7）が exit 0 で終わった（鍵の形で止まったら、値を消すか伏せて足し直した）。
 - 「次回に効くもの」を仕分け済み。0 件ならその旨を 1 行出した。1 件以上なら T2 / `docs/` は追記済み、ルール案は承認を取ったものだけ `/tkm-harness:add-rule` に渡した。
 
-4 つ成立したら、次の「利用者へ出す案内」を応答本文に出す。
+5 つ成立したら、次の「利用者へ出す案内」を応答本文に出す。
 
 ## 利用者へ出す案内 (save の最後)
 
 保存が済んだら、**必ず下の型で案内する**。画面下部の表示ではなく応答本文に出す。
 内部の言葉 (`state` / `T0` / `exit 0` など) は出さず、平易な日本語で時系列に書く。
-`<保存先パス>` と `<進行中タスク>` は実測値に差し替える。
+`$S` と `<進行中タスク>` は実測値に差し替える。
 
 ```
 保存しました → $S/latest.md
+経緯を索引に足しました → $S/index.md（困ったときは grep で引けます）
 進行中: issue #12 レート制限の実装 — 次の完了条件: レスポンスヘッダに残数を返す
 
 新しいセッションで続きから始めるには:
@@ -113,7 +127,7 @@ state ファイルは**次のセッションの最初の 1 手**を渡すもの�
 
 ## 手順
 
-1. `$S/latest.md`（`$S` は保存と同じ `S="$(harness_state_dir "$PWD")"`）を Read する。ファイルが無ければ「保存された state が無い。/tkm-harness:state save で作る」と報告して終了する。
+1. `$S/latest.md`（`$S` は保存と同じ `S="$(harness_state_dir "$PWD")"`）を Read する。ファイルが無ければ「保存された state が無い。/tkm-harness:state save で作る」と報告して終了する。続けて `. "$P/scripts/state-index.sh"; harness_state_index_tail "$S"` で索引の末尾 3 回分（`HARNESS_STATE_INDEX_TAIL`。回数の根拠は同じ file）を読む。何も出なければ索引はまだ無い（次の save から残る）。
 2. `git rev-parse --abbrev-ref HEAD` を実行し、state に書かれた branch と突き合わせる。不一致なら state の branch 名を提示し「切替えますか?」と聞く。承認されたら `git switch <state の branch>` を実行する。承認が無ければ現 branch のまま 3 へ進む。
 3. `git log --oneline -1` を実行し、HEAD を突き合わせる。state の HEAD と一致しなければ、`git log --oneline <state の hash>..HEAD` で state 保存後に積まれた commit を列挙し、チャットに提示する。
 
@@ -126,9 +140,16 @@ state ファイルは**次のセッションの最初の 1 手**を渡すもの�
 進行中: issue #<番号> <タイトル> — 次の完了条件: <1 つ>
 詰まり: <state の「詰まっている点」または なし>
 次に実行: <state の「次に実行するコマンド」>
+直近の経緯（古い順）:
+- <MM-DD> <索引のその回のしたこと・決めたことの要を 1 行>（回ごとに 1 行。索引が無ければ「索引なし」の 1 行）
+困ったら（同じ失敗・経緯が分からない・前に決めたか分からない）: grep -n '<語>' $S/index.md
 ```
 
 7. state の「次に実行するコマンド」を実行する。exit 0 なら step の作業を続ける。exit 0 以外なら出力末尾 20 行を提示して停止する。
+
+## 困ったときは索引を引く
+
+同じ失敗を繰り返しそう・今の形になった経緯が分からない・前に決めたか分からないときは、推測で進めずに `grep -n '<語>' "$S/index.md"` で索引を引く（行の上の `## ` がその回の日時）。末尾の 3 回分より前もここに残っている。
 
 ## loop 引数
 
@@ -145,4 +166,4 @@ loop 実行を止める条件は 3 つ。
 ## 判定できる終了条件 (resume)
 
 - `git rev-parse --abbrev-ref HEAD` が state の branch と一致する、または user が現 branch 続行を選んだ。
-- 再開サマリ 4 行を出力した。
+- 再開サマリ（4 行・直近の経緯・困ったらの 1 行）を出力した。

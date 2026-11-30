@@ -316,6 +316,8 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG
 
 ただし**会話の中だけで伝えたことは消えます**。続きをやるなら、消す前に `/tkm-harness:state save` で今の状況を保存し、リセットしたあとに `/tkm-harness:state resume` と入力してください。
 
+`/tkm-harness:state save` は、今の状況（`.claude/state/latest.md`。上書き）とは別に、**経緯の索引 `.claude/state/index.md` に 1 回分を足します**（4.5.0）。索引は履歴だけを残す台帳で、古い順・追記のみ、既存の行は書き換えません。1 回分は「したこと・決めたこと」「学び」「成果物（名前・置き場・状態）」で、1 行だけ読んで分かる文で書きます。`/tkm-harness:state resume` は前回の保存に加えて索引の末尾 3 回分を読み、再開の案内に「直近の経緯」を出します。それより前は `grep -n '<語>' .claude/state/index.md` で引けます（同じ失敗をしそう・経緯が分からない・前に決めたか分からないとき）。鍵の形（`ghp_`・`github_pat_`・`xox`・`AKIA`・`sk-` など）が混ざっていると、索引には 1 バイトも書かずに止まります。上書きの前の保存は、毎回 `.claude/state/<日時>.md` に残ります。
+
 `/tkm-harness:state save` は、今の状況を保存したあとに **「次回以降も効くもの」を仕分けます**（v1.14.0）。会話で決まった判断や、詰まって学んだことを、`docs/` 側（背景・事故記録・技術判断）へは**そのまま追記**し、**ルールにあたるもの（`.claude/rules/` や `settings.json`）は必ず承認を取ってから** `/tkm-harness:add-rule` の 6 工程に通します。**次回に効くものが無ければ何も書かず、その旨を 1 行返します**（セッションのたびにルールが勝手に増えないように）。
 
 **承認を求めるときは、承認カードで出します**（v2.8.0。それまでの「判断材料 5 項目」を置き換えました）。1 行目に**決めることと推奨**、続けて**目的（誰の何が良くなるか）/ 位置（全体のどこか）/ 承認すると / しないと / 注意**、最後に番号とリンク。7 行・400 字以内で、案件を知らない人でも 1 分で決められることを目指します。そのうえで、承認する・承認しない・修正して提案し直す、から選んでいただきます。
@@ -684,7 +686,7 @@ tkm-harness は、そのまま fork して自分の owner で配れるように�
 | `skills/` | スキル 3 個（`grilling` は MIT で出典は `NOTICE.md` / `context-engineering` は自作、`references/` に公式出典 / `github-project` はタスク管理の機能）。`plugin.json` に `skills` キーは書かない（既定で読まれる） |
 | `hooks/` | `hooks.json` + SessionStart 1 本（`session-start.sh`）と UserPromptSubmit 2 本（`loop-reminder.sh` / `context-budget.sh`）は context を足すだけで、操作は止めない。PreToolUse 1 本（`worktree-guard.sh`）は `worktree: block` のときだけ Edit・Write・NotebookEdit と `git commit` を止める（MCP の書き込みの道具は止めない。条 5 の例外。既定の `off` では何もしない）。Notification・PermissionDenied・StopFailure に結ぶ 1 本（`notify-attention.sh`）は `notify: orca` のときだけコーディネーターへ知らせる（判断は変えない）。PostToolUse 1 本（`coordinator-load.sh`）はコーディネーターの会話だけに、振り出し・完了のあとの進みの表と、知らせを受けたときの 1 行を足す（止めない） |
 | `rules/` | **プラグインは読まない。** `/init` が配置先の `.claude/rules/` へ配る素材 |
-| `scripts/` | hook / statusline が source する共通ライブラリ（パス解決 `tasks-path.sh` / context 使用率 `context-usage.sh` / 更新検知 `update-check.sh` / GitHub Project の控え `ghp-path.sh`）+ `hirai-task` の部品（`hirai_*.py`）+ `/init` の二重ロード検査 |
+| `scripts/` | hook / statusline が source する共通ライブラリ（パス解決 `tasks-path.sh` / context 使用率 `context-usage.sh` / 更新検知 `update-check.sh` / GitHub Project の控え `ghp-path.sh`）+ `/state` の索引 `state-index.sh` + `hirai-task` の部品（`hirai_*.py`）+ `/init` の二重ロード検査 |
 | `templates/` | `settings.json` / `mode.yml` / `CLAUDE.md` / draft / `pull_request_template.md`（PR の本文の 4 種別の型。`/init` が導入先の `.github/` に、無ければ置く）の雛形（`CLAUDE.md` は `/init` が導入先へ置く。プラグイン直下に置くと `validate --strict` が警告するため `templates/` に置いている） |
 | `tests/smoke.sh` | 自己検証 10 case（予算監査を含む。hook 6 / skill 3 / case 10 の上限も case 6 が見る。command は数だけ出す） |
 | `tests/smoke-tasks.sh` | タスク管理の機能（`hirai-task`・`ghp-path.sh`・`coordinator-load.sh`）の自己検証 13 case |

@@ -126,7 +126,8 @@ command -v harness_state_dir >/dev/null 2>&1 && state_dirs=("$(harness_state_dir
 for d in "${state_dirs[@]}"; do
   [ -d "$d" ] || continue
   # coordinator は Orca の担当の宛先の控え (再開用の state ではない)。続きの判定から外す。
-  f="$(ls -t "$d" 2>/dev/null | grep -v '^coordinator' | head -1)"
+  # index.md は履歴の索引 (save の最後に足すので latest.md より新しい)。続きの 1 本ではないので外す。
+  f="$(ls -t "$d" 2>/dev/null | grep -v '^coordinator' | grep -vx 'index\.md' | head -1)"
   [ -n "$f" ] && state="${d#"$root"/}/$f" && break
 done
 
