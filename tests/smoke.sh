@@ -304,7 +304,7 @@ r6_update_checks() {
   # G auto_sync: 同じ版の本体を使う 2 リポのどちらも入れ替わる (控えの鍵に project_root を足してある)
   local R1="$s/R1" R2="$s/R2"
   for r in "$R1" "$R2"; do
-    mkdir -p "$r/.claude"; printf 'auto_sync: on\n' > "$r/.claude/mode.yml"; printf '#!/bin/sh\necho OLD\n' > "$r/.claude/statusline.sh"
+    mkdir -p "$r/.claude"; printf 'auto_sync: on\n' > "$r/.claude/mode.yml"; printf '#!/bin/sh\n# statusLine (2 行)\necho OLD\n' > "$r/.claude/statusline.sh"
   done
   for r in "$R1" "$R2"; do
     HOME="$h" TMPDIR="$td" bash -c ". \"$s/scripts/tasks-path.sh\"; . \"$s/scripts/update-check.sh\"; harness_sync_owned_scripts \"$s\" \"$r\"" >/dev/null 2>&1
@@ -1178,7 +1178,7 @@ rm_cfg; printf 'auto_sync: on\n' > "$P/.claude/mode.yml"
 chk tks-as-yml "on" "$(fn "$P" -- harness_auto_sync "$P")"
 tks_sync() { # tks_sync [env...] -> 入れ替わったら 1・そのままなら 0 (写しの statusline.sh を古い中身にして、入れ替え関数を 1 回回す)
   local r td; r="$T/SYNC"; td="$(mktemp -d "$T/tmp/sy.XXXXXX")"
-  mkdir -p "$r/.claude"; printf '#!/bin/sh\necho OLD\n' > "$r/.claude/statusline.sh"
+  mkdir -p "$r/.claude"; printf '#!/bin/sh\n# statusLine (2 行)\necho OLD\n' > "$r/.claude/statusline.sh"
   ( cd "$r" && env -i PATH="$PATH" HOME="$T/home" TMPDIR="$td" CLAUDE_PROJECT_DIR="$r" "$@" bash -c '. "$0/scripts/tasks-path.sh"; . "$0/scripts/update-check.sh"; harness_sync_owned_scripts "$0" "$1"' "$S" "$r" >/dev/null 2>&1 )
   cmp -s "$S/scripts/statusline.sh" "$r/.claude/statusline.sh" && printf 1 || printf 0
 }
@@ -1402,9 +1402,9 @@ X
       ;;
     guard)
       cat <<'X'
-guard-nested-under|hooks/worktree-guard.sh|/\*\/\.claude\/worktrees\/\*) return 0/d
+guard-nested-under|scripts/orca-worktree.sh|/\*\/\.claude\/worktrees\/\*) return 0/d
 guard-multiline-quote-then-heredoc|hooks/worktree-guard.sh|s/\(substr(buf, p + 1, 1) == "<"\)/\1 \&\& 0/
-guard-case-differing-id|hooks/worktree-guard.sh|s/\[ "\$top" -ef "\$idpath" \]/[ "$top" = "$idpath" ]/
+guard-case-differing-id|scripts/orca-worktree.sh|s/\[ "\$top" -ef "\$idpath" \]/[ "$top" = "$idpath" ]/
 guard-arith-shift-nl|hooks/worktree-guard.sh|s/if (skip_arith()) { word = word "0"; inword = 1 }/{ word = word "0"; inword = 1 }/
 guard-arith-in-dq|hooks/worktree-guard.sh|s/if (skip_arith()) { lastsub = ""; return }/if (1) { }/
 guard-arith-command|hooks/worktree-guard.sh|s/{ st = p; if (!skip_arith()) p = st; end_seg() }/{ end_seg() }/
@@ -1696,7 +1696,7 @@ case_1() {
   ob_settings() { printf '{"env":{"TKM_HARNESS_TASKS":"%s","TKM_HARNESS_NOTIFY":"%s"}}\n' "$1" "$2" > "$ob_r/.claude/settings.json"; }
   ob_default='{"rate_limits":{"five_hour":{"used_percentage":3}}}'
   ob_run() { printf '%s' "${OB_INPUT:-$ob_default}" \
-      | env -i PATH="$PATH" HOME="$ob_h" NO_COLOR=1 CLAUDE_PROJECT_DIR="$ob_r" "$@" bash "$sl" 2>&1; }
+      | env -i PATH="$PATH" HOME="$ob_h" NO_COLOR=1 CLAUDE_PROJECT_DIR="$ob_r" CLAUDE_PLUGIN_ROOT="$ROOT" "$@" bash "$sl" 2>&1; }
   printf '{\n  "remaining": "自動化・階層表示",\n  "remaining_count": 2\n}\n' > "$ob_f"
   ob_settings github-project off
   ob_out="$(ob_run)"; rc=$?
@@ -1921,15 +1921,15 @@ EOF
         || bad5="$bad5 [${sc}] 入れ方の 1 行が出ない: $sc_out"
       printf '%s' "$sc_out" | grep -qF 'やること一覧はまだありません' \
         && bad5="$bad5 [${sc}] github-project なのに台帳の形へ落ちた"
-      printf '%s' "$sc_sl" | grep -qF 'hirai-task が見つからない' \
-        || bad5="$bad5 [${sc}] statusline が未導入を示さない: $sc_sl"
+      { printf '%s' "$sc_sl" | grep -qF 'tkm-harness が入っていない（か壊れている）' && printf '%s' "$sc_sl" | grep -qF 'claude plugin install tkm-harness@tkm-harness --scope project' \
+        && ! printf '%s' "$sc_sl" | grep -qF '/tkm-harness:'; } || bad5="$bad5 [${sc}] statusline が未導入を示さない: $sc_sl"
     else
       printf '%s' "$sc_out" | grep -qF 'やること一覧はまだありません' \
         || bad5="$bad5 [${sc}] 台帳の形の やること が出ない: $sc_out"
       printf '%s' "$sc_out" | grep -qF 'tasks: ledger' || bad5="$bad5 [${sc}] 設定行に tasks: ledger が無い"
       printf '%s' "$sc_sl" | grep -qF 'やること' || bad5="$bad5 [${sc}] statusline が台帳の形でない: $sc_sl"
     fi
-    why="$(sl_shape "$sc_sl")" || bad5="$bad5 [${sc}] statusline 2 行 + 設定リンク: $why"
+    [ "$sc" = no-hirai-task ] || why="$(sl_shape "$sc_sl")" || bad5="$bad5 [${sc}] statusline 2 行 + 設定リンク: $why"
   done <<'EOF5'
 no-remote      -                                        fail  -
 not-github     git@gitlab.com:acme/widgets.git          fail  -
@@ -2080,7 +2080,7 @@ EOF6
   elif command -v zsh >/dev/null 2>&1; then
     local zrepo="$mw/z" zf
     mkdir -p "$zrepo/.claude"
-    for zf in statusline.sh tasks-path.sh context-usage.sh; do echo old > "$zrepo/.claude/$zf"; done
+    for zf in statusline.sh tasks-path.sh context-usage.sh; do { sed -n '1,2p' "$ROOT/scripts/$zf"; echo old; } > "$zrepo/.claude/$zf"; done
     mout="$(cd "$zrepo" && env HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" zsh -c "$mblk" 2>&1)"
     [ "$(printf '%s\n' "$mout" | grep -c 'updated')" -ge 3 ] || mbad="$mbad [update 4] zsh で 3 本とも入れ替わらない: $mout"
   fi
@@ -2871,8 +2871,8 @@ case_7() {
   cp "$HOOKS/session-start.sh" "$sp/hooks/" 2>/dev/null
   printf '9.9.0\n' > "$sp/VERSION"
   # 導入先: プラグイン所有の複製が古い状態 + 利用者所有のファイル一式
-  printf '#!/usr/bin/env bash\necho OLD-statusline\n' > "$sw/proj/.claude/statusline.sh"
-  printf '# OLD tasks-path\n'                         > "$sw/proj/.claude/tasks-path.sh"
+  printf '#!/usr/bin/env bash\n# statusLine (2 行)\necho OLD-statusline\n' > "$sw/proj/.claude/statusline.sh"
+  printf '# 台帳 / 設計 draft / 事故記録\n# OLD tasks-path\n'     > "$sw/proj/.claude/tasks-path.sh"
   printf '# 決まりごと\n'                             > "$sw/proj/.claude/rules/core.md"
   printf '{"statusLine":{"command":"x"}}\n'           > "$sw/proj/.claude/settings.json"
   printf '# CLAUDE\n'                                 > "$sw/proj/CLAUDE.md"
@@ -2912,7 +2912,7 @@ auto_sync: on
     cmp -s "$sw/orig/$f7" "$sw/proj/$f7" || bad7="$bad7 利用者所有の ${f7} が書き換わった"
   done
   # 4) 版が同じ回は何もしない (手を入れた複製もその版のうちは上書きしない)
-  printf '#!/usr/bin/env bash\necho USER-EDIT\n' > "$sw/proj/.claude/statusline.sh"
+  printf '#!/usr/bin/env bash\n# statusLine (2 行)\necho USER-EDIT\n' > "$sw/proj/.claude/statusline.sh"
   out7="$(run_sync 'mode: normal
 auto_sync: on
 ')"
@@ -2929,7 +2929,7 @@ auto_sync: on
   grep -q 'USER-EDIT' "$sw/proj/.claude/statusline.sh.bak" 2>/dev/null \
     || bad7="$bad7 直前の内容が .bak に残っていない"
   # 6) HC_AUTO_SYNC=off は mode.yml より優先 / 壊れた環境でも exit 0
-  printf '%s' 'x' > "$sw/proj/.claude/statusline.sh"
+  printf '# statusLine (2 行)\nx' > "$sw/proj/.claude/statusline.sh"
   printf 'mode: normal\nauto_sync: on\n' > "$sw/proj/.claude/mode.yml"
   printf '9.9.2\n' > "$sp/VERSION"
   HC_AUTO_SYNC=off HOME="$sw/home" TMPDIR="$sw/td" HARNESS_UPDATE_CHECK=off \
@@ -2944,7 +2944,7 @@ auto_sync: on
   #    導入先を書き込み禁止にして .bak を作れなくする。root は権限を素通りするので飛ばす。
   if [ "$(id -u 2>/dev/null || printf 0)" != 0 ]; then
     mkdir -p "$sw/ro/.claude"
-    printf 'RO-SENTINEL\n'                  > "$sw/ro/.claude/statusline.sh"
+    printf '# statusLine (2 行)\nRO-SENTINEL\n'                  > "$sw/ro/.claude/statusline.sh"
     printf 'mode: normal\nauto_sync: on\n'  > "$sw/ro/.claude/mode.yml"
     printf '9.9.3\n' > "$sp/VERSION"
     chmod 555 "$sw/ro/.claude"
@@ -3138,8 +3138,8 @@ EOF
   # これで 3 つの常時行 + 更新あり + 入れ替え = 条件つきの行が全部出る真の最悪 (5 行) になる。
   mkdir -p "$wtmp/.claude"
   printf 'mode: normal\nauto_sync: on\ntasks: github-project\n' > "$wtmp/.claude/mode.yml"
-  printf '#!/usr/bin/env bash\necho OLD\n' > "$wtmp/.claude/statusline.sh"
-  printf '# OLD\n' > "$wtmp/.claude/tasks-path.sh"
+  printf '#!/usr/bin/env bash\n# statusLine (2 行)\necho OLD\n' > "$wtmp/.claude/statusline.sh"
+  printf '# 台帳 / 設計 draft / 事故記録\n# OLD\n' > "$wtmp/.claude/tasks-path.sh"
   wout="$(HOME="$wtmp/home" PATH="$wbin:$PATH" TMPDIR="$wtd" CLAUDE_PLUGIN_ROOT="$wtmp" \
         CLAUDE_PROJECT_DIR="$wtmp" HARNESS_UPDATE_CHECK=on bash "$wtmp/hooks/session-start.sh" 2>&1 </dev/null | cat)"
   wlines="$(printf '%s\n' "$wout" | grep -c . || true)"
@@ -3301,12 +3301,12 @@ for path in sys.argv[1:]:
   fi
   # 退役した 2.x の entry 名 (hirai-lite-v2) の決め打ちが、土台と足すプラグインの動く部品に残っていない。
   # 残してよいのは、2.x から移る手順の説明 (update.md・init.md の「退役」の行・onboard.md の 2.x の行を調べる・uninstall する段・tasks-path.sh の
-  # 2.x の控えを読む 1 か所・ghp-path.sh のコメント) だけ。ほかに出たら、本体探しが退役した版へ落ちる。
+  # 2.x の控えを読む 1 か所・ghp-path.sh のコメント・templates/plugin-check.sh〔前身だけが入っている機械の見分け〕) だけ。ほかに出たら、本体探しが退役した版へ落ちる。
   local v2hits
   v2hits="$(grep -rn 'hirai-lite-v2\|HARNESS_V2_ENTRY_NAME' "$ROOT/hooks" "$ROOT/scripts" "$ROOT/bin" "$ROOT/templates" \
             "$PM/bin" "$PM/scripts" "$PM/commands" "$PM/skills" "$ROOT/commands" "$ROOT/rules" 2>/dev/null \
             | grep -v 'scripts/tasks-path\.sh:\|scripts/update-check\.sh:\|scripts/ghp-path\.sh:' \
-            | grep -v 'commands/update\.md:\|commands/init\.md:\|commands/onboard\.md:' | head -3)"
+            | grep -v 'commands/update\.md:\|commands/init\.md:\|commands/onboard\.md:\|templates/plugin-check\.sh:' | head -3)"
   if [ -n "$v2hits" ]; then
     fail 9 "hirai-lite-v2 の決め打ちが動く部品に残っていない" "$v2hits"; return
   fi
@@ -3507,6 +3507,100 @@ gitignore_issues() {
   done
   grep -qF 'gitignore-sync.sh" --check' "$r/commands/onboard.md" && grep -qF '| 11 | .gitignore |' "$r/commands/onboard.md" || bad="$bad onboard.md に .gitignore の項目が無い"
   chmod 644 "$w/ro/.gitignore" 2>/dev/null; rm -rf "$w"; printf '%s' "$bad"
+}
+
+# orca_mutants -> 直した形を壊す式。名前|相対 path|出るはずのタグ|sed 式。名前が 2- で始まるものは tests/onboard-second.sh で確かめる
+orca_mutants() {
+  cat <<'X'
+oo-always-on|scripts/orca-onboard.sh|[off]|s/^if \[ "\$notify" != orca \] \&\& \[ "\$wt" = off \]; then$/if false; then/
+oo-long-timeout|scripts/orca-onboard.sh|[list-hang]|s/^LIST_TIMEOUT_SEC=5 /LIST_TIMEOUT_SEC=60 /
+oo-scratch-counted|scripts/orca-onboard.sh|[manual]|s/and not is_scratch(p, every) //
+oo-nested-counted|scripts/orca-onboard.sh|[manual]|s/ and not is_nested(p, parents)\]/]/
+oo-main-left|scripts/orca-onboard.sh|[main]|s/\[ "\$gd" -ef "\$gc" \]; then/false; then/
+oo-any-wt-ok|scripts/orca-onboard.sh|[not-orca]|s/elif in_orca_wt "\$top"; then/elif true; then/
+oo-warn-says-stop|scripts/orca-onboard.sh|[manual-warn]|s/\[ "\$wt" != block \] ||/false ||/
+oo-truncated|scripts/orca-onboard.sh|[truncated]|s/return "ok", None if result.get("truncated") else paths/return "ok", paths/
+oo-writes|scripts/orca-onboard.sh|[read-only]|s/^has_left=0; has_unknown=0$/has_left=0; has_unknown=0; : > .orca-onboard-log/
+oo-notify-help|bin/hirai-notify|[notify-help]|/-h|--help) usage/d
+oo-nested-wt|scripts/orca-worktree.sh|[in-orca-nested]|/\*\/\.claude\/worktrees\/\*) return 0/d
+ss-list|hooks/session-start.sh|[line|s/if command -v orca >\/dev\/null 2>\&1; then settings_line/if orca worktree list >\/dev\/null 2>\&1; then settings_line/
+ss-always|hooks/session-start.sh|[line-off]|s/orca:\*|\*:warn|\*:block)$/*)/
+pc-user|templates/plugin-check.sh|[check:installed-user]|s/if row\["scope"\] in ("user", "managed"):/if False:/
+pc-no-file|templates/plugin-check.sh|[check:no-file]|s/return \[\]  # プラグインを 1 つも.*/raise ValueError("none")/
+pc-worktree|templates/plugin-check.sh|[check:installed-project]|s/common_dir(path) == here if here else/os.path.realpath(path) == real if here else/
+pc-old-counts|templates/plugin-check.sh|[check:old-plugin-only]|s/== "tkm-harness" for key in keys):/for key in keys):/
+pc-noisy-broken|templates/plugin-check.sh|[check:unreadable|s/raise ValueError("plugins")/return []/
+pc-config-dir|templates/plugin-check.sh|[check:config-dir]|s/\${CLAUDE_CONFIG_DIR:-\${HOME:+\$HOME\/\.claude}}/${HOME:+$HOME\/.claude}/
+pc-no-predecessor|templates/plugin-check.sh|[predecessor:|s/^PREDECESSORS = .*/PREDECESSORS = ()/
+pc-no-worktree-note|templates/plugin-check.sh|[wt-outside:|s/in ("warn", "block")$/in ()/
+pc-note-in-orca|templates/plugin-check.sh|[wt-inside]|s/! in_orca_wt "\$top"; then outside=1/true; then outside=1/
+pc-note-off|templates/plugin-check.sh|[wt-off]|s/worktree_mode(top) in ("warn", "block")$/worktree_mode(top) != "x"/
+sy-source|scripts/plugin-check-sync.sh|[sync-secret|s/^SOURCE_RE = re.compile($/SOURCE_RE = re.compile(r".+") or (/
+sy-symlink|scripts/plugin-check-sync.sh|[sync]|s/if os.path.islink(path):/if False:/
+sy-duplicate|scripts/plugin-check-sync.sh|[sync]|s/if not registered:$/if True:/
+sy-source-order|scripts/plugin-check-sync.sh|[sync-keep-source]|s/source = source or source_of(copy) or marketplace_source()/source = source or marketplace_source()/
+sy-ignored|scripts/plugin-check-sync.sh|[sync-ignored]|s/        if ignored:$/        if False:/
+sy-home|scripts/plugin-check-sync.sh|[sync]|s/if not home or (home + os.sep).startswith(top.rstrip(os.sep) + os.sep):/if not home:/
+sy-userinfo|scripts/plugin-check-sync.sh|[sync-secret-arg:https|s/rf"|https:\/\/{NAME}/rf"|https:\/\/[^ ]*{NAME}/
+sy-ignored-apply|scripts/plugin-check-sync.sh|[sync-ignored-apply]|s/^    if ignored:$/    if False:/
+sy-command-guard|scripts/plugin-check-sync.sh|[sync-missing-copy]|s/\[ ! -f "$f" \] || bash "$f"/bash "$f"/
+sy-command-broken|scripts/plugin-check-sync.sh|[sync-registered-command]|s/^COMMAND = 'f=/COMMAND = 'false \&\& f=/
+sy-committed|scripts/plugin-check-sync.sh|[sync-uncommitted]|s/if not is_committed(top, wanted):/if False:/
+oo-bad-response|scripts/orca-onboard.sh|[bad-response:|s/if reply\["ok"\] is not True:/if False:/
+oo-unregistered|scripts/orca-onboard.sh|[unregistered]|s/state = "unregistered"$/pass/
+oo-main-nested|scripts/orca-onboard.sh|[manual-main-nested]|s/parents = \[p for p in every if key_of(p) in keys\]/parents = [p for p in linked if key_of(p) in keys]/
+guard-nolib-blocks|hooks/worktree-guard.sh|[nolib-guard]|s/^command -v in_orca_wt >\/dev\/null 2>&1 || exit 0$/command -v in_orca_wt >\/dev\/null 2>\&1 || exit 2/
+ctx-nolib-silent|scripts/orca-context.sh|[nolib-context]|/判定の道具（scripts/s/echo/: /
+pc-where|templates/plugin-check.sh|[install-where]|s/where = main_checkout_of(project)/where = ""/
+pc-hc-env|templates/plugin-check.sh|[wt-hc]|s/for name in ("HC_WORKTREE", /for name in (/
+pc-local|templates/plugin-check.sh|[wt-local]|s/(top, "settings.local.json"), //;s/(main_checkout, "settings.local.json"), //
+2-version|scripts/onboard-state.sh|[ver-old]|s/if number(latest) > number(version):/if False:/
+2-imported|scripts/onboard-state.sh|[not-imported:|s/return enabled and all(/return enabled or all(/
+2-uncommitted|scripts/onboard-state.sh|[uncommitted]|s/out = git(top, "show", "HEAD:.claude\/settings.json") if top else None/out = type("o", (), {"returncode": 0, "stdout": open(os.path.join(top, ".claude\/settings.json")).read()})()/
+2-not-owner-writes|scripts/onboard-state.sh|[not-owner:|s/^\[ "\$owner" -eq 1 \] || exit 0$/:/
+2-block-main|scripts/onboard-state.sh|[block-main]|s/ \&\& ! in_orca_wt "\$top"; then/ \&\& false; then/
+2-no-orca-item|scripts/onboard-state.sh|[block-no-orca]|s/command -v orca >\/dev\/null 2>\&1 \\$/true \\/
+2-own-judged|scripts/onboard-state.sh|[own-copy]|s/if ! harness_is_owned_copy "\$d\/\$n" "\$n"; then/if false; then/
+2-own-replaced|scripts/update-check.sh|[own-copy]|s/if ! harness_is_owned_copy "\$dst" "\$s"; then.*/if false; then/
+2-market-ignored|scripts/update-check.sh|[notice-market]|s/local_v="\$(harness_local_version "\$base\/marketplaces\/\$market" 2>\/dev\/null)" || local_v=""/local_v=""/
+2-howto-orca|scripts/orca-worktree.sh|[no-orca:|s/^  command -v orca >\/dev\/null 2>\&1 || printf/  true || printf/
+2-deny-howto|hooks/worktree-guard.sh|[no-orca:deny]|s/\$(orca_howto)//
+2-ctx-howto|scripts/orca-context.sh|[no-orca:ctx]|s/\$(orca_howto)//g
+2-statusline|scripts/statusline.sh|[sl-missing]|s/^    plugin_missing=1$/    :/
+2-lite-count|commands/onboard.md|[lite-count]|s/if key.split("@")\[0\] == "hirai-lite" and/if False and/
+2-step0-stop|commands/onboard.md|[step0-stop]|s/（プラグインが壊れている）。止める"; exit 1; }/（プラグインが壊れている）。止める"; }/
+2-stale-copy|hooks/session-start.sh|[stale-copy]|s/^  \[ -z "\$stale" \] || stale_line=/  true || stale_line=/
+2-stale-own|hooks/session-start.sh|[stale-own]|s/ \&\& harness_is_owned_copy "\$c" "\$n" \&\& ! cmp/ \&\& ! cmp/
+2-repair-call|hooks/session-start.sh|[repair-call]|s/^       HIRAI_TASK_ROOT="\$lroot" "\$task" load-repair .*$/       :/
+2-repair-wait|hooks/session-start.sh|[repair-wait]|s|load-repair >/dev/null 2>\&1 </dev/null \&|load-repair >/dev/null 2>\&1 </dev/null|
+X
+}
+
+# orca_issues -> 「Orca を実際に使えるか」と「プラグインが入っていない人への見張り」の検査（tests/onboard-orca.sh）。
+# 直した形で不備 0 件、壊した写しで必ず不備が出ることを確かめ、問題を返す（無ければ空）
+ORCA_MUTANT_JOBS=6
+orca_issues() {
+  local out line tag rel want ex d n=0
+  out="$(bash "$ROOT/scripts/orca-onboard.sh" --selftest 2>&1)" || { printf '%s' "$out"; return 0; }
+  out="$(bash "$ROOT/tests/onboard-second.sh" "$ROOT" 2>&1)" || { printf '%s' "$out"; return 0; }
+  if [ "${HARNESS_SMOKE_QUICK:-}" = 1 ]; then orca_mutants | grep -c . >> "$R6_SKIP_FILE"; return 0; fi
+  d="$(mkt)"
+  while IFS= read -r line; do
+    tag="${line%%|*}"; line="${line#*|}"; rel="${line%%|*}"; line="${line#*|}"; want="${line%%|*}"; ex="${line#*|}"
+    (
+      s="$d/$tag"; mkdir -p "$s"; r6_scratch "$s"; mkdir -p "$s/tests"; cp "$ROOT/tests/onboard-orca.sh" "$ROOT/tests/onboard-second.sh" "$s/tests/"; cp "$ROOT/README.md" "$s/"
+      cp "$s/$rel" "$s/orig"; sed "$ex" "$s/orig" > "$s/$rel"
+      if cmp -s "$s/orig" "$s/$rel"; then printf 'NOEFFECT 壊す式が効かない: %s\n' "$tag" > "$d/$tag.out"; exit 0; fi
+      skip=1; [ "$want" != '[list-hang]' ] || skip=
+      suite=onboard-orca.sh; case "$tag" in 2-*) suite=onboard-second.sh ;; esac
+      got="$(ONBOARD_ORCA_NO_HANG="$skip" bash "$s/tests/$suite" "$s" 2>&1)"
+      grep -qF -- "$want" <<<"$got" || printf 'NOFAIL 壊した複製 (%s) で %s %s が出ない: %s\n' "$rel" "$tag" "$want" "$(printf '%s' "$got" | head -1)" > "$d/$tag.out"
+    ) &
+    n=$((n+1)); [ $((n % ORCA_MUTANT_JOBS)) -ne 0 ] || wait
+  done < <(orca_mutants)
+  wait
+  cat "$d"/*.out 2>/dev/null
+  rm -rf "$d"
 }
 
 case_10() {
@@ -3982,7 +4076,7 @@ JSONEOF
   # uninstall はこのリポの行だけ・disable-model-invocation のコマンドは Read して行う
   local on="$ROOT/commands/onboard.md" need
   for need in 'update の手順 1 の例外' 'disable hirai-lite-v2@hirai-lite --scope project' '`.claude/settings.json` の `false` に勝つ' \
-    '`[このリポ]` の `hirai-lite-v2@hirai-lite` の行を 1 本ずつ' '`[別のリポ]` の行には触れない' '`$P/commands/<名前>.md`' 'setup の steps' '写し 古いか無い'; do
+    '`[このリポ]` の `hirai-lite-v2@hirai-lite` の行を 1 本ずつ' '`[別のリポ]` の行には触れない' '`$P/commands/<名前>.md`' 'setup の steps' '写し 違う'; do
     grep -qF -- "$need" "$on" || pr_bad="$pr_bad onboard.md に「${need}」が無い"
   done
 
@@ -4010,13 +4104,13 @@ old-one@hirai-lite scope=local projectPath=$obw/here [このリポ]"
   printf '#!/bin/sh\ncase "$1" in setup) echo "{\\"steps\\": [1, 2]}" ;; *) echo "onboarding $*" ;; esac\n' > "$w0/bin/hirai-task"; chmod +x "$w0/bin/hirai-task"
   printf '{"statusLine":{"command":"sh \\"$HOME/.orca/agent-hooks/claude-statusline.sh\\""}}\n' > "$w0/h/.claude/settings.json"
   printf '{"statusLine":{"command":"bash \\"${CLAUDE_PROJECT_DIR:-.}/.claude/statusline.sh\\""}}\n' > "$w0/r/.claude/settings.json"
-  cp "$ROOT/scripts/statusline.sh" "$w0/r/.claude/"; echo old > "$w0/r/.claude/tasks-path.sh"
+  cp "$ROOT/scripts/statusline.sh" "$w0/r/.claude/"; { sed -n '1,2p' "$ROOT/scripts/tasks-path.sh"; echo old; } > "$w0/r/.claude/tasks-path.sh"
   awk '/^```bash/ {f=1; n++; next} f && /^```/ {f=0} f && n == 1' "$on" > "$w0/step0.sh"
   for w0_sh in bash zsh; do
     command -v "$w0_sh" >/dev/null 2>&1 || continue
     w0_out="$(cd "$w0/r" && env -i PATH="$w0/bin:$PATH" HOME="$w0/h" CLAUDE_PLUGIN_ROOT="$ROOT" "$w0_sh" "$w0/step0.sh" 2>&1)"
-    for w0_n in 'onboarding onboarding --refresh --json' 'setup の steps = 2 件' '写し 最新 .claude/statusline.sh' '写し 古いか無い .claude/tasks-path.sh' \
-      '写し 古いか無い .claude/context-usage.sh' 'statusLine=tkm' 'statusLine=Orca'; do
+    for w0_n in 'onboarding onboarding --refresh --json' 'setup の steps = 2 件' '写し 最新 .claude/statusline.sh' '写し 違う .claude/tasks-path.sh' \
+      '写し 無い .claude/context-usage.sh（/update が置く）' 'statusLine=tkm' 'statusLine=Orca'; do
       grep -qF -- "$w0_n" <<<"$w0_out" || pr_bad="$pr_bad onboard 手順 0(${w0_sh}) に「${w0_n}」が出ない:[${w0_out}]"
     done
   done
@@ -4064,6 +4158,8 @@ old-one@hirai-lite scope=local projectPath=$obw/here [このリポ]"
   # 導入・更新は .gitignore に無い行だけを足す（user 指定では足さない・追跡中は知らせるだけ）。
   local gi_bad; gi_bad="$(gitignore_issues "$ROOT")"
   [ -z "$gi_bad" ] || pr_bad="$pr_bad .gitignore:[${gi_bad}]"
+  local oo_bad; oo_bad="$(orca_issues)"
+  [ -z "$oo_bad" ] || pr_bad="$pr_bad Orca・見張り:[${oo_bad}]"
   # 「退避」はコピーを移動と誤解させる語。禁止を述べている 1 行 (…と書かない) 以外に出たら落とす。
   if grep -n '退避' "$ROOT/commands/update.md" | grep -qv 'と書かない'; then
     pr_bad="$pr_bad update.md にコピーを移動と誤解させる語 (退避) が残っている"

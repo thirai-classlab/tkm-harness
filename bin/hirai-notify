@@ -88,6 +88,7 @@ case "$kind" in
     [ -n "$summary" ] || { usage; exit 2; }
     case "$summary" in --*) usage; exit 2 ;; esac
     shift 2 ;;
+  -h|--help) usage 2>&1; exit 0 ;;   # onboard が「打てるか」を確かめる（何も送らない）
   *) usage; exit 2 ;;
 esac
 arg_to=""

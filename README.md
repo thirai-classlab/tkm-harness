@@ -30,6 +30,8 @@ Claude Code で次の 2 行を順に実行します。
 > claude plugin install tkm-harness --marketplace thirai-classlab/tkm-harness --scope local
 > ```
 >
+> **GitHub Project で使うリポは `--scope project`** にし、本体の checkout（`git worktree` で作ったフォルダではない方）で打ちます。
+>
 > Claude Code 2.1.312 の `claude plugin install --help` で `--marketplace`（まだ登録していない配布元は先にユーザー設定へ登録する）と `--scope` があることを確かめました。このあとは手順 4 の `/tkm-harness:init` へ進みます。
 
 ターミナルから同じ操作（`claude plugin marketplace add …`）を試したときは確認は出ず、`✔ Successfully added marketplace: tkm-harness` とだけ表示されました。**画面の中から `/plugin` で実行した場合に確認が出るかは未確認です。** 出た場合は、追加先が `thirai-classlab/tkm-harness` になっていることを確かめてから進めてください。
@@ -185,7 +187,7 @@ Claude Code で次の 2 行を順に実行します。
 
 ## やることの形と Orca の設定（`.claude/settings.json` の `env`）
 
-効かせる機能は、各リポの `.claude/settings.json` の `env` の 3 項目で選びます。**自動では見分けません**（会話の開始時の 1 行目に、版と今の値が出ます。例: `tkm-harness v<版>・tasks: ledger・worktree: off・notify: off`）。変えるときは `/tkm-harness:config`（項目 8。`env` の 1 つのキーだけを書きます）。プラグインがプロジェクトの `settings.json` から読めるのは `env` だけです（[公式: settings の env](https://code.claude.com/docs/en/settings-reference.md#env)）。
+効かせる機能は、各リポの `.claude/settings.json` の `env` の 3 項目で選びます。**自動では見分けません**（会話の開始時の 1 行目に、版と今の値が出ます。例: `tkm-harness v<版>・tasks: ledger・worktree: off・notify: off`。`notify: orca` か `worktree: warn`・`block` のリポでは、後ろに `・Orca: 使える` か `・Orca: 見つからない（orca の CLI が無い。/tkm-harness:onboard）` が付きます。ここで見るのは `orca` の CLI が在るかだけです〔v4.5.3〕）。変えるときは `/tkm-harness:config`（項目 8。`env` の 1 つのキーだけを書きます）。プラグインがプロジェクトの `settings.json` から読めるのは `env` だけです（[公式: settings の env](https://code.claude.com/docs/en/settings-reference.md#env)）。
 
 ```json
 {
@@ -222,7 +224,7 @@ Claude Code で次の 2 行を順に実行します。
 | `bin/hirai-task` | リポに紐づいた GitHub Project のタスクを読み書きする 1 本の道具（ready・start・new・board・card・setup・line ほか）。Claude Code がプラグインの `bin/` を PATH に入れる |
 | `commands/board.md` | `/tkm-harness:board` 全体像と、どこで何件止まっているか |
 | `commands/project-setup.md` | `/tkm-harness:project-setup` Project の作成・紐づけ・項目・ビューの立ち上げ（既定は計画だけ。`--apply` で書く） |
-| `commands/onboard.md` | `/tkm-harness:onboard` このリポを GitHub Project の形で使いはじめる手順の案内（範囲・2.x からの移行・env・Project・画面の設定・worktree: block・2.x の uninstall・画面下の表示を調べて 済 / 残り で出し、残りを上から進める。何度打っても済は飛ばす） |
+| `commands/onboard.md` | `/tkm-harness:onboard` このリポを GitHub Project の形で使いはじめる手順の案内（範囲・2.x からの移行・env・Project・画面の設定・worktree: block・2.x の uninstall・画面下の表示・Orca を実際に使えるか・プラグインが入っていない人への見張りを調べて 済 / 残り で出し、残りを上から進める。何度打っても済は飛ばす） |
 | `bin/hirai-task onboarding` | 自動化の On/Off が目標（On 5 本・Off 6 本）と合うか・階層表示が済んだかを 済 / 残り で出す。控えは 24 時間。`--refresh` で取り直し、`--confirm hierarchy` で階層表示を済と控える。`ready` は食い違いがあるとき末尾に 1 行足す（読めなければ黙って飛ばす。`HIRAI_TASK_ONBOARD_CHECK=off` で止める）。画面下の「導入 残り」もこの控えを読む |
 | `bin/hirai-task load`・`assign` | 全体の %・担当ごとの順番と進捗率の表と、割り振り・Assignees の決まり（「進捗を見せて」などで出る。決まりは `skills/github-project/` の「進みと割り振りの表」） |
 | `bin/hirai-task board --progress`・`scripts/hirai_progress.py` | `load` と同じ計算に、担当と「いまやっていること」（`orca worktree list` の表示名・linkedIssue・linkedPR・comment が第一。Orca が無いときは PR の branch 名と Assignees）と「これから立てる」を足した表。`--json` で同じ中身を機械の形で出す。期限・本線の設定は環境変数 `TKM_HARNESS_LOAD_DEADLINE`・`_DEADLINE_LABEL`・`_MAINLINE`・`_MAINLINE_LABEL`（導入先の `.claude/settings.json` の `env`）が先、無ければ `mode.yml` の `load_*` |
@@ -297,7 +299,7 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 
 ### GitHub Project で使うリポの導入（`/tkm-harness:onboard`、v4.5.0）
 
-新しく使うリポ・2.x（`hirai-lite-v2`）から移るリポは、`/tkm-harness:onboard` と入力します。**いまの状態を調べて 11 項目を 済 / 残り で表にし**、残りを上から 1 つずつ進めます（何度打ってもよく、済は飛ばします）。外向きの操作（Project を作る・設定を書く・commit する）の前は承認カードで承認を取ります。
+新しく使うリポ・2.x（`hirai-lite-v2`）から移るリポは、`/tkm-harness:onboard` と入力します。**いまの状態を調べて 13 項目を 済 / 残り で表にし**、残りを上から 1 つずつ進めます（何度打ってもよく、済は飛ばします）。外向きの操作（Project を作る・設定を書く・commit する）の前は承認カードで承認を取ります。
 
 | # | 項目 | 中身 |
 |---|---|---|
@@ -312,8 +314,67 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 | 9 | `worktree: block` | **最後**に書く（書くと本体の checkout では commit できなくなる。書く Bash と commit は同じ Bash 呼び出しで打つ） |
 | 10 | 2.x の uninstall | このリポの 2.x の行の `projectPath` ごとに `claude plugin uninstall hirai-lite-v2@hirai-lite --scope <範囲> --keep-data`（サブディレクトリの行も 1 本ずつ）。別のリポの行には触れない。消えた場所の行は対象外（掃除は任意） |
 | 11 | `.gitignore` | [.gitignore に足す行](#gitignore-に足す行)がすべてあり、追跡されていない（残っていれば手順 8 の commit の前に済ませる） |
+| 12 | Orca を実際に使えるか（v4.5.3） | `scripts/orca-onboard.sh`（読むだけ）。下の「Orca を実際に使えるかの確かめ」 |
+| 13 | 見張り（v4.5.3） | `scripts/plugin-check-sync.sh`。下の「プラグインが入っていない人への見張り」 |
 
 導入に残りがあるリポでは、画面下の 2 行目に `導入 残り 2: 自動化・階層表示 → /tkm-harness:onboard` が出ます（控えを読むだけで gh は呼びません。残りが無ければ出ません。`HC_STATUSLINE_NOTICE=off` で止まります）。控えは `hirai-task ready`（24 時間に 1 回まで）・`setup --apply`・`onboarding` が書きます。**4.4.0 までに導入して階層表示を On にしているリポも、機械ごとに 1 回 `hirai-task onboarding --confirm hierarchy` を打つまで「階層表示」が残ります**（階層表示は API で読めないため）。
+
+#### あとから入る人・版・block のリポ（v4.5.3）
+
+`scripts/onboard-state.sh`（読むだけ）が手順 0 で次を出します。
+
+- **版**: このリポに効く行の版と、入手先の手元の版を比べます。古ければ `版 古い 4.4.0 → 4.5.1` と更新の打ち方を出し、項目 1 は残りになります。画面下の「更新あり」も、通信の控え（24 時間は取り直さない）に加えて入手先の手元の版を見ます（4.5.3 以降を入れている行で効きます）
+- **導入済みのリポ**（git の `.claude/settings.json` に `enabledPlugins` の tkm-harness・`TKM_HARNESS_TASKS`・`TKM_HARNESS_PROJECT`）: 「導入を受け持つ人か」を 1 回聞きます。受け持たない人には書き込みと commit を提案しません
+- **`worktree: block`** のリポで Orca の作業ツリーでない会話: リポのファイルを書き換える手順を始めません。このリポは全員が Orca の作業ツリーで作業します（人ごとに止めを外す道はありません）。Orca が無ければ、入れて `orca worktree create --name <名前>` で作ります
+- **写し**: 「無い」と「違う」を分けます。tkm の写しでないもの（自分で作った `~/.claude/statusline.sh` など）は、判定にも `/update` の入れ替えにも入れません
+
+プラグインが無い・壊れている機械では、リポの `statusline.sh` の 2 行目が入れる 2 行に替わります（配布元の名前は見張りの写しから取り、無ければ `<配布元>`）。
+
+#### 版を上げたあとの手元の控え（v4.5.3）
+
+| 手元に残るもの | 版を上げたあと |
+|---|---|
+| 進みの表の控え（`<git の共通 dir>/hirai-task/`） | 同じ Project なら設定の違い（番号の有無）を問わず読む。読めない形は、コーディネーターの会話の始まりが背景で取り直す（`hirai-task load-repair`。同じ指定では 1 時間に 1 回まで） |
+| 割り振り・順番・役割・前回の表の控え | そのまま読む（役割の控えは期限で取り直す） |
+| 自動化・階層表示の控え | 読めなければ「まだ調べていない」として取り直す（階層表示は機械ごとに `--confirm hierarchy`） |
+| 画面下の「更新あり」の印 | 次の会話の始まりに作り直すか消す |
+| `.claude/` の写し（`statusline.sh`・`tasks-path.sh`・`context-usage.sh`・見張り） | 自動では替わらない。違えば会話の始まりに 1 行（`/tkm-harness:update`） |
+| `.claude/mode.yml` だけにある設定 | 会話の始まりに移し方の 1 行（今までどおり） |
+
+#### Orca を実際に使えるかの確かめ（項目 12、v4.5.3）
+
+`notify: orca` か `worktree: warn`・`block` のリポだけが対象です（ほかは「対象外」）。何も書かず、作らず、消しません。
+
+1. `orca` の CLI が在るか
+2. `orca worktree list --json` が 5 秒以内に成功し、Orca の形の応答が返るか（返らなければ app が動いていない・つながっていない）。本体の checkout が一覧に無ければ「このリポが Orca に登録されていない」
+3. いまの会話が Orca の作業ツリーか（`worktree-guard.sh` と同じ関数。本体の checkout は「コーディネーター用」で、残りにしない）
+4. このリポの作業ツリーのうち、Orca の一覧に無いものの数と path。`worktree: block` では、その作業ツリーの会話は編集と commit が止まります。**消しません**（中身は `hirai-worktrees list`）。使い捨ての写し（`.tmp/`・`.claude/state/` の下）と、Orca の作業ツリーが作った入れ子は数えません
+5. `notify: orca` のリポでは `hirai-notify --help` が打てるか
+
+手で打つ確かめは `bash <プラグイン>/scripts/orca-onboard.sh`、道具の自己検査は `--selftest` です。
+
+#### プラグインが入っていない人への見張り（項目 13、v4.5.3）
+
+プラグインは、リポの設定に「有効」と書いて commit しても各自の機械には入りません。入っていなくても画面に何も出ず、`/tkm-harness:onboard` も打てません。そこで、**リポの側**に小さい script を置きます。`/tkm-harness:onboard`（と `init`・`update`）が、承認を取ってから `.claude/hooks/tkm-harness-check.sh` を写し、`.claude/settings.json` の SessionStart に登録します。commit して既定の branch に入れると、ほかの人に届きます。
+
+| 状態 | 会話の始まりに AI の context へ足すもの |
+|---|---|
+| このリポ向け（か user の範囲）に `tkm-harness` が入っている | 何も足さない（版が古くても） |
+| 入っていない | 入れる 1 行（`claude plugin install tkm-harness --marketplace <配布元> --scope project`。本体の checkout で打つ）と「開き直す」 |
+| 前身（`hirai-lite`・`hirai-lite-v2`）だけが入っている | 上に加えて「tkm-harness を入れる → 開き直す → 前身を外す」の順（前身を先に外さない） |
+| 入っておらず、`worktree: warn`・`block` で、Orca の作業ツリーでない会話 | 上に加えて「編集と commit は Orca の作業ツリーで」と `orca worktree create --name <名前>` |
+| python3 が無い・`installed_plugins.json` の形が読めない | 何も足さない |
+
+何も止めません。出すのは AI への context なので、AI が最初の返事で伝えます。配布元の名前は、写すときに `known_marketplaces.json` から埋めます（ローカルのフォルダから入れた人は `--source <owner/repo>`）。認証情報の入った URL は受けません。写しが `.gitignore` で無視されるリポには何も書きません。`worktree: block` のリポでは、Orca の作業ツリーの会話で置いて commit します。写しは手で直さないでください（次の同期で置き換わります）。
+
+**分かっている限り（既知の制限）**
+
+- `local` の範囲でこのリポに入れた行も「入っている」と数えます。`local` は入れたフォルダだけに効くので、自分で切った作業ツリーではプラグインが読み込まれなくても、見張りは黙ります（`project` で入れると避けられます）
+- `enabledPlugins` で無効にしている場合は見分けません
+- 見張りは `~/.claude/mode.yml` の `worktree:` は読みません
+- 写しの改行が CRLF に変わると動きません（Windows の `autocrlf` で起きるかは未確認）
+- Orca のリポごとの設定で「外で切った作業ツリーも一覧に出す」にしていると、項目 12 の 4 は、その作業ツリーを「Orca の外」と数えません
+- `Orca: 使える` と項目 12 の 1 は `orca` という名前のコマンドが在るかを見ます。Linux には同じ名前の画面読み上げの道具があります（項目 12 の 2 は、その場合は残りになります）
 
 ### 全体像と、どこで何件止まっているか（`/tkm-harness:board`、v2.7.0）
 
@@ -755,8 +816,10 @@ tkm-harness は、そのまま fork して自分の owner で配れるように�
 | `hooks/` | `hooks.json` + SessionStart 1 本（`session-start.sh`）と UserPromptSubmit 2 本（`loop-reminder.sh` / `context-budget.sh`）は context を足すだけで、操作は止めない。PreToolUse 1 本（`worktree-guard.sh`）は `worktree: block` のときだけ Edit・Write・NotebookEdit と `git commit` を止める（MCP の書き込みの道具は止めない。条 5 の例外。既定の `off` では何もしない）。Notification・PermissionDenied・StopFailure に結ぶ 1 本（`notify-attention.sh`）は `notify: orca` のときだけコーディネーターへ知らせる（判断は変えない）。PostToolUse 1 本（`coordinator-load.sh`）はコーディネーターの会話だけに、振り出し・完了のあとの進みの表（動いていなければ全体の 1 行）と、知らせを受けたときの表か 1 行を足す（止めない） |
 | `rules/` | **プラグインは読まない。** `/init` が配置先の `.claude/rules/` へ配る素材 |
 | `scripts/` | hook / statusline が source する共通ライブラリ（パス解決 `tasks-path.sh` / context 使用率 `context-usage.sh` / 更新検知 `update-check.sh` / GitHub Project の控え `ghp-path.sh`）+ `hirai-task` の部品（`hirai_*.py`）+ `/init` の二重ロード検査 + `.gitignore` の追記（`gitignore-sync.sh`） |
-| `templates/` | `settings.json` / `mode.yml` / `CLAUDE.md` / draft / `pull_request_template.md`（PR の本文の 4 種別の型。`/init` が導入先の `.github/` に、無ければ置く）の雛形（`CLAUDE.md` は `/init` が導入先へ置く。プラグイン直下に置くと `validate --strict` が警告するため `templates/` に置いている） |
+| `templates/` | `plugin-check.sh`（プラグインが入っていない人への見張りの雛形） / `settings.json` / `mode.yml` / `CLAUDE.md` / draft / `pull_request_template.md`（PR の本文の 4 種別の型。`/init` が導入先の `.github/` に、無ければ置く）の雛形（`CLAUDE.md` は `/init` が導入先へ置く。プラグイン直下に置くと `validate --strict` が警告するため `templates/` に置いている） |
 | `tests/smoke.sh` | 自己検証 10 case（予算監査を含む。hook 6 / skill 3 / case 10 の上限も case 6 が見る。command は数だけ出す） |
+| `tests/onboard-orca.sh` | Orca の確かめと見張りの検査（偽の `orca` と使い捨ての HOME。`smoke.sh` の case 10 が呼ぶ） |
+| `tests/onboard-second.sh` | あとから入る人の道・版の比べ・写し・控えの取り直しの呼び出しの検査（`smoke.sh` の case 10 が呼ぶ） |
 | `tests/smoke-tasks.sh` | タスク管理の機能（`hirai-task`・`ghp-path.sh`・`coordinator-load.sh`）の自己検証 14 case |
 | `CHANGELOG.md` | 版ごとの変更点。v0.6.0 以前の既知の不具合もここに記録 |
 | `CONTRIBUTING.md` | 開発の進め方。**`main` 1 本で配る**（プラグイン `tkm-harness` 1 つ。旧 `hirai-lite` の `v2` は凍結） |

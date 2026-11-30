@@ -196,12 +196,47 @@ harness_update_notice() (
   set -uo pipefail
   harness_update_enabled || return 0
   local root="${1:-${CLAUDE_PLUGIN_ROOT:-$PWD}}" cur new
-  if cur="$(harness_local_version "$root")" && new="$(harness_cached_version "$root")" \
+  if cur="$(harness_local_version "$root")" && new="$(harness_latest_version "$root")" \
      && harness_semver_gt "$new" "$cur"; then
     printf '[harness] 更新あり v%s → v%s (/tkm-harness:update で適用)\n' "$cur" "$new"
   fi
   return 0
 )
+
+# harness_latest_version [plugin_root] -> 知っている中で一番新しい版 (無ければ空 + rc 1)。
+#   通信で取った控え (24h は取り直さない) に加えて、入れたプラグイン (~/.claude/plugins/cache/<配布元>/…) では、
+#   入手先の手元の写し (~/.claude/plugins/marketplaces/<配布元>/VERSION) も見る。自動更新が入手先だけを新しくして
+#   このリポの行を上げなかったときに、控えの期限を待たずに知らせる。
+harness_latest_version() (
+  set -uo pipefail
+  local root="${1:-${CLAUDE_PLUGIN_ROOT:-$PWD}}" cached market local_v="" base="${HOME:-/nonexistent}/.claude/plugins"
+  cached="$(harness_cached_version "$root")" || cached=""
+  case "$root" in
+    "$base"/cache/*/*/*)
+      market="${root#"$base"/cache/}"; market="${market%%/*}"
+      local_v="$(harness_local_version "$base/marketplaces/$market" 2>/dev/null)" || local_v="" ;;
+  esac
+  if [ -n "$local_v" ] && { [ -z "$cached" ] || harness_semver_gt "$local_v" "$cached"; }; then cached="$local_v"; fi
+  [ -n "$cached" ] || return 1
+  printf '%s' "$cached"
+)
+
+# harness_is_owned_copy <file> <名前> -> rc 0 なら tkm の写し (配った版が頭に持つ 1 行で見分ける。古い版の言い回しも入れる)。
+# 人が自分で作った同じ名前の file は、判定にも入れ替えにも入れない。
+harness_is_owned_copy() {
+  local marks
+  case "${2:-}" in
+    statusline.sh) marks=('# statusLine (2 行)' '# statusLine (1 行): <model>') ;;
+    tasks-path.sh) marks=('# 台帳 / 設計 draft / 事故記録' '# 台帳 (タスク一覧) のパス解決') ;;
+    context-usage.sh) marks=('# context（会話の入れ物）使用率の計算') ;;
+    *) return 1 ;;
+  esac
+  local m
+  for m in "${marks[@]}"; do
+    head -5 "${1:-}" 2>/dev/null | grep -qF -- "$m" && return 0
+  done
+  return 1
+}
 
 # --- 画面下部 (statusline) へ更新の有無を渡すフラグ -------------------------
 # statusline はプラグインの置き場所を知れない (settings.json では ${CLAUDE_PLUGIN_ROOT} が
@@ -247,7 +282,7 @@ harness_update_flag_sync() (
   flag="$(harness_update_flag_file "$project_root")"
   if harness_update_enabled \
     && cur="$(harness_local_version "$plugin_root")" \
-    && new="$(harness_cached_version "$plugin_root")" \
+    && new="$(harness_latest_version "$plugin_root")" \
     && harness_semver_gt "$new" "$cur"; then
     mkdir -p "${flag%/*}" 2>/dev/null || return 0
     printf '%s %s' "$cur" "$new" > "$flag.tmp" 2>/dev/null \
@@ -316,7 +351,7 @@ harness_sync_owned_scripts() (
     [ -d "$d" ] || continue
     # v1.10.0 で足した相棒は、statusline.sh を置いている側にだけ新しく置く
     # (無いと画面下部と自動処理が別々の使用率を出す。v1.9.0 の不具合)。
-    if [ -e "$d/statusline.sh" ] && [ ! -e "$d/context-usage.sh" ] \
+    if harness_is_owned_copy "$d/statusline.sh" statusline.sh && [ ! -e "$d/context-usage.sh" ] \
        && [ -f "$plug/scripts/context-usage.sh" ]; then
       if cp "$plug/scripts/context-usage.sh" "$d/context-usage.sh" 2>/dev/null; then
         chmod +x "$d/context-usage.sh" 2>/dev/null
@@ -329,6 +364,10 @@ harness_sync_owned_scripts() (
       src="$plug/scripts/$s"; dst="$d/$s"
       [ -f "$src" ] || continue
       [ -e "$dst" ] || continue          # 置いていない場所に新しく作らない
+      if ! harness_is_owned_copy "$dst" "$s"; then   # 人が自分で作った同じ名前の file には触らない
+        [ "$force" = "force" ] && printf 'skip    %s (tkm の写しではない)\n' "$dst"
+        continue
+      fi
       if cmp -s "$src" "$dst"; then
         [ "$force" = "force" ] && printf 'same    %s\n' "$dst"
         continue

@@ -46,7 +46,7 @@ sys.dont_write_bytecode = True
 import tempfile
 import time
 import urllib.parse
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from importlib import machinery, util
 
 
@@ -2141,6 +2141,139 @@ def _load_checks(t, tmp_dir: str) -> None:
             fresh()
             _run_main(['load'])  # 割り振りの控えが壊れていても出る
         t('load --cached: 鍵・リポ・行の形・時刻の違う控えは使わない。PR の控えの古さ（10 分）でも何分前かを出す', _cache_checks)
+
+        def _old_version_cache() -> None:
+            """版を上げた直後（前の版・別の設定で作った控え）でも、黙って出なくならない。"""
+            def repair() -> str:
+                rc, out = _run_main(['load-repair'])
+                assert rc == 0, f'load-repair は常に exit 0: {rc} {out}'
+                return out
+
+            def rewrite(path, **change) -> None:
+                with open(path, encoding='utf-8') as f:
+                    data = json.load(f)
+                data.update(change)
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump(data, f)
+
+            def cached() -> tuple:
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    rc, out = _run_main(['load', '--cached'])
+                return rc, out, err.getvalue()
+
+            override = gh_task.PROJECT_NUMBER_OVERRIDE
+            marker = os.path.join(os.path.dirname(gh_task.BOARD_CACHE), 'load-refetch.json')
+            try:
+                for name in ('load-refetch.json', 'load-auto-project.json'):
+                    path = os.path.join(os.path.dirname(gh_task.BOARD_CACHE), name)
+                    if os.path.exists(path):
+                        os.remove(path)
+                fresh()
+                gh_task.is_coordinator = lambda: True
+                gh_task.PROJECT_NUMBER_OVERRIDE = ''
+                _run_main(['load'])
+                with open(gh_task.BOARD_CACHE, encoding='utf-8') as f:
+                    number = json.load(f)['project']
+                # Project の番号を設定する前に作った控え（鍵が <repo>#auto）: 番号を設定した版でそのまま読む
+                gh_task.PROJECT_NUMBER_OVERRIDE = str(number)
+                calls.clear()
+                rc, out, err = cached()
+                assert rc == 0 and '全体 ' in out and calls == [], f'#auto の控えを読まない: {rc} {err}'
+                # 逆（番号つきで作った控えを、番号の設定が無い作業ツリーが読む）
+                rewrite(gh_task.BOARD_CACHE, key=f'{gh_task.REPO}#{number}')
+                rewrite(gh_task.LOAD_PR_CACHE, key=f'{gh_task.REPO}#{number}')
+                gh_task.PROJECT_NUMBER_OVERRIDE = ''
+                rc, out, err = cached()
+                assert rc == 0 and '全体 ' in out, f'番号つきの控えを読まない: {rc} {err}'
+                auto_marker = os.path.join(os.path.dirname(gh_task.BOARD_CACHE), 'load-auto-project.json')
+                # 番号の設定が無い側は、別の Project の控えを使わない（自動で見つかる番号と違う・分からない）
+                for known in ({gh_task.REPO: number}, {}):
+                    with open(auto_marker, 'w', encoding='utf-8') as f:
+                        json.dump(known, f)
+                    rewrite(gh_task.BOARD_CACHE, key=f'{gh_task.REPO}#{number + 2}', project=number + 2)
+                    rc, out, err = cached()
+                    assert (rc, out) == (3, '') and '別のリポか Project' in err, (known, rc, err)
+                # 鍵は auto でも中の番号が違えば使わない
+                gh_task.PROJECT_NUMBER_OVERRIDE = str(number)
+                rewrite(gh_task.BOARD_CACHE, key=f'{gh_task.REPO}#auto', project=number + 2)
+                rc, out, err = cached()
+                assert (rc, out) == (3, '') and '別のリポか Project' in err, ('inside', rc, err)
+                rewrite(gh_task.BOARD_CACHE, key=f'{gh_task.REPO}#{number}', project=number)
+                # start・done の重ねと「前回の表」も、鍵の形が違う同じ Project のものを使う
+                os.remove(auto_marker)
+                gh_task.PROJECT_NUMBER_OVERRIDE = ''
+                with open(auto_marker, 'w', encoding='utf-8') as f:
+                    json.dump({gh_task.REPO: number}, f)
+                gh_task._record_overlay(45, '完了', 'CLOSED')
+                rc, out, _ = cached()
+                gh_task.PROJECT_NUMBER_OVERRIDE = str(number)
+                rc2, out2, _ = cached()
+                count = [x for x in out.splitlines() if x.startswith('全体 ')]
+                assert rc == rc2 == 0 and count and count[0] in out2, ('overlay', count, out2[:200])
+                # 別の Project の控えは読まない
+                gh_task.PROJECT_NUMBER_OVERRIDE = str(number + 1)
+                rc, out, err = cached()
+                assert (rc, out) == (3, '') and '進みの表の控えを読めない' in err and '別のリポか Project' in err, (rc, out, err)
+                # 形の古い控え: 黙らずに理由を言い、割り振りのときに 1 回だけ取り直す
+                fresh()
+                gh_task.PROJECT_NUMBER_OVERRIDE = str(number)
+                _run_main(['load'])
+                rewrite(gh_task.BOARD_CACHE, version=1)
+                rc, out, err = cached()
+                assert (rc, out) == (3, '') and '古い形' in err, (rc, out, err)
+                shown_before = '{"key": "sentinel", "signature": "sentinel"}'
+                with open(gh_task.LOAD_STATE, 'w', encoding='utf-8') as f:
+                    f.write(shown_before)
+                calls.clear()
+                out = repair()
+                assert '古い形' in out and 'GitHub から取り直した' in out and '全体 ' not in out, out[:200]
+                assert sum('items(first:' in c for c in calls) == 1, calls
+                with open(gh_task.LOAD_STATE, encoding='utf-8') as f:
+                    assert f.read() == shown_before, '取り直しが前回の表の印を進めた'
+                rc, out, err = cached()
+                assert rc == 0 and '全体 ' in out, f'取り直したあとに読めない: {rc} {err}'
+                calls.clear()
+                assert repair() == '' and calls == [], f'読めるのに取り直した: {calls}'
+                # 取り直せたあとにまた読めなくなっても、1 時間の内は繰り返さない（共有の控えを取り合わない）
+                rewrite(gh_task.BOARD_CACHE, version=1)
+                calls.clear()
+                out = repair()
+                assert '今は取り直さない' in out and calls == [], (out, calls)
+                # 指定（鍵）が違えば、その鍵の 1 回目は取り直す
+                gh_task.PROJECT_NUMBER_OVERRIDE = ''
+                out = repair()
+                assert '取り直した' in out, out[:200]
+                gh_task.PROJECT_NUMBER_OVERRIDE = str(number)
+                # 印を書けないときは取り直さない
+                os.remove(marker)
+                os.mkdir(marker)
+                rewrite(gh_task.BOARD_CACHE, version=1)
+                calls.clear()
+                out = repair()
+                assert '取り直しに失敗した' in out and calls == [], (out, calls)
+                os.rmdir(marker)
+                # 取り直しに失敗しても止めない。同じ間は繰り返さない
+                fresh()
+                if os.path.exists(marker):
+                    os.remove(marker)
+                gh_task.run_gh = lambda args, input_text=None: (calls.append('gh') or (1, '', 'boom'))
+                out = repair()
+                assert '取り直しに失敗した' in out, out
+                calls.clear()
+                out = repair()
+                assert calls == [] and '今は取り直さない' in out, (calls, out)
+                with open(marker, 'w', encoding='utf-8') as f:
+                    json.dump({gh_task._board_key(): 'broken'}, f)
+                assert '取り直しに失敗した' in repair(), '壊れた印で例外か黙る'
+            finally:
+                gh_task.PROJECT_NUMBER_OVERRIDE = override
+                gh_task.is_coordinator = lambda: False
+                if os.path.isdir(marker):
+                    os.rmdir(marker)
+                elif os.path.exists(marker):
+                    os.remove(marker)
+        t('前の版の控え: 鍵の形が違っても同じ Project なら読み、読めない形は理由を言い、load-repair が 1 回だけ取り直す（前回の表の印は変えない）', _old_version_cache)
 
         def _deadline_edges() -> None:
             real_rest, asked = gh_task.rest, []

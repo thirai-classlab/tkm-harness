@@ -1,5 +1,5 @@
 ---
-description: このリポを tkm-harness の GitHub Project の形で使いはじめる手順を、いまの状態を調べて「済 / 残り」で見せ、残りを上から順に進める。範囲の選び方（Orca は project）・2.x からの移行・env の設定・Project の立ち上げ・GitHub の画面の設定（On 5 本・Off 6 本・階層表示）・worktree: block・2.x の uninstall・画面下の表示・.gitignore まで。何度打っても、済んだものは飛ばす。
+description: このリポを tkm-harness の GitHub Project の形で使いはじめる手順を、いまの状態を調べて「済 / 残り」で見せ、残りを上から順に進める。範囲の選び方（Orca は project）・2.x からの移行・env の設定・Project の立ち上げ・GitHub の画面の設定（On 5 本・Off 6 本・階層表示）・worktree: block・2.x の uninstall・画面下の表示・.gitignore・Orca を実際に使えるか・プラグインが入っていない人への見張りまで。何度打っても、済んだものは飛ばす。
 disable-model-invocation: true
 ---
 
@@ -12,7 +12,7 @@ disable-model-invocation: true
 ## 手順 0: いまの状態を調べる（リポにも GitHub にも書かない。手元の控えだけ新しくする）
 
 ```bash
-command -v hirai-task >/dev/null 2>&1 || echo "hirai-task が見つからない（プラグインが壊れている）。止める"
+command -v hirai-task >/dev/null 2>&1 || { echo "hirai-task が見つからない（プラグインが壊れている）。止める"; exit 1; }
 python3 -I - "$HOME/.claude/plugins/installed_plugins.json" "$(git rev-parse --git-common-dir 2>/dev/null)" <<'PY'
 import json, os, subprocess, sys
 try:
@@ -28,11 +28,16 @@ def common(path):
 here = os.path.realpath(sys.argv[2]) if sys.argv[2] else ""
 old = sorted(k for k in plugins if k.endswith("@hirai-lite") and k != "hirai-lite-v2@hirai-lite")  # 1.x の名前
 for key in ["tkm-harness@tkm-harness", "hirai-lite-v2@hirai-lite", *old]:
-    value = plugins.get(key, [])
+    value, elsewhere = plugins.get(key, []), 0
     for row in value if isinstance(value, list) else [value]:
         path = row.get("projectPath") or ""
         mine = "このリポ" if here and path and common(path) == here else ("全体" if not path else ("別のリポ" if os.path.isdir(path) else "消えた場所"))
+        if key.split("@")[0] == "hirai-lite" and mine not in ("このリポ", "全体"):
+            elsewhere += 1  # 数十行になるので件数だけ
+            continue
         print(f'{key} scope={row.get("scope")} version={row.get("version")} projectPath={path or "-"} [{mine}]')
+    if elsewhere:
+        print(f"{key} ほかの場所の行 {elsewhere} 件")
 PY
 for f in .claude/settings.json .claude/settings.local.json "$HOME/.claude/settings.json"; do
   [ -f "$f" ] && python3 -I -c 'import json,sys
@@ -45,30 +50,38 @@ hirai-task setup --json | python3 -I -c 'import json,sys
 raw = sys.stdin.read()
 print("setup の steps =", len(json.loads(raw)["steps"]), "件") if raw.startswith("{") else print("setup を読めなかった（未確認）")'
 P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&1 && python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); r=[x for k,v in d.get("plugins",{}).items() if k.split("@",1)[0]==sys.argv[2] for x in v if x.get("installPath")]; r.sort(key=lambda x:[int(n) if n.isdigit() else 0 for n in re.split(r"[.]", str(x.get("version","0")).split("-",1)[0])]); print(r[-1]["installPath"] if r else "")' "$HOME/.claude/plugins/installed_plugins.json" tkm-harness 2>/dev/null)"; [ -d "$P" ] || P="$(ls -d "$HOME"/.claude/plugins/cache/*/tkm-harness/*/ 2>/dev/null | sort -V | tail -1)"; P="${P%/}"
+case "$P" in "$HOME/.claude/plugins/"*) Q="$(. "$P/scripts/tasks-path.sh" 2>/dev/null; harness_pm_install_dir "$PWD" 2>/dev/null)"; [ ! -f "$Q/scripts/onboard-state.sh" ] || P="$Q" ;; esac   # このリポの行を先に使う
+bash "$P/scripts/onboard-state.sh"
 bash "$P/scripts/gitignore-sync.sh" --check
-for d in .claude "$HOME/.claude"; do
-  [ -f "$d/statusline.sh" ] || [ -f "$d/tasks-path.sh" ] || continue
-  for n in statusline.sh tasks-path.sh context-usage.sh; do
-    if cmp -s "$P/scripts/$n" "$d/$n"; then echo "写し 最新 $d/$n"; else echo "写し 古いか無い $d/$n"; fi
-  done
-done
+bash "$P/scripts/orca-onboard.sh"
+bash "$P/scripts/plugin-check-sync.sh" --check
 ```
 
-出力から、次の 11 項目を **済 / 残り** で表にして見せる（表のあとに、残りの 1 つ目から進める）。判定は下の「済の条件」。読めなかった項目は「未確認」と書き、勝手に済にしない。
+出力から、次の 13 項目を **済 / 残り** で表にして見せる（表のあとに、残りの 1 つ目から進める）。判定は下の「済の条件」。読めなかった項目は「未確認」と書き、勝手に済にしない。gh の token に project の scope が無いと出たら、「未確認」の横に `gh auth refresh -s project` を添える。
 
 | # | 項目 | 済の条件 |
 |---|---|---|
-| 1 | 範囲 | `tkm-harness@tkm-harness` の行に、`[このリポ]` の scope `project` か、`[全体]`（user）がある。利用者が `local` を選んだなら「対象外」（理由を書く） |
-| 2 | 2.x からの移行 | `[このリポ]` と `[全体]` の `hirai-lite-v2` の行が無い、または 2.x が disable 済みで開始時の 1 行に `tkm-harness v` が出ている。1.x の行（`@hirai-lite` のほかの名前）が `[このリポ]`・`[全体]` にあれば残り（README の「hirai-lite から移る」） |
-| 3 | 写しの同期 | 手順 0 の「写し」が全部「最新」。1 行も出なければ（写しを置いていない）「対象外」 |
+| 1 | 範囲と版 | `tkm-harness@tkm-harness` の行に、`[このリポ]` の scope `project` か、`[全体]`（user）があり、版が最新（手順 0 の `版` が `古い` でない）。利用者が `local` を選んだなら範囲は「対象外」（理由を書く） |
+| 2 | 2.x からの移行 | `[このリポ]` と `[全体]` の `hirai-lite-v2` の行が無い、または 2.x が disable 済みで開始時の 1 行に `tkm-harness v` が出ている。2.x でない旧名の行（`@hirai-lite` の `hirai-lite` など）が `[このリポ]`・`[全体]` にあれば残り（README の「hirai-lite から移る」） |
+| 3 | 写しの同期 | 手順 0 に `写し 違う` と `写し 無い …（/update が置く）` が無い。`写し 最新` が 1 行も無ければ（写しを置いていない・tkm の写しでない）「対象外」 |
 | 4 | env の設定 | `.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=github-project`（Orca を使うなら `TKM_HARNESS_NOTIFY=orca`）と `TKM_HARNESS_PROJECT=<番号>` |
 | 5 | Project の立ち上げ | 手順 0 の `setup の steps` が 0 件 |
 | 6 | 自動化 | `hirai-task onboarding` の「自動化」が済（On 5 本・Off 6 本が目標どおり） |
 | 7 | 階層表示 | `hirai-task onboarding` の「階層表示」が済 |
 | 8 | 画面下の表示 | `.claude/settings.json` か `settings.local.json` の `statusLine` が `tkm`、またはどちらも `なし` でユーザー設定が `Orca`・`なし` 以外（手順 7） |
-| 9 | worktree: block | `TKM_HARNESS_WORKTREE=block`（Orca の worktree で並行に進めるリポだけ。使わなければ「対象外」） |
+| 9 | worktree: block | `TKM_HARNESS_WORKTREE=block`（Orca の worktree で並行に進めるリポだけ。使わなければ「対象外」）で、Orca が在る。手順 0 に `項目 9 残り` が出たら「残り（Orca が無い）」（そのリポは全員が Orca の作業ツリーで作業する。入れ方と `orca worktree create` を出す） |
 | 10 | 2.x の uninstall | `[このリポ]` の `hirai-lite-v2` の行が 0 件。`[別のリポ]` は数えない（そのリポで `/tkm-harness:onboard`）。`[消えた場所]` も数えない（掃除は任意）。`[全体]`（user）は、ほかに 2.x を使うリポが無いと利用者が確かめてから数える（材料: `ls ~/.claude/plugins/data/hirai-lite-v2-hirai-lite/`）。それまでは「対象外（ほかのリポがまだ使う）」 |
 | 11 | .gitignore | 手順 0 に `ok .gitignore` が出て、`tracked` の行が無い（`missing` か `tracked` があれば残り。手順 3b。`tracked` が無く `skip` なら「対象外」） |
+| 12 | Orca | 手順 0 の `結果:` の行が `済`。`対象外`（`notify: orca` でも `worktree: warn`・`block` でもない）なら「対象外」（手順 9b） |
+| 13 | 見張り | 手順 0 に `済 見張り` が出る（`.claude/settings.json` の SessionStart に登録・写しが最新・git に無視されていない。`まだ commit していない` が付いたら手順 8 に入れる）。`対象外 見張り`、利用者が置かないと決めた・`local` で自分だけ使うと決めたときは「対象外」（理由を書く。手順 7b） |
+
+## あとから入る人（手順 0 に `導入 済` が出たとき）
+
+利用者に **「このリポの導入を受け持つ人ですか」を 1 回だけ聞く**（導入を受け持つ人 / 受け持たない人）。受け持たない人なら、`bash "$P/scripts/onboard-state.sh" --not-owner`（`$P` は手順 0 の素材行）を打ち、**見るのは項目 1・2・7・10・12 と gh の scope** だけにする。項目 3・4・5・6・8・9・11・13 は表に「持ち主の作業（あなたは書かない）」と書き、**手順 3・3b・4・5・7・7b・8・9 は提案しない**（リポの状態なので、だれが打っても残りに見える）。項目 1・2 で打つのは自分の機械の install・disable だけで（`update.md` の「ほかの人と clone」の順）、**共有の `.claude/settings.json` は書き換えない**（`disable --scope project` は打たず、自分の範囲か `--scope local`）。commit もしない。Orca が無いと出たら入れ方を伝える。項目 7 は機械ごとの控えなので、画面で Hierarchy が On なのを確かめて `hirai-task onboarding --confirm hierarchy` を打つ。
+
+## block のリポでの書き込み（手順 0 に `書き込み ここでは始めない` が出たとき）
+
+**手順 3・3b・4・7・7b・8 は本体の checkout では始めない**（書き込みの Bash は通るのに commit が止まり、未コミットの変更が本体に残る）。Orca の作業ツリー（origin の既定の branch から作る）の会話で同じ手順を行う。install・disable・uninstall は本体で打ち、commit だけ Orca の作業ツリーで行う。
 
 ## 手順 1: 範囲を決めて入れる（項目 1）
 
@@ -81,9 +94,15 @@ done
 claude plugin install tkm-harness@tkm-harness --scope project
 ```
 
-打ったら Claude Code を開き直し、開始時の 1 行に `tkm-harness v` と版が出ることを確かめてから、もう一度 `/tkm-harness:onboard` を打ってもらう（開き直すまで新しいプラグインは読み込まれない）。
+手順 0 に `版 古い` が出たら、本体の checkout の端末で `/plugin marketplace update tkm-harness` のあと `claude plugin update tkm-harness@tkm-harness --scope project`（範囲は手順 0 の行のもの）を打ってもらう。
 
-## 手順 2: 2.x（`hirai-lite-v2`）から移る（項目 2。2.x の行が無ければ飛ばす）
+打ったら Claude Code を開き直し、端末の `claude plugin list` の版が新しいことを確かめてから、もう一度 `/tkm-harness:onboard` を打ってもらう（開き直すまで新しいプラグインは読み込まれない）。
+
+## 手順 2: 2.x（`hirai-lite-v2`）から移る（項目 2。前身の行が無ければ飛ばす）
+
+**前身だけの機械**（手順 0 の `[このリポ]`・`[全体]` に `@hirai-lite` の行〔`hirai-lite`・`hirai-lite-v2`〕があり、`tkm-harness` の行が無い）は、項目 1・2 とも残り。順は **tkm-harness を入れる（手順 1）→ 開き直して `tkm-harness v` を確かめる → 前身を外す**。前身を先に外さない。外し方は、`hirai-lite-v2` は下の順と手順 10、3.x は次の段落。
+
+**旧名の前身を外す（3.x）**: `@hirai-lite` の `hirai-lite`（とその追加プラグイン）の行が `[このリポ]`・`[全体]` にあれば、tkm-harness を入れて開き直し `tkm-harness v` を確かめた後に、README の「hirai-lite から移る」の uninstall の行を上から順に利用者に打ってもらう（`--keep-data` を付ける）。
 
 **手順はここに書き写さない。** `/tkm-harness:update` の手順 1 の「2.x（`hirai-lite-v2`）から移るとき」の 0〜4 に従う。要点だけ:
 
@@ -170,9 +189,24 @@ statusLine は **1 つしか使われず、プロジェクトの設定がユー�
 - tkm の `statusLine` があるリポ: そのままだと Orca へ JSON が届かない。**`TKM_HARNESS_NOTIFY=orca` なら、4.5.0 以降の `statusline.sh` が同じ JSON を Orca の道具へ渡す**（背景・出力は捨てる・表示は変わらない）。`/tkm-harness:update`（手順 3）で写しが 4.5.0 以降になっていることを確かめる。
 - 使わない: `.claude/settings.json` の `statusLine` を消す（ユーザー設定の表示に戻る）。
 
+## 手順 7b: プラグインが入っていない人への見張りを置く（項目 13）
+
+プラグインは、リポの設定に「有効」と書いて commit しても各自の機械には入らず、入っていなくても画面に何も出ない（この `/tkm-harness:onboard` も打てない）。見張りはリポの側（`.claude/hooks/tkm-harness-check.sh` と `.claude/settings.json` の SessionStart）に置く小さい script で、**入っていない機械でだけ**、会話の始まりに「入れる 1 行」と「開き直す」を AI の context に足す。何も止めない。
+
+**`worktree: block` のリポで、いまの会話が Orca の作業ツリーでないときは、本体の checkout には書かない**（commit できず残る）。`orca worktree create --name <名前>` で作った作業ツリーの会話で、ここと commit をする。
+
+`残り 見張り` なら、**承認を取ってから**打つ（承認カードの「承認すると」に、書く 2 ファイルと「このリポを開く全員の会話の始まりで動く」を書く）。commit は手順 8 に入れる:
+
+```bash
+P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&1 && python3 -I -c 'import json,re,sys; d=json.load(open(sys.argv[1])); r=[x for k,v in d.get("plugins",{}).items() if k.split("@",1)[0]==sys.argv[2] for x in v if x.get("installPath")]; r.sort(key=lambda x:[int(n) if n.isdigit() else 0 for n in re.split(r"[.]", str(x.get("version","0")).split("-",1)[0])]); print(r[-1]["installPath"] if r else "")' "$HOME/.claude/plugins/installed_plugins.json" tkm-harness 2>/dev/null)"; [ -d "$P" ] || P="$(ls -d "$HOME"/.claude/plugins/cache/*/tkm-harness/*/ 2>/dev/null | sort -V | tail -1)"; P="${P%/}"
+bash "$P/scripts/plugin-check-sync.sh"
+```
+
+`配布元が分からない` と出たら（ローカルのフォルダから入れているとき）、利用者に配布元を確かめて `--source <owner/repo>` を付ける。`git に入らない` と出たら何も書かれていない。`.gitignore` の直し方を提案し、直してから打ち直す。
+
 ## 手順 8: 設定を commit する
 
-ここまでに変えたファイルを 1 つの commit にして既定の branch に入れる: `.gitignore`（と手順 3b で外した追跡）・`.claude/settings.json`（`env`・`enabledPlugins`・`statusLine`）と、手順 3 で入れ替わった写し（`.claude/statusline.sh`・`tasks-path.sh`・`context-usage.sh`）。**承認を取ってから** commit する（承認カードの「承認すると」に、入るファイルの一覧と「戻すときは revert」を書く）。既定の branch への push・PR の merge は `/tkm-harness:commit` の決まりに従う。
+ここまでに変えたファイルを 1 つの commit にして既定の branch に入れる: `.gitignore`（と手順 3b で外した追跡）・`.claude/settings.json`（`env`・`enabledPlugins`・`statusLine`）、手順 3 で入れ替わった写し（`.claude/statusline.sh`・`tasks-path.sh`・`context-usage.sh`）と、手順 7b の `.claude/hooks/tkm-harness-check.sh`（登録は `.claude/settings.json` の `hooks.SessionStart`）。**承認を取ってから** commit する（承認カードの「承認すると」に、入るファイルの一覧と「戻すときは revert」を書く）。既定の branch への push・PR の merge は `/tkm-harness:commit` の決まりに従う。
 
 ## Orca で担当を振り出すときの順番（手順 9 の前に伝える。Orca を使わなければ飛ばす）
 
@@ -208,6 +242,10 @@ else
 fi
 ```
 
+## 手順 9b: Orca を実際に使えるか確かめる（項目 12。「対象外」なら飛ばす）
+
+手順 4・9 で `env` を書いた後は判定が変わるので、もう一度打つ（読むだけ。手順 0 の素材行で `$P` を引いてから `bash "$P/scripts/orca-onboard.sh"`）。出た行を**そのまま**利用者に見せる。直すのは利用者（Orca を入れる・app を開く・Orca で作業ツリーを作る）で、この手順は何も作らない。**Orca の外で切った作業ツリーは消さない・消すことを勧めない**（中身を見るのは `hirai-worktrees list`）。利用者が中身を確かめて残すと決めた作業ツリーがあるときは、項目 12 は残りのまま理由を書いて終えてよい。
+
 ## 手順 10: 2.x を uninstall する（項目 10。2.x の行が無ければ飛ばす）
 
 手順 8 の commit が既定の branch に入り、手順 1 で入れた tkm-harness が動いていることを確かめてから。**手順 0 の表の `[このリポ]` の `hirai-lite-v2@hirai-lite` の行を 1 本ずつ**、その行の `projectPath` に `cd` して打つ（サブディレクトリの行も 1 本ずつ）。**`[別のリポ]` の行には触れない**（そのリポのハーネスが無くなる）。`[全体]`（user の範囲）の行は、2.x を使う全部のリポで手順 3 まで済んだと利用者が確かめたときだけ打つ（`projectPath` を持たず、どこで打ってもよい）:
@@ -222,9 +260,9 @@ claude plugin uninstall hirai-lite-v2@hirai-lite --scope <その行の範囲> --
 
 ## 手順 11: 報告する
 
-手順 0 をもう一度回し、11 項目の表（済 / 残り / 対象外 / 未確認）と、残りの次の 1 手だけを出す。残りが 0 なら「導入は済」と言う。
+手順 0 をもう一度回し、13 項目の表（済 / 残り / 対象外 / 未確認）と、残りの次の 1 手だけを出す。残りが 0 なら「導入は済」と言う。
 
 ## 判定できる終了条件
 
-- 手順 0 の 11 項目すべてが「済」か「対象外」で、`hirai-task onboarding` が「自動化」「階層表示」とも済。
+- 手順 0 の 13 項目すべてが「済」か「対象外」（項目 12 は手順 9b の例外あり）で、`hirai-task onboarding` が「自動化」「階層表示」とも済。
 - 2 回目に打ったとき、済の項目に何も書き込まず・承認も求めなかった（冪等）。
