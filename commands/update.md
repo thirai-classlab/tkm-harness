@@ -135,11 +135,13 @@ P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&
 bash -c '. "$1/scripts/update-check.sh"; harness_sync_owned_scripts "$1" "$2" force' _ "$P" "$PWD"   # zsh の Bash ツールでも同じに動かすため bash -c で包む
 for D in .claude/rules "$HOME/.claude/rules"; do for f in "$P"/rules/*.md; do b="${f##*/}"; [ -f "$D/$b" ] && ! cmp -s "$f" "$D/$b" && echo "rules 配布版と違う: $D/$b"; done; done
 for f in approval-template.md; do [ -d docs/rules-reference ] && [ ! -e "docs/rules-reference/$f" ] && cp "$P/docs/rules-reference/$f" docs/rules-reference/ && echo "placed docs/rules-reference/$f"; done; V="$(head -n 1 "$P/docs/rules-reference/approval-template.md")"; [ -e docs/rules-reference/approval-template.md ] && ! grep -qxF "$V" docs/rules-reference/approval-template.md && ! grep -q 'approval-template: keep' docs/rules-reference/approval-template.md && echo "outdated docs/rules-reference/approval-template.md"; [ "$(head -n 1 .github/pull_request_template.md 2>/dev/null)" = "<!-- hirai-lite: pull_request_template v1 -->" ] && echo "outdated .github/pull_request_template.md"; true
+bash "$P/scripts/gitignore-sync.sh" --installed-only   # .gitignore に無い行だけ足す
 for D in .claude "$HOME/.claude"; do
   [ -e "$D/statusline.sh" ] && bash "$D/statusline.sh" </dev/null && echo
 done
 ```
 
+- **`.gitignore`**: `added` が出たら手順 6 の報告に「`.gitignore` に <件数> 行足しました（commit してください）」を入れる（既存の行は変えない。このリポに入れていなければ `skip`）。`tracked <path>` が出たら（手順 3 の init 手順 7 でも出たら、カードは 1 回にまとめる）、出た「外し方」の `(cd … --untrack)` の行を下の承認カードで提案し、承認されたときだけ打つ（手元のファイルは残るが、取り込んだほかの worktree・clone では消える。秘密の値は履歴に残るので作り直す、をカードに書く）。
 - `same` / `updated` が 1 件も出ない場合は、手順 3 の `/tkm-harness:init` の手順がまだ済んでいない。手順 3 に戻る。
 - 最後に 2 行出力されれば、入れ替え後も画面下部の表示は動いている。出力が無い / エラーになる場合は `cp <その statusline.sh>.bak <その statusline.sh>` で戻し、内容を報告する。
 - **手順 4 で `updated` と出た写しが git に入っている**（`git ls-files .claude/statusline.sh .claude/tasks-path.sh .claude/context-usage.sh` が出す）**なら commit する**（1.x・2.x のどちらからでも、手順 2b が `tasks:` を書いたかに関わらず）。入れ替えないと、ほかの worktree は古い写しのまま、1.x の会話が置いた更新の知らせを読み続け、3.0.0 になっても画面下が「更新あり」のままになる。報告にも 1 行入れる。`.bak` を作ったときは手順 6 の報告に必ず 1 行入れる。作っていなければ触れない。**黙って入れ替える（上書きする）のはこの 3 本だけ**（承認の型は、承認をもらったときだけ置き換える）。 承認の型 (`docs/rules-reference/approval-template.md`) は v1.14.2 で `/init` が配るようになった参照資料で、**それ以前に導入した環境には無い**。在れば 1 バイトも触らず、**無いときだけ足す**（利用者所有ファイルを上書きしないという原則は保ったまま、欠けているものだけ補う）。`docs/rules-reference/` が無い環境（全プロジェクト共通で入れた場合など）には置かない — ポインタの 2 段目「プラグイン同梱の同名ファイル」で解決する。進め方の用語集（`glossary.md`）はタスク管理の機能 の資料なので、この手順では配らない。**`outdated docs/rules-reference/approval-template.md` と出たら**、導入先の写しは配布版と型の版が違う（1 行目の `approval-template:` の版の目印で見分ける。v2.7.0 までの写しには目印が無い）。**承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（配布版の側を読む）。承認されたら `cp docs/rules-reference/approval-template.md docs/rules-reference/approval-template.md.bak` で控えてから配布版で置き換える（書き足した記入例は `.bak` から戻せる）。承認されなければ置き換えず、写しの末尾に `<!-- approval-template: keep（<日付> に置き換えを断った） -->` を 1 行足して、次の `/update` で聞き直さない。そのときは手順 6 の報告に「承認の型の写しは古い版のまま。コマンドは写しを先に読むので、承認の詳しい書き方は古い型で動く（カードの行の名前はコマンドの本文が示す）」と 1 行書く。
@@ -197,7 +199,6 @@ bash の出力は作業ログであって報告ではない。**最後に必ず�
 手順 2（書類の移動）と手順 3（rules の再配置）は**自動にしない**。どちらも利用者が書いた中身に関わる判断（同名衝突をどちらに寄せるか / どのルールを新しくするか）を含むので、必ず人が見る。
 
 ## 更新検知について
-
 SessionStart で `[harness] 更新あり vX → vY (/tkm-harness:update で適用)` が出た時だけ実行すればよい。検知は 24 時間に 1 回・背景通信で、オフラインでも起動を遅らせない。止めたい場合は `HARNESS_UPDATE_CHECK=off` を環境変数に設定する。
 **通知が出ないことは「最新である」ことの証明にはならない**（実測で確認済み）。入れた直後の 1 セッション目（表示に使うのは前回の取得結果なので、比べる相手が無い）と、前回の取得から 24 時間の間（その後に新版が出ても次の取得まで気づかない）は必ず沈黙する。いますぐ確かめるには:
 

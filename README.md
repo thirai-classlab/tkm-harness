@@ -93,6 +93,7 @@ Claude Code で次の 2 行を順に実行します。
 - `.claude/mode.yml` — mode（進め方）の予備（本体は各自の `.claude/settings.local.json`。→ [mode（進め方）とは](#mode進め方とは)）。**すでにホーム側（`~/.claude/mode.yml`）に持っている人には、プロジェクト側に新しく作りません**（そちらを黙って覆い隠さないため）
 - `CLAUDE.md` — このプロジェクトの説明（概要 / 使っている技術 / よく使うコマンド）の下書き。中身は**次の `/tkm-harness:init` で伺って埋めます**。すでにある場合は触りません
 - `docs/` — 書類の置き場。**無ければ作ります**（`docs/draft/` 設計メモ / `docs/rules-reference/` 困ったことの記録帳と承認の型）。**プロジェクトの書類は常にここです。** 旧版（v1.8.0 以前）で `.claude/tasks/` などに作った環境は、`/tkm-harness:update` が `docs/` へ移します（中身はそのまま移動します）
+- `.gitignore`（リポの toplevel） — 下の「[.gitignore に足す行](#gitignore-に足す行)」のうち無い行だけを足します
 
 **このとき、ファイルを作るためのシェルコマンド（`cp` `mkdir` `python3` など）を実行してよいか、そのつど聞かれます。**
 
@@ -105,6 +106,35 @@ Claude Code で次の 2 行を順に実行します。
 許可しないとファイルが置かれません。`/init` は既存のファイルを 1 つも上書きしません。許可しなかった手順は飛ばされ、そのぶん置かれないままになります。最後に何を置いたかの報告が出るので、足りなければもう一度 `/tkm-harness:init` を実行してください。
 
 > **ここで別の確認が出ることがあります。** 開いたプロジェクト自身が直下に `.mcp.json` を持っている場合、そのサーバーについて「つないでよいか」を別途聞かれます。これはプラグインとは無関係で、そのプロジェクトが持ち込む設定です。答えないままにすると `⏸ Pending approval` と表示され、**そのサーバーだけが使えません**（プラグイン側の 2 つや、決まりごと・コマンド・画面下部の表示には影響しません）。いまの状態を見るには `claude mcp list`、答え直すには `claude mcp reset-project-choices` です。
+
+#### .gitignore に足す行
+
+`/tkm-harness:init`・`/tkm-harness:update`・`/tkm-harness:onboard`（v4.5.1）は、toplevel の `.gitignore` の末尾に**無い行だけ**を足します。既存の行は変えず、消しません。全部の深さに効く同じ意味の行があるとき、`!` の打ち消し（その行か、中の何かを残す行）があるときは足しません。`.gitignore` が symlink のときは書かず、追跡中のものだけを知らせます。追跡中かの判定は共有する `.gitignore` だけで行い、`.git/info/exclude` と各自のグローバルの除外は数えません。`.env` は足しません（追跡する流儀があるため。無視も追跡もされていなければ 1 行知らせます）。全プロジェクト共通（`user`）の導入と、このリポに入れていないときの `/update` は触りません。
+
+| 足す行 | 何のファイルか |
+|---|---|
+| `**/.claude/state/` | `/tkm-harness:state save` の引き継ぎメモと、コーディネーターの宛先の控え |
+| `**/.claude/settings.local.json` | 各自の mode（進め方）など、自分だけの設定 |
+| `**/.claude/worktrees/` | Claude Code の組み込みエージェントが作業用の worktree を作る場所 |
+| `**/.claude/*.bak` | `/update` が画面下部などのスクリプトを入れ替える前に取る控え |
+| `**/docs/rules-reference/*.bak` | `/update` が承認の型を置き換える前に取る控え |
+| `.tmp/` | `notify: orca` の問い・報告などの書き出し先 |
+| `**/.serena/cache/` | 同梱の Serena MCP の手元の控え（cache） |
+| `**/.serena/project.local.yml` | Serena の自分だけの設定 |
+| `.env*.local` | API キーなどの秘密の値（`.env.local`・`.env.production.local` など） |
+
+**無視しないもの**（追跡する前提）: `skills-lock.json`・`.claude/rules-archive/`・`.serena/project.yml`（共有する設定）。
+
+**すでに git の管理に入っているファイルは、`.gitignore` に書くだけでは外れません。** 見つけたときは `gitignore-sync.sh --untrack`（実際に無視されるファイルだけを `git rm --cached` で外す。手元のファイルは残る）を承認カードで提案し、承認されたときだけ打ちます。ただし、その commit を取り込んだほかの worktree・clone では同じファイルが消えます。秘密の値は履歴に残るので作り直してください。
+
+**既知の制限**（どれもまれな書き方。追跡を外すのは承認した後だけなので、黙って消えることはありません）:
+
+| 形 | 起きること | どうするか |
+|---|---|---|
+| 入れ子の `.gitignore` の打ち消し（`.tmp/.gitignore` に `*` と `!.gitignore` など） | toplevel に `.tmp/` を足し、残していた `.tmp/.gitignore` を `tracked` と出す | カードを断り、toplevel の `.gitignore` の末尾に `!/.tmp/` を足す |
+| 広い行と打ち消しの組（`.env*` と `!.env.test.local` など） | 後ろに足した `.env*.local` が勝ち、残していたファイルを `tracked` と出す | カードを断り、打ち消しの行（`!.env.test.local`）を末尾にもう一度書く |
+| toplevel だけの `.tmp/*` と `!.tmp/.gitkeep` | `kept` と出して `.tmp/` を足さないので、パッケージの `.tmp/` は無視されず、知らせも出ない | `**/*/.tmp/` のようにパッケージの側の行を自分で足す |
+| `HOME` を実体と大文字小文字だけ違う綴りにしている | ホームが git の toplevel のとき、見分けられずに書く | 足された行を消し、`HOME` の綴りを直す |
 
 ### 5. セッションを閉じて開き直し、もう一度 `/tkm-harness:init` と入力します
 
@@ -267,7 +297,7 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 
 ### GitHub Project で使うリポの導入（`/tkm-harness:onboard`、v4.5.0）
 
-新しく使うリポ・2.x（`hirai-lite-v2`）から移るリポは、`/tkm-harness:onboard` と入力します。**いまの状態を調べて 10 項目を 済 / 残り で表にし**、残りを上から 1 つずつ進めます（何度打ってもよく、済は飛ばします）。外向きの操作（Project を作る・設定を書く・commit する）の前は承認カードで承認を取ります。
+新しく使うリポ・2.x（`hirai-lite-v2`）から移るリポは、`/tkm-harness:onboard` と入力します。**いまの状態を調べて 11 項目を 済 / 残り で表にし**、残りを上から 1 つずつ進めます（何度打ってもよく、済は飛ばします）。外向きの操作（Project を作る・設定を書く・commit する）の前は承認カードで承認を取ります。
 
 | # | 項目 | 中身 |
 |---|---|---|
@@ -281,6 +311,7 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 | 8 | 画面下の表示 | statusLine は 1 つしか使われず、プロジェクトの設定がユーザーの設定を隠す（下の「statusline について」） |
 | 9 | `worktree: block` | **最後**に書く（書くと本体の checkout では commit できなくなる。書く Bash と commit は同じ Bash 呼び出しで打つ） |
 | 10 | 2.x の uninstall | このリポの 2.x の行の `projectPath` ごとに `claude plugin uninstall hirai-lite-v2@hirai-lite --scope <範囲> --keep-data`（サブディレクトリの行も 1 本ずつ）。別のリポの行には触れない。消えた場所の行は対象外（掃除は任意） |
+| 11 | `.gitignore` | [.gitignore に足す行](#gitignore-に足す行)がすべてあり、追跡されていない（残っていれば手順 8 の commit の前に済ませる） |
 
 導入に残りがあるリポでは、画面下の 2 行目に `導入 残り 2: 自動化・階層表示 → /tkm-harness:onboard` が出ます（控えを読むだけで gh は呼びません。残りが無ければ出ません。`HC_STATUSLINE_NOTICE=off` で止まります）。控えは `hirai-task ready`（24 時間に 1 回まで）・`setup --apply`・`onboarding` が書きます。**4.4.0 までに導入して階層表示を On にしているリポも、機械ごとに 1 回 `hirai-task onboarding --confirm hierarchy` を打つまで「階層表示」が残ります**（階層表示は API で読めないため）。
 
@@ -392,7 +423,7 @@ GitHub Project でやることを管理するリポでは、**着手の承認は
 | 1 | `/plugin marketplace update tkm-harness` | 配布元の一覧を取り直します。2 の前に打ちます（直前に取り直していないと、2 が古い一覧を見ることがあります） |
 | 2 | 端末で `claude plugin update tkm-harness@tkm-harness --scope <入れた範囲>`（画面なら `/plugin` → Installed → Update now）| 本体を新しい版に入れ替えます。`/plugin update …` と打っても会話の中のコマンドとしては無く、`/plugin` のメニューが開くだけで更新されません |
 | 3 | Claude Code を閉じて開き直す | ここで入れ替えが実際に効きます |
-| 4 | `/tkm-harness:update` | プロジェクト側にコピーされているスクリプトを最新にし、旧版で `.claude/` に作った書類を `docs/` へ移します |
+| 4 | `/tkm-harness:update` | プロジェクト側にコピーされているスクリプトを最新にし、旧版で `.claude/` に作った書類を `docs/` へ移し、`.gitignore` に[無い行](#gitignore-に足す行)を足します |
 
 **4 を飛ばすと、画面下部の表示が古いままになります。**（auto_sync が `off` の導入先で 4.0.0 の写しのまま 4.1.0 に上げたときも、`/tkm-harness:config` で mode を変えたあと、画面下は `/tkm-harness:update` で写しを入れ替えるまで `mode.yml` の古い値を出します。4.0.0 の写しは `TKM_HARNESS_MODE` を読みません。） ステップ 1〜3 で新しくなるのはコマンド・自動処理・エージェント・外部ツール接続だけで、`/tkm-harness:init` のときにプロジェクトへ**コピーされた**ファイル（画面下部の表示スクリプトなど）は、その場に残った古いコピーのままだからです。
 
@@ -723,7 +754,7 @@ tkm-harness は、そのまま fork して自分の owner で配れるように�
 | `skills/` | スキル 3 個（`grilling` は MIT で出典は `NOTICE.md` / `context-engineering` は自作、`references/` に公式出典 / `github-project` はタスク管理の機能）。`plugin.json` に `skills` キーは書かない（既定で読まれる） |
 | `hooks/` | `hooks.json` + SessionStart 1 本（`session-start.sh`）と UserPromptSubmit 2 本（`loop-reminder.sh` / `context-budget.sh`）は context を足すだけで、操作は止めない。PreToolUse 1 本（`worktree-guard.sh`）は `worktree: block` のときだけ Edit・Write・NotebookEdit と `git commit` を止める（MCP の書き込みの道具は止めない。条 5 の例外。既定の `off` では何もしない）。Notification・PermissionDenied・StopFailure に結ぶ 1 本（`notify-attention.sh`）は `notify: orca` のときだけコーディネーターへ知らせる（判断は変えない）。PostToolUse 1 本（`coordinator-load.sh`）はコーディネーターの会話だけに、振り出し・完了のあとの進みの表と、知らせを受けたときの 1 行を足す（止めない） |
 | `rules/` | **プラグインは読まない。** `/init` が配置先の `.claude/rules/` へ配る素材 |
-| `scripts/` | hook / statusline が source する共通ライブラリ（パス解決 `tasks-path.sh` / context 使用率 `context-usage.sh` / 更新検知 `update-check.sh` / GitHub Project の控え `ghp-path.sh`）+ `hirai-task` の部品（`hirai_*.py`）+ `/init` の二重ロード検査 |
+| `scripts/` | hook / statusline が source する共通ライブラリ（パス解決 `tasks-path.sh` / context 使用率 `context-usage.sh` / 更新検知 `update-check.sh` / GitHub Project の控え `ghp-path.sh`）+ `hirai-task` の部品（`hirai_*.py`）+ `/init` の二重ロード検査 + `.gitignore` の追記（`gitignore-sync.sh`） |
 | `templates/` | `settings.json` / `mode.yml` / `CLAUDE.md` / draft / `pull_request_template.md`（PR の本文の 4 種別の型。`/init` が導入先の `.github/` に、無ければ置く）の雛形（`CLAUDE.md` は `/init` が導入先へ置く。プラグイン直下に置くと `validate --strict` が警告するため `templates/` に置いている） |
 | `tests/smoke.sh` | 自己検証 10 case（予算監査を含む。hook 6 / skill 3 / case 10 の上限も case 6 が見る。command は数だけ出す） |
 | `tests/smoke-tasks.sh` | タスク管理の機能（`hirai-task`・`ghp-path.sh`・`coordinator-load.sh`）の自己検証 13 case |

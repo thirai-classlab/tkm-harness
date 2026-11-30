@@ -183,4 +183,4 @@ Long context prompting（20k+ tokens の入力を扱うとき）:
 - **auto memory はマシンローカル**で、チームに共有されない（原文: "Auto memory is machine-local. ... Files are not shared across machines or cloud environments."）。
 - **Claude はスキップする対象を持つ** — 原文: "It also skips anything your CLAUDE.md files already say."
 
-→ このハーネスが `/state save` で**リポジトリ内のファイル**に書くのは、共有・レビュー・履歴（git）が要るため。auto memory と競合はしない（あちらは個人の学び、こちらはチームの規範と記録）。
+→ このハーネスがルールと記録（`.claude/rules/`・`docs/`）を**リポジトリ内のファイル**に書くのは、共有・レビュー・履歴（git）が要るため。auto memory と競合はしない（あちらは個人の学び、こちらはチームの規範と記録）。`/state save` の控え（`.claude/state/`）は各自の引き継ぎメモなので git に入れない。
