@@ -6253,27 +6253,6 @@ def _any_board_cache() -> dict | None:
     return _read_any_board_cache()[0]
 
 
-def _refetch_board_once(reason: str) -> dict | None:
-    """控えを読めないとき（版を上げた直後など）の自動の取り直し。同じ指定（鍵）では LOAD_REFETCH_RETRY_SECONDS に 1 回まで
-    （成功・失敗を問わない。設定の違う作業ツリーが共有の控えを取り合っても繰り返さない）。印を書けないときは取り直さない。
-    失敗しても呼び元（書いた操作）の結果は変えない。"""
-    marker = _state_beside_board('load-refetch.json')
-    tried = _load_shared_json(marker)
-    at = tried.get(_board_key())
-    if isinstance(at, (int, float)) and 0 <= time.time() - at < LOAD_REFETCH_RETRY_SECONDS:
-        print(f'（進みの表: {reason}。取り直しは 1 時間に 1 回までなので今は取り直さない。`hirai-task load` で出す）')
-        return None
-    try:
-        _write_atomic(marker, json.dumps({**tried, _board_key(): time.time()}))
-        snap = fetch_board_snapshot()
-        _write_atomic(BOARD_CACHE, json.dumps(snap, ensure_ascii=False))
-    except (Exception, SystemExit) as exc:  # 表が出せないことで操作の結果を変えない
-        print(f'（進みの表: {reason}。取り直しに失敗した（{type(exc).__name__}: {exc}）。`hirai-task load` で出す）')
-        return None
-    print(f'（進みの表: {reason}ので、GitHub から取り直した）')
-    return snap
-
-
 def _overlay_entries() -> list[dict]:
     """残した変更のうち、形の正しい行（壊れた file・行は空として扱う）。"""
     raw = _load_shared_json(LOAD_OVERLAY).get('entries')
@@ -6359,7 +6338,7 @@ def _save_load_state(model: dict) -> None:
 
 def _previous_load() -> dict | None:
     data = _load_shared_json(_load_state_path())
-    return data if _same_key(data.get('key')) else None
+    return data if data.get('key') == _board_key() else None
 
 
 def parse_load_args(tail: list[str]) -> dict:
@@ -6381,6 +6360,30 @@ def _stale_minutes(model: dict, *, always: bool = False) -> int | None:
     if minutes >= BOARD_CACHE_SECONDS // 60 or (always and minutes > 0):
         return minutes
     return None
+
+
+def cmd_load_repair() -> int:
+    """板と PR の控えを読めないとき（版を上げた直後など）だけ取り直す。会話の始まりが背景で打つ。表は出さず、前回の表の印も変えない。
+    同じ指定（鍵）では LOAD_REFETCH_RETRY_SECONDS に 1 回まで（成功・失敗を問わない）。印を書けないときは取り直さない。常に exit 0。"""
+    _require_repo()
+    snap, reason = _read_any_board_cache()
+    if snap is not None and _cached_load_prs() is not None:
+        return 0
+    reason = reason or 'PR の控えが無いか読めない'
+    marker = _state_beside_board('load-refetch.json')
+    tried = _load_shared_json(marker)
+    at = tried.get(_board_key())
+    if isinstance(at, (int, float)) and 0 <= time.time() - at < LOAD_REFETCH_RETRY_SECONDS:
+        print(f'進みの表の控え: {reason}。取り直しは 1 時間に 1 回までなので今は取り直さない')
+        return 0
+    try:
+        _write_atomic(marker, json.dumps({**tried, _board_key(): time.time()}))
+        load_model({'cached': False, 'refresh': True})
+    except (Exception, SystemExit) as exc:  # 会話の始まりを止めない
+        print(f'進みの表の控え: {reason}。取り直しに失敗した（{type(exc).__name__}: {exc}）')
+        return 0
+    print(f'進みの表の控え: {reason}ので、GitHub から取り直した')
+    return 0
 
 
 def cmd_load(opts: dict) -> int:
@@ -6541,7 +6544,7 @@ def print_load_after(items: list[dict] | None = None) -> None:
         return
     try:
         with _PostStep():
-            snap, reason = _read_any_board_cache()
+            snap = _any_board_cache()
             if items is not None:
                 now = time.time()
                 base = snap or {'version': _BOARD_CACHE_VERSION, 'key': _board_key(), 'repo': REPO, 'project': 0,
@@ -6549,9 +6552,8 @@ def print_load_after(items: list[dict] | None = None) -> None:
                 snap = {**base, 'items': items, 'fetched_epoch': now,
                         'fetched_at': datetime.datetime.fromtimestamp(now).astimezone().strftime('%Y-%m-%d %H:%M:%S %z')}
             if snap is None:
-                snap = _refetch_board_once(reason)
-                if snap is None:
-                    return
+                print('（進みの表: 控えが無い。`hirai-task load` で出す）')
+                return
             load = _load_module()
             model = _model_of(load, snap, 'cached', prs=None, network=True)
             print()
@@ -7179,6 +7181,7 @@ def main(argv: list[str]) -> int:
         '           comments | close-parents [--json] | align [--json] | unblocked | memos\n'
         '           today | after-merge <PR番号>\n'
         '           load [--summary | --detail] [--json] [--changed] [--cached | --refresh] [--if-coordinator] | is-coordinator [--role]\n'
+        '           load-repair\n'
         '           assign <issue> <担当> [順] | assign <issue> --clear\n'
         '           board [--text [--wave N|--feature N|--task N] | [--summary] [--publish <issue>]]'
         ' [--out <path>] [--refresh | --from <json>]\n'
@@ -7200,6 +7203,10 @@ def main(argv: list[str]) -> int:
         return cmd_board(parse_board_args(tail))
     if sub == 'load':  # 引数は gh より先に確かめる。
         return cmd_load(parse_load_args(tail))
+    if sub == 'load-repair':  # 控えを読めないときだけ取り直す（session-start が背景で打つ）
+        if tail:
+            die('使い方: hirai-task load-repair', 2)
+        return cmd_load_repair()
     if sub == 'is-coordinator':  # hook が呼ぶ。コーディネーターの会話なら exit 0、ちがえば 1、親の有無を判定できなければ 3（何も出さない・gh を呼ばない）
         if tail == ['--role']:  # 親がいるかだけ（tasks の形を見ない）: coordinator・worker・unknown を 1 語で出す（hirai-notify が呼ぶ）
             print(orca_role())

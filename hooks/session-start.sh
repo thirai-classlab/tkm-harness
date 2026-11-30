@@ -239,7 +239,9 @@ session_load_context() {
   out="$(HIRAI_TASK_ROOT="$lroot" run_limited "$LOAD_LIMIT_SEC" "$task" load --cached --summary)" || rc=$?
   case "$rc" in
     0) printf '%s\n%s\n' "[harness] 進みの表のサマリー（\`hirai-task load --cached --summary\`。GitHub は叩いていません。作業中の詳細は \`hirai-task load --detail\`）" "$out" ;;
-    3) printf '%s\n' "[harness] 進みの表の控えがありません（\`hirai-task load\` で作る）。読めない形の控えも同じで、次の assign・start・done で自動で取り直します（1 時間に 1 回まで）" ;;
+    3) # 版を上げた直後などで読めない形でも黙らず、背景で取り直す (1 時間に 1 回まで。出力は捨て、この shell から切り離す)
+       HIRAI_TASK_ROOT="$lroot" "$task" load-repair >/dev/null 2>&1 </dev/null &
+       printf '%s\n' "[harness] 進みの表の控えがありません（\`hirai-task load\` で作る）。読めない形の控えも同じで、いま背景で取り直しています（1 時間に 1 回まで）" ;;
     124) printf '%s\n' "[harness] 進みの表: ${LOAD_LIMIT_SEC} 秒で出せなかったので入れていません（\`hirai-task load\` で出せる）" ;;
     *) printf '%s\n' "[harness] 進みの表を出せませんでした（\`hirai-task load --cached\` が exit ${rc}。\`hirai-task load\` で出す）" ;;
   esac

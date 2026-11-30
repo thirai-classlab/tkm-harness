@@ -3571,6 +3571,8 @@ pc-local|templates/plugin-check.sh|[wt-local]|s/(top, "settings.local.json"), //
 2-step0-stop|commands/onboard.md|[step0-stop]|s/（プラグインが壊れている）。止める"; exit 1; }/（プラグインが壊れている）。止める"; }/
 2-stale-copy|hooks/session-start.sh|[stale-copy]|s/^  \[ -z "\$stale" \] || stale_line=/  true || stale_line=/
 2-stale-own|hooks/session-start.sh|[stale-own]|s/ \&\& harness_is_owned_copy "\$c" "\$n" \&\& ! cmp/ \&\& ! cmp/
+2-repair-call|hooks/session-start.sh|[repair-call]|s/^       HIRAI_TASK_ROOT="\$lroot" "\$task" load-repair .*$/       :/
+2-repair-wait|hooks/session-start.sh|[repair-wait]|s|load-repair >/dev/null 2>\&1 </dev/null \&|load-repair >/dev/null 2>\&1 </dev/null|
 X
 }
 

@@ -187,7 +187,7 @@ Claude Code で次の 2 行を順に実行します。
 
 ## やることの形と Orca の設定（`.claude/settings.json` の `env`）
 
-効かせる機能は、各リポの `.claude/settings.json` の `env` の 3 項目で選びます。**自動では見分けません**（会話の開始時の 1 行目に、版と今の値が出ます。例: `tkm-harness v<版>・tasks: ledger・worktree: off・notify: off`。`notify: orca` か `worktree: warn`・`block` のリポでは、後ろに `・Orca: 使える` か `・Orca: 見つからない（orca の CLI が無い。/tkm-harness:onboard）` が付きます。ここで見るのは `orca` の CLI が在るかだけです〔v4.5.2〕）。変えるときは `/tkm-harness:config`（項目 8。`env` の 1 つのキーだけを書きます）。プラグインがプロジェクトの `settings.json` から読めるのは `env` だけです（[公式: settings の env](https://code.claude.com/docs/en/settings-reference.md#env)）。
+効かせる機能は、各リポの `.claude/settings.json` の `env` の 3 項目で選びます。**自動では見分けません**（会話の開始時の 1 行目に、版と今の値が出ます。例: `tkm-harness v<版>・tasks: ledger・worktree: off・notify: off`。`notify: orca` か `worktree: warn`・`block` のリポでは、後ろに `・Orca: 使える` か `・Orca: 見つからない（orca の CLI が無い。/tkm-harness:onboard）` が付きます。ここで見るのは `orca` の CLI が在るかだけです〔v4.5.3〕）。変えるときは `/tkm-harness:config`（項目 8。`env` の 1 つのキーだけを書きます）。プラグインがプロジェクトの `settings.json` から読めるのは `env` だけです（[公式: settings の env](https://code.claude.com/docs/en/settings-reference.md#env)）。
 
 ```json
 {
@@ -314,34 +314,34 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 | 9 | `worktree: block` | **最後**に書く（書くと本体の checkout では commit できなくなる。書く Bash と commit は同じ Bash 呼び出しで打つ） |
 | 10 | 2.x の uninstall | このリポの 2.x の行の `projectPath` ごとに `claude plugin uninstall hirai-lite-v2@hirai-lite --scope <範囲> --keep-data`（サブディレクトリの行も 1 本ずつ）。別のリポの行には触れない。消えた場所の行は対象外（掃除は任意） |
 | 11 | `.gitignore` | [.gitignore に足す行](#gitignore-に足す行)がすべてあり、追跡されていない（残っていれば手順 8 の commit の前に済ませる） |
-| 12 | Orca を実際に使えるか（v4.5.2） | `scripts/orca-onboard.sh`（読むだけ）。下の「Orca を実際に使えるかの確かめ」 |
-| 13 | 見張り（v4.5.2） | `scripts/plugin-check-sync.sh`。下の「プラグインが入っていない人への見張り」 |
+| 12 | Orca を実際に使えるか（v4.5.3） | `scripts/orca-onboard.sh`（読むだけ）。下の「Orca を実際に使えるかの確かめ」 |
+| 13 | 見張り（v4.5.3） | `scripts/plugin-check-sync.sh`。下の「プラグインが入っていない人への見張り」 |
 
 導入に残りがあるリポでは、画面下の 2 行目に `導入 残り 2: 自動化・階層表示 → /tkm-harness:onboard` が出ます（控えを読むだけで gh は呼びません。残りが無ければ出ません。`HC_STATUSLINE_NOTICE=off` で止まります）。控えは `hirai-task ready`（24 時間に 1 回まで）・`setup --apply`・`onboarding` が書きます。**4.4.0 までに導入して階層表示を On にしているリポも、機械ごとに 1 回 `hirai-task onboarding --confirm hierarchy` を打つまで「階層表示」が残ります**（階層表示は API で読めないため）。
 
-#### あとから入る人・版・block のリポ（v4.5.2）
+#### あとから入る人・版・block のリポ（v4.5.3）
 
 `scripts/onboard-state.sh`（読むだけ）が手順 0 で次を出します。
 
-- **版**: このリポに効く行の版と、入手先の手元の版を比べます。古ければ `版 古い 4.4.0 → 4.5.1` と更新の打ち方を出し、項目 1 は残りになります。画面下の「更新あり」も、通信の控え（24 時間は取り直さない）に加えて入手先の手元の版を見ます（4.5.2 以降を入れている行で効きます）
+- **版**: このリポに効く行の版と、入手先の手元の版を比べます。古ければ `版 古い 4.4.0 → 4.5.1` と更新の打ち方を出し、項目 1 は残りになります。画面下の「更新あり」も、通信の控え（24 時間は取り直さない）に加えて入手先の手元の版を見ます（4.5.3 以降を入れている行で効きます）
 - **導入済みのリポ**（git の `.claude/settings.json` に `enabledPlugins` の tkm-harness・`TKM_HARNESS_TASKS`・`TKM_HARNESS_PROJECT`）: 「導入を受け持つ人か」を 1 回聞きます。受け持たない人には書き込みと commit を提案しません
 - **`worktree: block`** のリポで Orca の作業ツリーでない会話: リポのファイルを書き換える手順を始めません。このリポは全員が Orca の作業ツリーで作業します（人ごとに止めを外す道はありません）。Orca が無ければ、入れて `orca worktree create --name <名前>` で作ります
 - **写し**: 「無い」と「違う」を分けます。tkm の写しでないもの（自分で作った `~/.claude/statusline.sh` など）は、判定にも `/update` の入れ替えにも入れません
 
 プラグインが無い・壊れている機械では、リポの `statusline.sh` の 2 行目が入れる 2 行に替わります（配布元の名前は見張りの写しから取り、無ければ `<配布元>`）。
 
-#### 版を上げたあとの手元の控え（v4.5.2）
+#### 版を上げたあとの手元の控え（v4.5.3）
 
 | 手元に残るもの | 版を上げたあと |
 |---|---|
-| 進みの表の控え（`<git の共通 dir>/hirai-task/`） | 同じ Project なら設定の違い（番号の有無）を問わず読む。読めない形は理由を言い、次の割り振り・着手・完了で取り直す（同じ指定では 1 時間に 1 回まで） |
+| 進みの表の控え（`<git の共通 dir>/hirai-task/`） | 同じ Project なら設定の違い（番号の有無）を問わず読む。読めない形は、コーディネーターの会話の始まりが背景で取り直す（`hirai-task load-repair`。同じ指定では 1 時間に 1 回まで） |
 | 割り振り・順番・役割・前回の表の控え | そのまま読む（役割の控えは期限で取り直す） |
 | 自動化・階層表示の控え | 読めなければ「まだ調べていない」として取り直す（階層表示は機械ごとに `--confirm hierarchy`） |
 | 画面下の「更新あり」の印 | 次の会話の始まりに作り直すか消す |
 | `.claude/` の写し（`statusline.sh`・`tasks-path.sh`・`context-usage.sh`・見張り） | 自動では替わらない。違えば会話の始まりに 1 行（`/tkm-harness:update`） |
 | `.claude/mode.yml` だけにある設定 | 会話の始まりに移し方の 1 行（今までどおり） |
 
-#### Orca を実際に使えるかの確かめ（項目 12、v4.5.2）
+#### Orca を実際に使えるかの確かめ（項目 12、v4.5.3）
 
 `notify: orca` か `worktree: warn`・`block` のリポだけが対象です（ほかは「対象外」）。何も書かず、作らず、消しません。
 
@@ -353,7 +353,7 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 
 手で打つ確かめは `bash <プラグイン>/scripts/orca-onboard.sh`、道具の自己検査は `--selftest` です。
 
-#### プラグインが入っていない人への見張り（項目 13、v4.5.2）
+#### プラグインが入っていない人への見張り（項目 13、v4.5.3）
 
 プラグインは、リポの設定に「有効」と書いて commit しても各自の機械には入りません。入っていなくても画面に何も出ず、`/tkm-harness:onboard` も打てません。そこで、**リポの側**に小さい script を置きます。`/tkm-harness:onboard`（と `init`・`update`）が、承認を取ってから `.claude/hooks/tkm-harness-check.sh` を写し、`.claude/settings.json` の SessionStart に登録します。commit して既定の branch に入れると、ほかの人に届きます。
 

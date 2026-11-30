@@ -180,6 +180,28 @@ done
 printf '#!/usr/bin/env bash\n# 台帳 (タスク一覧) のパス解決\n' > "$T/old.sh"
 bash -c '. "$1/scripts/update-check.sh"; harness_is_owned_copy "$2" tasks-path.sh' _ "$ROOT" "$T/old.sh" || bad "[old-copy] 最初の版の tasks-path を読まない"
 
+# --- 控えを読めないとき: 会話の始まりが背景で load-repair を打つ（読めるとき・担当の会話では打たない） ---
+FP="$T/fakeplug"; mkdir -p "$FP/bin"; cp -R "$ROOT/hooks" "$ROOT/scripts" "$ROOT/templates" "$FP/"; cp "$ROOT/VERSION" "$FP/"
+cat > "$FP/bin/hirai-task" <<'FAKE'
+#!/usr/bin/env bash
+echo "$@" >> "$FAKE_LOG"
+case "$1" in
+  is-coordinator) exit "${FAKE_COORD:-0}" ;;
+  load) exit "${FAKE_LOAD_RC:-3}" ;;
+  load-repair) sleep 3; echo done >> "$FAKE_LOG" ;;
+esac
+exit 0
+FAKE
+chmod +x "$FP/bin/hirai-task"
+LR="$T/LR"; git init -q "$LR"; mkdir -p "$LR/.claude"; printf '{"env":{"TKM_HARNESS_TASKS":"github-project"}}\n' > "$LR/.claude/settings.json"
+lr() { : > "$T/lr.log"; env HOME="$H" PATH="$BASE" CLAUDE_PLUGIN_ROOT="$FP" CLAUDE_PROJECT_DIR="$LR" TMPDIR="$T/tmp" HARNESS_UPDATE_CHECK=off FAKE_LOG="$T/lr.log" "$@" bash "$FP/hooks/session-start.sh" 2>&1 </dev/null; }
+called() { local i; for i in 1 2 3 4 5 6 7 8 9 10; do grep -qx load-repair "$T/lr.log" && return 0; sleep 0.2; done; return 1; }
+s0="$(date +%s)"; o="$(lr X=1)"; e=$(( $(date +%s) - s0 ))
+has "$o" '背景で取り直しています' repair-line; called || bad "[repair-call] load-repair を打たない: $(tr '\n' '|' < "$T/lr.log")"
+[ "$e" -le 2 ] || bad "[repair-wait] 会話の始まりが取り直しを ${e} 秒待った"
+lr FAKE_LOAD_RC=0 >/dev/null; sleep 0.5; ! grep -qx load-repair "$T/lr.log" || bad "[repair-readable] 控えが読めるのに取り直す"
+lr FAKE_COORD=1 >/dev/null; sleep 0.5; ! grep -qx load-repair "$T/lr.log" || bad "[repair-worker] 担当の会話で取り直す"
+
 # --- 手順書と README ---
 on="$ROOT/commands/onboard.md"
 for w in 'onboard-state.sh' '導入を受け持つ人' '持ち主の作業（あなたは書かない）' '本体の checkout では始めない' \
