@@ -49,26 +49,6 @@ outer_ignored() {
   return 1
 }
 
-# in_orca_wt <top> -> rc 0 なら Orca の worktree の会話（hooks/worktree-guard.sh の in_orca_wt と同じ判定。直すときは両方）
-in_orca_wt() {
-  local top="$1" gd gc wc idpath
-  [ -n "${ORCA_WORKTREE_ID:-}" ] || return 1
-  gd="$(git -C "$top" rev-parse --path-format=absolute --git-dir 2>/dev/null)" || return 1
-  gc="$(git -C "$top" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-  [ -n "$gd" ] && [ -n "$gc" ] && [ "$gd" != "$gc" ] || return 1
-  idpath="${ORCA_WORKTREE_ID##*::}"
-  case "$idpath" in
-    /*)
-      [ -d "$idpath" ] || return 1
-      wc="$(git -C "$idpath" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" || return 1
-      [ -n "$wc" ] && [ "$wc" -ef "$gc" ] || return 1
-      [ "$top" -ef "$idpath" ] && return 0
-      case "$top" in */.claude/worktrees/*) return 0 ;; esac
-      return 1 ;;
-  esac
-  return 0
-}
-
 # yml_val <file> <キー> -> 値（引用符と行末のコメントを外す）。無ければ空。
 yml_val() {
   [ -f "$1" ] || return 0
@@ -87,6 +67,8 @@ yml_get() {
 # 値は scripts/tasks-path.sh の harness_worktree・harness_notify（HC_* > TKM_HARNESS_* > settings の file > mode.yml > off）。
 # 道具が無いとき（古い複製）だけ従来の mode.yml 読みに落ちる。
 here="$(CDPATH= builtin cd -- "$(dirname "${BASH_SOURCE[0]}")" >/dev/null 2>&1 && builtin pwd -P)"
+# in_orca_wt は guard と同じ 1 本。読めなければ guard は止めないので、そう言う（下の case）
+[ -f "$here/orca-worktree.sh" ] && . "$here/orca-worktree.sh" 2>/dev/null
 if [ -f "$here/tasks-path.sh" ] && . "$here/tasks-path.sh" 2>/dev/null && command -v harness_worktree >/dev/null 2>&1; then
   wt="$(harness_worktree "$root")"
   notify="$(harness_notify "$root")"
@@ -97,17 +79,19 @@ fi
 
 case "$wt" in
   warn|block)
-    if ! in_orca_wt "$root"; then
+    if ! command -v in_orca_wt >/dev/null 2>&1; then
+      echo "[harness] worktree: ${wt} ですが、判定の道具（scripts/orca-worktree.sh）が読めないので止まりません（プラグインを入れ直してください）"
+    elif ! in_orca_wt "$root"; then
       if [ "$wt" = "block" ] && { [ "$in_repo" -eq 0 ] || { [ "$in_repo" -eq 1 ] && outer_ignored "$root"; }; }; then
         :   # guard は止めない場所（HOME の git・外側の .tmp/ の下）。言わない（条 9）
       elif [ "$wt" = "block" ]; then
         if command -v jq >/dev/null 2>&1 || command -v python3 >/dev/null 2>&1; then
-          echo "[harness] worktree: block — Orca の worktree ではないため、Edit・Write・NotebookEdit での git に入るファイルの編集と git commit は止まります（MCP の書き込みの道具は止めません）。orca worktree create --name <名前> で worktree を作って作業してください"
+          echo "[harness] worktree: block — Orca の worktree ではないため、Edit・Write・NotebookEdit での git に入るファイルの編集と git commit は止まります（MCP の書き込みの道具は止めません）。orca worktree create --name <名前> で worktree を作って作業してください。$(orca_howto)"
         else
           echo "[harness] worktree: block ですが、jq も python3 も無いので止まりません。Orca の worktree ではないため、並行の会話と作業ツリーが重なる恐れがあります（jq か python3 を入れると止まります）"
         fi
       else
-        echo "[harness] worktree: warn — Orca の worktree ではありません。並行の会話と作業ツリーが重なる恐れがあります（orca worktree create --name <名前>）"
+        echo "[harness] worktree: warn — Orca の worktree ではありません。並行の会話と作業ツリーが重なる恐れがあります（orca worktree create --name <名前>）。$(orca_howto)"
       fi
     fi
     ;;

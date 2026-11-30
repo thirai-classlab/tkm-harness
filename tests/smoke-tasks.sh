@@ -580,6 +580,7 @@ case "$1" in
       fail) printf '%s\n' '全体 40% (2/5)' '| a | 60% |'; echo 'エラー' >&2; exit 1 ;;
       empty) : ;;
       unchanged) exit 3 ;;
+      nocache) echo '進みの表の控えを読めない: 控えが古い形か壊れている（版が違う（1））' >&2; exit 3 ;;
       sleep) exec python3 -c 'import time; time.sleep(15); print("全体 40% (2/5)"); print("| a | 60% |")' ;;
       big) python3 -c 'print("あ" * 12000)' ;;
     esac ;;
@@ -649,6 +650,14 @@ assert "| a | 60% |" in d["systemMessage"] and "| a | 60% |" in h["additionalCon
   done
   run13 "$s" 1 ok "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ] && ! grep -q '^load' "$s/log"; } || bad="$bad 担当の会話（is-coordinator=1）で出たか load を呼んだ;"
   run13 "$s" 3 ok "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad 判定できない（3）で出た;"
+  # 控えが読めないときは黙らない（版を上げた直後に表が出なくなる道を残さない）
+  run13 "$s" 0 nocache "orca orchestration worker-start --spec x"
+  { [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c '
+import json,sys
+d=json.load(sys.stdin)
+for v in (d["systemMessage"], d["hookSpecificOutput"]["additionalContext"]):
+    assert "進みの表の控えを読めない" in v and "版が違う" in v and "hirai-task load" in v, v
+' 2>/dev/null; } || bad="$bad 控えが読めないのに黙るか理由が出ない($out);"
   run13 "$s" 0 unchanged "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad 段・担当・順番が動いていない（load が exit 3）のに出たか exit が 0 でない;"
   for c in fail empty; do run13 "$s" 0 "$c" "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad load が $c なのに出たか exit が 0 でない;"; done
   t0="$(python3 -c 'import time;print(time.time())')"
@@ -675,7 +684,7 @@ case_13() {
   [ -z "$bad" ] || { fail 13 "進みの表の hook" "$bad"; return; }
   # 壊した写し 10 個（10 は --changed を外す）: gh pr merge の判定を外す・systemMessage を出さない・is-coordinator を見ない・表を切らない・時間切れで切らない・exit の検査を外す・heredoc の本文を除かない・制御の語を飛ばさない・bash -c の文を見ない
   local k="$ROOT/scripts/hirai_hook_kind.py" src
-  for v in 1 2 3 4 5 6 7 8 9 10; do
+  for v in 1 2 3 4 5 6 7 8 9 10 11; do
     d="$(mk)"; mk13 "$d" "$h"; src="$h"; dst="$d/hooks/coordinator-load.sh"
     case "$v" in
       1) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/return rest\[:2\] == \["pr", "merge"\]/return False/' "$src" > "$dst" ;;
@@ -688,6 +697,7 @@ case_13() {
       8) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/^CTRL = .*$/CTRL = ()/' "$src" > "$dst" ;;
       9) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/return starts(r\[1\], depth + 1)/return False/' "$src" > "$dst" ;;
       10) sed 's/"load", "--cached", "--changed"/"load", "--cached"/' "$src" > "$dst" ;;
+      11) sed 's/if r.returncode == 3 and unreadable:/if False:/' "$src" > "$dst" ;;
     esac
     cmp -s "$src" "$dst" && { fail 13 "壊した写し $v を作れた" "sed が当たらず元と同じ"; return; }
     [ -n "$(check13 "$d")" ] || { fail 13 "壊した写し $v で検査が FAIL する" "壊したのに通った"; return; }

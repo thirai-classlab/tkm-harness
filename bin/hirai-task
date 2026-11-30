@@ -5584,6 +5584,50 @@ def _board_key() -> str:
     return f'{REPO}#{PROJECT_NUMBER_OVERRIDE or "auto"}'
 
 
+def _state_beside_board(name: str) -> str:
+    return os.path.join(os.path.dirname(BOARD_CACHE), name)
+
+
+def _auto_project() -> str:
+    """番号の設定が無いときに自動で見つけた Project の番号（分からなければ空）。自動で取った回が控える。
+    前の版が作った鍵 `<repo>#auto` の板の控えは、中の番号がその答え。"""
+    known = _load_shared_json(_state_beside_board('load-auto-project.json')).get(REPO)
+    if isinstance(known, int):
+        return str(known)
+    snap, _problem = _read_board_json(BOARD_CACHE) if os.path.isfile(BOARD_CACHE) else (None, '')
+    if snap is not None and snap['key'] == f'{REPO}#auto' and snap['project']:
+        return str(snap['project'])
+    return ''
+
+
+def _same_key(cached) -> bool:
+    """控えの鍵（<repo>#<Project の番号か auto>）が今の指定と同じ Project を指すか。控えは作業ツリーの全部で共有するので、
+    番号の設定が有る側と無い側が混ざっても、同じ Project なら互いの控えを「無い」にしない。別の Project の控えは使わない。"""
+    if not isinstance(cached, str):
+        return False
+    repo, _, number = cached.rpartition('#')
+    mine = PROJECT_NUMBER_OVERRIDE or 'auto'
+    if repo != REPO:
+        return False
+    if number == mine:
+        return True
+    if mine == 'auto':  # 番号つきの控えは、自動で見つかる番号と分かるときだけ
+        return number == _auto_project()
+    return number == 'auto' and _auto_project() in ('', mine)
+
+
+def _board_mismatch(snap: dict) -> str:
+    """形の正しい板の控えが、今のリポと Project のものか。違えば理由、良ければ空文字。"""
+    mine = PROJECT_NUMBER_OVERRIDE
+    if mine and snap['key'] == f'{REPO}#auto' and snap['project']:
+        same = str(snap['project']) == mine  # 中の番号が分かる控えは、それで決める
+    else:
+        same = _same_key(snap['key']) and not (mine and snap['project'] and str(snap['project']) != mine)
+    if snap['repo'] != REPO or not same:
+        return f"別のリポか Project の控え（{snap['key']}・#{snap['project']}）"
+    return ''
+
+
 def _repo_of(item: dict) -> str:
     """行の URL から owner/repo を取る（読めなければ空文字）。"""
     match = _ISSUE_URL_RE.match(item.get('url') or '')
@@ -5601,6 +5645,9 @@ def fetch_board_snapshot() -> dict:
     """板を 1 回取る（読むだけ）。open の issue と全 wave の blocked by、wave とカードが要る行の本文を引く。
     blocked by が打ち切られていたら「0 件」と描かずに exit 1（gh の失敗・errors は graphql が exit 1）。"""
     project_number = discover_project_number()
+    if not PROJECT_NUMBER_OVERRIDE:
+        path = _state_beside_board('load-auto-project.json')
+        _safe_write(path, json.dumps({**_load_shared_json(path), REPO: project_number}))
     items = fetch_all_items(project_number)
     issues = [i for i in items if i.get('type') == 'Issue' and i.get('number') is not None and _same_repo(i, REPO)]
     waves = [i['number'] for i in issues if i.get('kind') == WAVE_KIND]
@@ -5659,7 +5706,7 @@ def _usable_board_cache() -> dict | None:
     if not os.path.isfile(BOARD_CACHE):
         return None
     snap, _problem = _read_board_json(BOARD_CACHE)
-    if snap is None or snap['key'] != _board_key() or snap['repo'] != REPO:
+    if snap is None or snap['key'] != _board_key() or snap['repo'] != REPO:  # 取り直せる道は指定が変われば取り直す
         return None
     age = time.time() - snap['fetched_epoch']
     return snap if 0 <= age < BOARD_CACHE_SECONDS else None
@@ -5864,6 +5911,7 @@ def cmd_board(opts: dict) -> int:
 LOAD_PR_CACHE = os.path.join(_shared_state_dir(), 'gh-load-prs.json')
 LOAD_STATE = os.path.join(_shared_state_dir(), 'load-last.json')  # コーディネーターに前回出した段・担当・順番（--changed が比べる）
 LOAD_ASSIGN = os.path.join(_shared_state_dir(), 'load-assign.json')  # 自分の作業のセッションの割り振り（名前・順番）
+LOAD_REFETCH_RETRY_SECONDS = 60 * 60  # 控えの自動の取り直しに失敗したあと、繰り返さない間
 LOAD_OVERLAY = os.path.join(_shared_state_dir(), 'load-overlay.json')  # start・done の変更（板の控えが新しくなるまで重ねる）
 LOAD_PR_LIMIT = 50
 LOAD_OWNER_MAX = 40
@@ -6086,7 +6134,7 @@ def _valid_pr_row(row) -> bool:
 
 def _cached_load_prs() -> dict | None:
     data = _load_shared_json(LOAD_PR_CACHE)
-    if data.get('key') != _board_key() or data.get('repo') != REPO or not isinstance(data.get('fetched_epoch'), (int, float)) \
+    if not _same_key(data.get('key')) or data.get('repo') != REPO or not isinstance(data.get('fetched_epoch'), (int, float)) \
             or not isinstance(data.get('open'), list) or not isinstance(data.get('merged'), list) \
             or not all(_valid_pr_row(r) for r in data['open'] + data['merged']):
         return None
@@ -6190,12 +6238,40 @@ def _assignee_candidates(issues: list[dict], assign: dict) -> list[int]:
             and i.get('status') in (IN_PROGRESS_STATUS, REVIEW_STATUS) and i['number'] not in assign]
 
 
-def _any_board_cache() -> dict | None:
-    """控えを、古さを問わずに読む（形・リポ・Project の指定が違えば None）。"""
+def _read_any_board_cache() -> tuple[dict | None, str]:
+    """控えを、古さを問わずに読む。読めなければ (None, 理由)。"""
     if not os.path.isfile(BOARD_CACHE):
+        return None, '控えが無い'
+    snap, problem = _read_board_json(BOARD_CACHE)
+    if snap is None:
+        return None, f'控えが古い形か壊れている（{problem}）'
+    mismatch = _board_mismatch(snap)
+    return (None, mismatch) if mismatch else (snap, '')
+
+
+def _any_board_cache() -> dict | None:
+    return _read_any_board_cache()[0]
+
+
+def _refetch_board_once(reason: str) -> dict | None:
+    """控えを読めないとき（版を上げた直後など）の自動の取り直し。同じ指定（鍵）では LOAD_REFETCH_RETRY_SECONDS に 1 回まで
+    （成功・失敗を問わない。設定の違う作業ツリーが共有の控えを取り合っても繰り返さない）。印を書けないときは取り直さない。
+    失敗しても呼び元（書いた操作）の結果は変えない。"""
+    marker = _state_beside_board('load-refetch.json')
+    tried = _load_shared_json(marker)
+    at = tried.get(_board_key())
+    if isinstance(at, (int, float)) and 0 <= time.time() - at < LOAD_REFETCH_RETRY_SECONDS:
+        print(f'（進みの表: {reason}。取り直しは 1 時間に 1 回までなので今は取り直さない。`hirai-task load` で出す）')
         return None
-    snap, _problem = _read_board_json(BOARD_CACHE)
-    return snap if snap is not None and snap['key'] == _board_key() and snap['repo'] == REPO else None
+    try:
+        _write_atomic(marker, json.dumps({**tried, _board_key(): time.time()}))
+        snap = fetch_board_snapshot()
+        _write_atomic(BOARD_CACHE, json.dumps(snap, ensure_ascii=False))
+    except (Exception, SystemExit) as exc:  # 表が出せないことで操作の結果を変えない
+        print(f'（進みの表: {reason}。取り直しに失敗した（{type(exc).__name__}: {exc}）。`hirai-task load` で出す）')
+        return None
+    print(f'（進みの表: {reason}ので、GitHub から取り直した）')
+    return snap
 
 
 def _overlay_entries() -> list[dict]:
@@ -6209,7 +6285,7 @@ def _record_overlay(number: int, status: str, state: str | None = None) -> None:
     """start・done が書いた変更を残す（板の控えがこの時刻より新しくなるまで、表に重ねる）。"""
     now = time.time()
     entries = [e for e in _overlay_entries()
-               if now - e['at'] < LOAD_OVERLAY_SECONDS and not (e.get('number') == number and e.get('key') == _board_key())]
+               if now - e['at'] < LOAD_OVERLAY_SECONDS and not (e.get('number') == number and _same_key(e.get('key')))]
     entries.append({'number': number, 'status': status, 'state': state, 'at': now, 'key': _board_key()})
     _safe_write(LOAD_OVERLAY, json.dumps({'entries': entries}, ensure_ascii=False))
 
@@ -6217,7 +6293,7 @@ def _record_overlay(number: int, status: str, state: str | None = None) -> None:
 def _apply_overlay(view: dict, fetched_epoch: float) -> None:
     """板の控えより新しい start・done の変更を、view の issue に重ねる。"""
     table = {e['number']: e for e in _overlay_entries()
-             if e.get('key') == _board_key() and e['at'] > fetched_epoch - LOAD_FETCH_SECONDS}
+             if _same_key(e.get('key')) and e['at'] > fetched_epoch - LOAD_FETCH_SECONDS}
     for i in view['issues']:
         e = table.get(i.get('number'))
         if e:
@@ -6262,9 +6338,10 @@ def load_model(opts: dict) -> dict:
     """表の材料を組む。--cached は、板と PR の控えだけ（gh を叩かない・古さを問わない）。"""
     load = _load_module()
     if opts['cached']:
-        snap, prs = _any_board_cache(), _cached_load_prs()
+        snap, reason = _read_any_board_cache()
+        prs = _cached_load_prs()
         if snap is None or prs is None:
-            raise GhError('控えが無い', LOAD_EXIT_UNCHANGED)
+            raise GhError(reason or 'PR の控えが無いか読めない', LOAD_EXIT_UNCHANGED)
         return _model_of(load, snap, 'cached', prs=prs, network=False)
     snap, how = _board_snapshot_with_assignees({'from': None, 'refresh': opts['refresh'], 'publish': None})
     return _model_of(load, snap, how, prs=None, network=True)
@@ -6282,7 +6359,7 @@ def _save_load_state(model: dict) -> None:
 
 def _previous_load() -> dict | None:
     data = _load_shared_json(_load_state_path())
-    return data if data.get('key') == _board_key() else None
+    return data if _same_key(data.get('key')) else None
 
 
 def parse_load_args(tail: list[str]) -> dict:
@@ -6316,7 +6393,8 @@ def cmd_load(opts: dict) -> int:
         model = load_model(opts)
     except GhError as exc:
         if opts['cached'] and exc.code == LOAD_EXIT_UNCHANGED:
-            return LOAD_EXIT_UNCHANGED  # 控えだけで読めない（何も出さない）
+            print(f'進みの表の控えを読めない: {exc}', file=sys.stderr)  # 標準出力は空のまま。hook が理由を拾う
+            return LOAD_EXIT_UNCHANGED
         raise
     if opts['changed'] and not load.changed(model, _previous_load()):
         return LOAD_EXIT_UNCHANGED
@@ -6463,7 +6541,7 @@ def print_load_after(items: list[dict] | None = None) -> None:
         return
     try:
         with _PostStep():
-            snap = _any_board_cache()
+            snap, reason = _read_any_board_cache()
             if items is not None:
                 now = time.time()
                 base = snap or {'version': _BOARD_CACHE_VERSION, 'key': _board_key(), 'repo': REPO, 'project': 0,
@@ -6471,8 +6549,9 @@ def print_load_after(items: list[dict] | None = None) -> None:
                 snap = {**base, 'items': items, 'fetched_epoch': now,
                         'fetched_at': datetime.datetime.fromtimestamp(now).astimezone().strftime('%Y-%m-%d %H:%M:%S %z')}
             if snap is None:
-                print('（進みの表: 控えが無い。`hirai-task load` で出す）')
-                return
+                snap = _refetch_board_once(reason)
+                if snap is None:
+                    return
             load = _load_module()
             model = _model_of(load, snap, 'cached', prs=None, network=True)
             print()

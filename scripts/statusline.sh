@@ -129,6 +129,7 @@ esac
 todo="—"
 todo_label="やること"
 tasks_form="ledger"
+plugin_missing=0
 if command -v harness_tasks_form >/dev/null 2>&1; then
   tasks_form="$(harness_tasks_form "$root" 2>/dev/null || echo ledger)"
 fi
@@ -147,7 +148,8 @@ if [ "$tasks_form" = "github-project" ]; then
     todo_ghp="$(HIRAI_TASK_ROOT="$root" "$pm_task" line 2>/dev/null || true)"
     [ -n "$todo_ghp" ] && todo="$todo_ghp"
   else
-    todo="hirai-task が見つからない（プラグインが壊れている）"
+    todo="tkm-harness が入っていない（か壊れている）"
+    plugin_missing=1
   fi
 elif command -v harness_tasks_file >/dev/null 2>&1; then
   list="$(harness_tasks_file "$opened" 2>/dev/null || true)"
@@ -188,6 +190,14 @@ line1="${line1}${SEP}$(lbl "$todo_label") ${DIM}${todo}${R}"
 line2="${LNK}設定を確認・変更 → /tkm-harness:config${R}"
 [ -n "$notice" ] && line2="${line2}    ${YEL}${notice}${R}"
 [ -n "$onboard" ] && line2="${line2}    ${YEL}${onboard}${R}"
+
+# プラグインが無いと /tkm-harness: のコマンドは打てないので、2 行目は入れる 2 行に替える。配布元の名前はここに書かず、
+# リポに置いた見張り (.claude/hooks/tkm-harness-check.sh) の値を使う (使える字の形だけ。無ければ <配布元>)
+if [ "$plugin_missing" -eq 1 ]; then
+  src="$(sed -n "s/^SOURCE='\([A-Za-z0-9._/:-]*\)'$/\1/p" "$root/.claude/hooks/tkm-harness-check.sh" 2>/dev/null | head -1)"
+  line2="${YEL}本体の checkout で打つ: claude plugin marketplace add ${src:-<配布元>}${R}
+${YEL}claude plugin install tkm-harness@tkm-harness --scope project（打ったら開き直す）${R}"
+fi
 
 printf '%s\n%s\n' "$line1" "$line2"
 exit 0

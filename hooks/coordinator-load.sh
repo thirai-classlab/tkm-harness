@@ -7,6 +7,7 @@
 #     動いていなければ（load が exit 3）1 バイトも出さない。assign・start・done が自分の出力に表を出したあと（前回の控えを書き換えている）も
 #     同じ表を重ねない。会話の始まり（session-start.sh）と手で打つ `hirai-task load` は、動いたかを問わず全部出す。
 #  2. `orca orchestration check` で担当からの知らせを受けたとき: 「hirai-task load --changed を打つ」の 1 行を additionalContext に足す。
+# 控えを読めないとき（exit 3 と理由の 1 行）だけは、理由を 1 行出す。
 # 止めない: 操作の可否を変えず、常に exit 0。対象外・load の失敗・空・時間切れ（8 秒）は 1 バイトも出さない（_meta.md 条 5 の context を注ぐだけの hook）。
 # GitHub を叩かない: 表は控え（--cached）から。各欄は 10,000 字の内に収め、超えたら末尾を切って「（続きは hirai-task load）」の 1 行にする。
 # コーディネーターか（親がいない会話か・tasks が github-project か）の判定は `hirai-task is-coordinator` が持つ。担当の会話・判定できない会話・台帳のリポでは出ない。
@@ -47,6 +48,11 @@ try:
 except Exception:
     sys.exit(0)
 table = r.stdout.strip()
+unreadable = next((x for x in r.stderr.splitlines() if x.startswith("進みの表の控えを読めない")), "")
+if r.returncode == 3 and unreadable:  # 版を上げた直後などに黙らない
+    line = unreadable + "。`hirai-task load` で出します（次の assign・start・done でも自動で取り直します。1 時間に 1 回まで）"
+    emit(cut(line), cut(line))
+    sys.exit(0)
 if r.returncode != 0 or not table:
     sys.exit(0)
 try:  # 作業中の詳細だけを出し、頭に全体の 1 行だけ添える（サマリーは会話の最初と手で打つ load で出る）

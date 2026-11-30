@@ -118,6 +118,22 @@ if [ -f "$plugin_root/scripts/update-check.sh" ]; then
   fi
 fi
 
+# --- 写しがこのプラグインと違うとき: 版を上げても写しは自動では替わらないので 1 行で言う (比べるだけ。HARNESS_UPDATE_CHECK=off で止まる) ---
+stale_line=""
+if command -v harness_is_owned_copy >/dev/null 2>&1 && [ "${HARNESS_UPDATE_CHECK:-on}" != "off" ] && [ "$root" != "$plugin_root" ]; then
+  stale=""
+  for n in statusline.sh tasks-path.sh context-usage.sh; do
+    c="$root/.claude/$n"
+    [ -f "$c" ] && [ -f "$plugin_root/scripts/$n" ] && harness_is_owned_copy "$c" "$n" && ! cmp -s "$plugin_root/scripts/$n" "$c" \
+      && stale="${stale:+${stale}・}.claude/$n"
+  done
+  if [ -f "$root/.claude/hooks/tkm-harness-check.sh" ] && [ -f "$plugin_root/scripts/plugin-check-sync.sh" ] \
+    && (CDPATH= builtin cd -- "$root" >/dev/null 2>&1 && bash "$plugin_root/scripts/plugin-check-sync.sh" --check 2>/dev/null) | grep -q '写しが古い'; then
+    stale="${stale:+${stale}・}.claude/hooks/tkm-harness-check.sh"
+  fi
+  [ -z "$stale" ] || stale_line="[harness] 写しがこのプラグインと違います: ${stale}（手元のプラグインが古ければ先に更新する。そのあと /tkm-harness:update・見張りは /tkm-harness:onboard）"
+fi
+
 # --- 直近 state (導入先リポジトリ側) ---
 state=""
 # 控えの dir は /state save・resume と同じ harness_state_dir (渡された dir → harness_root の順で在る方)。docs/state は古い置き場。
@@ -145,6 +161,12 @@ if command -v harness_setting_from_yml_only >/dev/null 2>&1 && [ -n "$(harness_s
   migrate_line="[harness] mode.yml にだけある設定（$(harness_setting_from_yml_only "$root" 2>/dev/null | sed 's/ /・/g')）は settings の env（TKM_HARNESS_MODE など）へ移せます。mode は .claude/settings.local.json・ほかは .claude/settings.json（/tkm-harness:update）"
 fi
 settings_line="tkm-harness ${plugin_version:+v${plugin_version}・}tasks: ${tasks_form}・worktree: ${cfg_worktree:-off}・notify: ${cfg_notify:-off}"
+# Orca を使う設定のリポだけ、CLI が在るかを足す。hook は時間が短いので command -v だけ（一覧は引かない）
+case "${cfg_notify:-off}:${cfg_worktree:-off}" in
+  orca:*|*:warn|*:block)
+    if command -v orca >/dev/null 2>&1; then settings_line="${settings_line}・Orca: 使える"
+    else settings_line="${settings_line}・Orca: 見つからない（orca の CLI が無い。/tkm-harness:onboard）"; fi ;;
+esac
 
 emit_session_lines() {
 # 5 行以内を守るため、効いている設定は進め方の行の後ろに足す (行を増やさない)
@@ -159,6 +181,9 @@ fi
 extra_line="$update_line"
 if [ -n "$sync_line" ]; then
   if [ -n "$extra_line" ]; then extra_line="${extra_line} ／ ${sync_line#\[harness\] }"; else extra_line="$sync_line"; fi
+fi
+if [ -n "$stale_line" ]; then
+  if [ -n "$extra_line" ]; then extra_line="${extra_line} ／ ${stale_line#\[harness\] }"; else extra_line="$stale_line"; fi
 fi
 # 移行の案内もここへ足す (開始時の表示は 5 行以内)
 if [ -n "$migrate_line" ]; then
@@ -214,7 +239,7 @@ session_load_context() {
   out="$(HIRAI_TASK_ROOT="$lroot" run_limited "$LOAD_LIMIT_SEC" "$task" load --cached --summary)" || rc=$?
   case "$rc" in
     0) printf '%s\n%s\n' "[harness] 進みの表のサマリー（\`hirai-task load --cached --summary\`。GitHub は叩いていません。作業中の詳細は \`hirai-task load --detail\`）" "$out" ;;
-    3) printf '%s\n' "[harness] 進みの表の控えがありません（\`hirai-task load\` で作る）" ;;
+    3) printf '%s\n' "[harness] 進みの表の控えがありません（\`hirai-task load\` で作る）。読めない形の控えも同じで、次の assign・start・done で自動で取り直します（1 時間に 1 回まで）" ;;
     124) printf '%s\n' "[harness] 進みの表: ${LOAD_LIMIT_SEC} 秒で出せなかったので入れていません（\`hirai-task load\` で出せる）" ;;
     *) printf '%s\n' "[harness] 進みの表を出せませんでした（\`hirai-task load --cached\` が exit ${rc}。\`hirai-task load\` で出す）" ;;
   esac

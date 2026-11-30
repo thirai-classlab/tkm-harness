@@ -4,6 +4,24 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.5.2
+導入先のリポで、もう 1 人のエンジニアの機械ではハーネスが効いていなかった。前身の `hirai-lite` が動いていて `tkm-harness` は入っておらず、本人は自分で `git worktree` を切って作業していた。だれも気づかなかった。プラグインは「有効」と commit しても各自の機械には入らず、入っていなくても画面に何も出ない。`/tkm-harness:onboard` は「設定がそろっているか」までしか見ていなかった。
+
+- **プラグインが入っていない人への見張り（新しい）**: `templates/plugin-check.sh` を `scripts/plugin-check-sync.sh` が導入先の `.claude/hooks/tkm-harness-check.sh` に写し、`.claude/settings.json` の SessionStart に登録する（承認を取ってから）。入っていない機械でだけ、入れる 1 行と「開き直す」を context に足す。前身（`hirai-lite`・`hirai-lite-v2`）だけの機械では「入れる → 開き直す → 前身を外す」の順を、`worktree: warn`・`block` で Orca の作業ツリーでない会話では `orca worktree create` を足す（判定は `worktree-guard.sh` と同じ関数を写しに埋める）。何も止めない
+- **`/tkm-harness:onboard`**: 項目 12「Orca」（`scripts/orca-onboard.sh`。CLI・一覧・いまの会話・Orca の外で切った作業ツリー・`hirai-notify`。読むだけ）と項目 13「見張り」を足した。前身だけの機械の順を手順 2 に書いた。`init`・`update` にも見張りの段を足した
+- **会話の始まりの 1 行**: `notify: orca` か `worktree: warn`・`block` のリポで `Orca: 使える` ／ `Orca: 見つからない` を足す（打つのは `command -v orca` だけ）
+- **あとから入る人の道（`scripts/onboard-state.sh`、新しい）**: 導入済みのリポでは「導入を受け持つ人か」を 1 回聞き、受け持たない人には持ち主の作業を名前だけ出して、書き込みと commit を提案しない
+- **版の比べ**: このリポの行が入手先の手元の版より古ければ `版 古い` を出し、項目 1 を残りにする。画面下の「更新あり」も入手先の手元の版を見る（4.4.0 の機械で出なかったのは、取得結果を 24 時間使い回し、取得した時点では 4.4.0 が最新だったため）
+- **`worktree: block` のリポ**: Orca の作業ツリーでない会話では、リポを書き換える手順を始めない。拒否の文と開始時の文に「やりかけの変更は先に自分の端末で commit」と、`orca` が打てないときの入れ方を足した（止める条件は変えていない）。全員が Orca の作業ツリーで作業し、人ごとに外す道は作らない
+- **写し**: 「無い」と「違う」を分けた。tkm の写しでない同名の file は判定にも入れ替えにも入れない
+- **画面下**: `hirai-task` が見つからないときは、入れる 2 行を出し、`/tkm-harness:config` を出さない
+- **手順 0 の細かい直し**: `hirai-task` が無ければそこで止まる・素材の場所はこのリポの行を先に使う・`hirai-lite` のほかの場所の行は件数だけ・開き直しの確かめは `claude plugin list` の版・gh の scope の直し方を添える
+- **版を上げたあとに進みの表が出なくなる道を塞いだ**: 実物の控えは 4.4.0・4.5.1 のどちらでも読めた（板の控えの版は 2 のまま）。再現したのは設定の違いで、控えは全部の作業ツリーで共有するのに、鍵が `<repo>#<番号>` と `<repo>#auto`（`TKM_HARNESS_PROJECT` の無い作業ツリー）で違うと「無い」と読み、`load --cached` と hook が何も出さなかった（導入先で実際に起きたときの引き金は未確認）。同じ Project なら読む。読めない控え（古い形・壊れ・別の Project）は理由を言い、割り振り・着手・完了のときに自動で取り直す（同じ指定では 1 時間に 1 回まで・失敗しても操作は止めない）。番号の設定が無い側は、別の Project の控えを使わない。hook は理由を 1 行出す
+- **版を上げても古いまま残る写し**: 開始時に、`.claude/` の写し（`statusline.sh` ほか・見張り）がプラグインと違えば 1 行で言う（書き換えない）
+- **`in_orca_wt`** を `scripts/orca-worktree.sh` の 1 本にした（`worktree-guard.sh` と `orca-context.sh` にあった写しをやめた。判定は変えていない。このファイルが読めないとき guard は止めない）
+- **`hirai-notify --help`** が exit 0 になった（引数なし・知らない引数は今までどおり exit 2）
+- **試験**: `tests/onboard-orca.sh`（偽の `orca`・使い捨ての HOME）を smoke の case 10 に足し、壊した写しで落ちることを確かめる（case・hook・skill の数は増やしていない）
+
 ## 4.5.1
 導入先のリポで、`.claude/state/latest.md`（`/tkm-harness:state save` の引き継ぎメモ）が git の管理に入ったまま、何度も commit に混ざった。4.5.0 の `commands/`・`scripts/`・`templates/` には `.gitignore` を扱う所が 1 つも無かった。
 
