@@ -22,6 +22,14 @@
 - **`hirai-notify --help`** が exit 0 になった（引数なし・知らない引数は今までどおり exit 2）
 - **試験**: `tests/onboard-orca.sh`（偽の `orca`・使い捨ての HOME）を smoke の case 10 に足し、壊した写しで落ちることを確かめる（case・hook・skill の数は増やしていない）
 
+## 4.5.2
+テックリードが「コンテキストへの注入と表示はHookでやるって言ってなかった?」と指摘した。`hirai-task` の `assign`・`start`・`done`・`after-merge` が自分の出力に表を出すときに「前回」の印を進め、直後の hook が「動いていない」と見て何も出していなかった。コマンドの出力は AI にしか見えないので、人の画面には表が出なかった。
+
+- **hook の「前回」を分けた**: hook は `load --cached --changed --detail --hook` を呼び、専用の印（`<git の共通 dir>/hirai-task/load-hook.json`）と比べる。進めるのは hook だけ。コマンドの表の出力と、手で打つ `load --changed` の印（`load-last.json`）は今までどおり
+- **振り出し・完了のあとは必ず出す**: 動いていれば全体の 1 行 + 作業中の詳細、動いていなければ全体の 1 行だけ（控えが無い・load の失敗・時間切れでは出さない）
+- **知らせはコマンドで当てる**: `orca orchestration check` を打てば、出力に message の id が無くても当たる。出力に `"messages":[]` が読めて id が無いときは黙る。動いていれば表も出し、動いていなければ今までの案内の 1 行
+- **試験**: `tests/smoke-tasks.sh` に case 14（本物の `hirai-task` と hook・偽の `gh` と `orca`）を足し、case 7・13 を合わせた
+
 ## 4.5.1
 導入先のリポで、`.claude/state/latest.md`（`/tkm-harness:state save` の引き継ぎメモ）が git の管理に入ったまま、何度も commit に混ざった。4.5.0 の `commands/`・`scripts/`・`templates/` には `.gitignore` を扱う所が 1 つも無かった。
 

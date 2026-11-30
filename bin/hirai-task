@@ -5909,7 +5909,8 @@ def cmd_board(opts: dict) -> int:
 # だれの task かは GitHub の Assignees で持つ（Project に項目は足さない）。自分の作業のセッションの名前と順番は
 # 手元の控え（git の管理ディレクトリの下）で持つ。start・done の変更は、板の控えが追いつくまで重ねる。
 LOAD_PR_CACHE = os.path.join(_shared_state_dir(), 'gh-load-prs.json')
-LOAD_STATE = os.path.join(_shared_state_dir(), 'load-last.json')  # コーディネーターに前回出した段・担当・順番（--changed が比べる）
+LOAD_STATE = os.path.join(_shared_state_dir(), 'load-last.json')  # コーディネーターに前回出した段・担当・順番（手で打つ load --changed が比べる）
+LOAD_HOOK_STATE = os.path.join(_shared_state_dir(), 'load-hook.json')  # hook（load --hook）が前回に出した分。コマンドは進めない
 LOAD_ASSIGN = os.path.join(_shared_state_dir(), 'load-assign.json')  # 自分の作業のセッションの割り振り（名前・順番）
 LOAD_REFETCH_RETRY_SECONDS = 60 * 60  # 控えの自動の取り直しに失敗したあと、繰り返さない間
 LOAD_OVERLAY = os.path.join(_shared_state_dir(), 'load-overlay.json')  # start・done の変更（板の控えが新しくなるまで重ねる）
@@ -6326,23 +6327,26 @@ def load_model(opts: dict) -> dict:
     return _model_of(load, snap, how, prs=None, network=True)
 
 
-def _load_state_path() -> str:
+def _load_state_path(hook: bool = False) -> str:
     """前回の控えの置き場。コーディネーターは共有の 1 本、ほかの会話（本体の checkout の担当でない会話も）は別の名前の 1 本
-    （ほかの会話の load が、コーディネーターの「前回」を食わないように分ける）。"""
+    （ほかの会話の load が、コーディネーターの「前回」を食わないように分ける）。
+    hook（--hook）は別の 1 本: assign などが出した表は人の画面に出ないので、hook の「前回」を進めさせない。"""
+    if hook:
+        return LOAD_HOOK_STATE
     return LOAD_STATE if is_coordinator() else os.path.join(_local_state_dir(), 'load-last-other.json')
 
 
-def _save_load_state(model: dict) -> None:
-    _safe_write(_load_state_path(), json.dumps({'key': _board_key(), 'signature': model['signature']}, ensure_ascii=False))
+def _save_load_state(model: dict, hook: bool = False) -> None:
+    _safe_write(_load_state_path(hook), json.dumps({'key': _board_key(), 'signature': model['signature']}, ensure_ascii=False))
 
 
-def _previous_load() -> dict | None:
-    data = _load_shared_json(_load_state_path())
+def _previous_load(hook: bool = False) -> dict | None:
+    data = _load_shared_json(_load_state_path(hook))
     return data if data.get('key') == _board_key() else None
 
 
 def parse_load_args(tail: list[str]) -> dict:
-    opts = {'json': False, 'changed': False, 'cached': False, 'refresh': False, 'if-coordinator': False, 'summary': False, 'detail': False}
+    opts = {'json': False, 'changed': False, 'cached': False, 'refresh': False, 'if-coordinator': False, 'summary': False, 'detail': False, 'hook': False}
     for arg in tail:
         name = arg[2:] if arg.startswith('--') else ''
         if name not in opts or opts[name]:
@@ -6396,17 +6400,17 @@ def cmd_load(opts: dict) -> int:
         model = load_model(opts)
     except GhError as exc:
         if opts['cached'] and exc.code == LOAD_EXIT_UNCHANGED:
-            print(f'進みの表の控えを読めない: {exc}', file=sys.stderr)  # 標準出力は空のまま。hook が理由を拾う
+            print(f'進みの表の控えを読めない: {exc}', file=sys.stderr)  # 標準出力は空のまま。手で打ったときに理由が分かる
             return LOAD_EXIT_UNCHANGED
         raise
-    if opts['changed'] and not load.changed(model, _previous_load()):
+    if opts['changed'] and not load.changed(model, _previous_load(opts['hook'])):
         return LOAD_EXIT_UNCHANGED
     if opts['json']:
         print(json.dumps(model, ensure_ascii=False, indent=2))
         return 0
     part = 'summary' if opts['summary'] else 'detail' if opts['detail'] else 'both'
     print(load.render(model, _stale_minutes(model, always=opts['cached']), part=part), end='')
-    _save_load_state(model)
+    _save_load_state(model, opts['hook'])
     return 0
 
 
