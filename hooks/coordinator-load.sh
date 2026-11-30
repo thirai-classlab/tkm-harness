@@ -2,11 +2,12 @@
 # PostToolUse(Bash) の hook。コーディネーターの会話にだけ、次の 2 つを足す（どちらか 1 回に JSON は 1 つ。両方に当たれば表のほう）。
 #  1. 振り出し（orca orchestration worker-start・orca worktree set --issue・hirai-task / gh-task.sh の assign・start）か
 #     完了（hirai-task / gh-task.sh の done・after-merge・gh pr merge）のあと
-#     （区切った各部分を語に分け、コマンドの位置の語で決める。引用の中の文・閉じない引用では出ない）: `hirai-task load --cached --changed --detail`（作業中の詳細だけ。頭に全体の 1 行を `--summary` から添える）の表を、
-#     段・担当・順番が前回に出した表から動いたときだけ、systemMessage（人の画面に出る。F7）と additionalContext（AI に入る。F8）の両方に出す。
-#     動いていなければ（load が exit 3）1 バイトも出さない。assign・start・done が自分の出力に表を出したあと（前回の控えを書き換えている）も
-#     同じ表を重ねない。会話の始まり（session-start.sh）と手で打つ `hirai-task load` は、動いたかを問わず全部出す。
-#  2. `orca orchestration check` で担当からの知らせを受けたとき: 「hirai-task load --changed を打つ」の 1 行を additionalContext に足す。
+#     （区切った各部分を語に分け、コマンドの位置の語で決める。引用の中の文・閉じない引用では出ない）: 必ず 1 回、systemMessage（人の画面に出る。F7）と
+#     additionalContext（AI に入る。F8）の両方に出す。段・担当・順番が hook の前回から動いていれば全体の 1 行（`--summary`）+ 作業中の詳細
+#     （`load --cached --changed --detail --hook`）、動いていなければ（exit 3）全体の 1 行だけ。
+#     「前回」は hook だけが進める印（load-hook.json）。assign・start・done が自分の出力に出した表は人の画面に出ないので、数えない。
+#  2. `orca orchestration check` で担当からの知らせを受けたとき（コマンドで当てる。出力に "messages":[] が読め id が無ければ黙る）:
+#     動いていれば表を両方に出し、動いていなければ「hirai-task load --changed を打つ」の 1 行を additionalContext に足す。
 # 止めない: 操作の可否を変えず、常に exit 0。対象外・load の失敗・空・時間切れ（8 秒）は 1 バイトも出さない（_meta.md 条 5 の context を注ぐだけの hook）。
 # GitHub を叩かない: 表は控え（--cached）から。各欄は 10,000 字の内に収め、超えたら末尾を切って「（続きは hirai-task load）」の 1 行にする。
 # コーディネーターか（親がいない会話か・tasks が github-project か）の判定は `hirai-task is-coordinator` が持つ。担当の会話・判定できない会話・台帳のリポでは出ない。
@@ -39,22 +40,28 @@ def emit(ctx, message=None):
     print(json.dumps(out, ensure_ascii=False))
 def cut(text):
     return text if len(text) <= LIMIT else text[: LIMIT - len(TAIL) - 1].rstrip() + "\n" + TAIL
-if kind == "notice":
-    emit("担当からの知らせを受けました。`hirai-task load --changed` を打ち、出力があればそのまま貼ります（段・担当・順番が動いていなければ何も出ません）。")
+NOTICE = "担当からの知らせを受けました。"
+def quiet():  # 表を出せないとき: 知らせなら案内の 1 行だけ、振り出し・完了なら何も出さない
+    if kind == "notice":
+        emit(NOTICE + "`hirai-task load --changed` を打ち、出力があればそのまま貼ります（段・担当・順番が動いていなければ何も出ません）。")
     sys.exit(0)
 try:
-    r = subprocess.run([task, "load", "--cached", "--changed", "--detail"], capture_output=True, text=True, timeout=8)
+    r = subprocess.run([task, "load", "--cached", "--changed", "--detail", "--hook"], capture_output=True, text=True, timeout=8)
 except Exception:
-    sys.exit(0)
-table = r.stdout.strip()
-if r.returncode != 0 or not table:
-    sys.exit(0)
-try:  # 作業中の詳細だけを出し、頭に全体の 1 行だけ添える（サマリーは会話の最初と手で打つ load で出る）
+    quiet()
+detail = r.stdout.strip() if r.returncode == 0 else ""
+if not detail and (kind == "notice" or r.returncode != 3):
+    quiet()
+try:  # 作業中の詳細の頭に全体の 1 行だけ添える（サマリーは会話の最初と手で打つ load で出る）
     first = next((x for x in subprocess.run([task, "load", "--cached", "--summary"], capture_output=True, text=True, timeout=2).stdout.splitlines() if x.startswith("全体 ")), "")
 except Exception:
     first = ""
-table = first + "\n\n" + table if first else table
+table = "\n\n".join(x for x in (first, detail) if x)
+if not table:  # 控えが無い（--cached が読めない）
+    quiet()
 head = "この表は人の画面にも出ています（hook）。同じ表を貼り直さず、必要なら要点だけ述べます。\n"
+if kind == "notice":
+    head = NOTICE + head
 emit(cut(head + table), cut(table))
 ' "$kind" "$task" 2>/dev/null || true
 exit 0
