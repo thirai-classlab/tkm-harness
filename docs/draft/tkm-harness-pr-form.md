@@ -9,9 +9,9 @@ upstream: docs/draft/tkm-harness-settings.md（TKS。設定の置き場を setti
 downstream: 導入先の .claude/rules/tasks.md の直し（導入先の issue）
 supersedes: —
 wave: —
-status: 起案
-approvals: 要件=PR #<n> 設計=PR #<n> task=PR #<n>
-approved_at:
+status: 承認
+approvals: 要件=PR #14 設計=PR #14 task=PR #14
+approved_at: 2026-12-01（PR #14。TL が会話で承認。作者と同じアカウントで GitHub の Approve が付かないため、PR のコメントに記録）
 merged_into:
 
 起案: 2026-12-01。
@@ -162,3 +162,4 @@ A。
 ## 12. 履歴
 
 - 2026-12-01 起案
+- 2026-12-01 承認（PR #14。TL の会話での答えを PR のコメントに記録）
