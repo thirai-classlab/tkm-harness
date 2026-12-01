@@ -1368,7 +1368,91 @@ R6HM
   rm -rf "$s"
 }
 
-# r6_mutants <update|guard|notify|worktrees|hm> -> 直す前の形にする壊し方を「名前|相対 path|sed 式」で 1 行ずつ
+# r6_state_checks [<rel> <sed>] -> /state の索引（<控え>/index.md・scripts/state-index.sh）と、開始時の「前回の続き」(4.6.0)
+#   state-append      1 回分を「## 日付 時刻」の見出しつきで足す。索引も dir も無ければ作る（bash・zsh）
+#   state-append-only 2 回目は、それまでの中身（手で足した行も）を 1 バイトも変えずに末尾へ足す
+#   state-secret      鍵の形（ghp_・github_pat_・xox・AKIA・sk- ほか）が本文にあれば 1 バイトも書かずに止め、値を出さない
+#   state-secret-near 似ているだけの語（task-ledger・harness_ghp_line・desk-…・「ghp_ の形」）では止めない
+#   state-secret-closed grep が動かない（exit 2）ときは、鍵が無いことにせず書かない側に倒す
+#   state-body        空の本文・見出しの行（# と空白で始まる）を持つ本文は書かずに止める。#2205 で始まる行は止めない
+#   state-tail        末尾の 3 回分（HARNESS_STATE_INDEX_TAIL）だけを古い順で出す・回数を渡せる・索引が無ければ空・dir が無ければ rc 2
+#   state-start       開始時の「前回の続き」は、索引のほうが新しくても latest.md を指す
+# 鍵の値はここで組み立てる（本物の形の文字列をリポに置かない。GitHub の push の検査に当たらない）。
+r6_state_checks() {
+  local s R S o rc sh v k a36 k16
+  s="$(mkt)"; r6_scratch "$s" "$@" || { echo "FAIL 壊す式が効かない: $1"; rm -rf "$s"; return; }
+  R="$s/R"; S="$R/.claude/state"; mkdir -p "$R" "$s/home"
+  # st_ap <shell> -> 標準入力の本文で harness_state_index_append "$S" を打つ（rc を返す。標準エラーは $s/err）
+  st_ap() { "$1" -c '. "$0/scripts/state-index.sh"; harness_state_index_append "$1" >/dev/null' "$s" "$S" 2>"$s/err"; }
+  # st_tl [回数] -> harness_state_index_tail "$S" [回数] の出力
+  st_tl() { /bin/bash -c '. "$0/scripts/state-index.sh"; harness_state_index_tail "$@"' "$s" "$S" "$@" 2>&1; }
+  local b1='- AI が確認なしで本番の terraform apply を打てた穴をふさいだ
+- 学び: 止める行を * で始めると grep の文字にも当たる
+成果物:
+- PR #2205 確認で止める設定を 38 行足した（取り込み済み）'
+  for sh in /bin/bash /bin/zsh; do
+    [ -x "$sh" ] || continue
+    rm -rf "$R/.claude"
+    printf '%s\n' "$b1" | st_ap "$sh"; rc=$?
+    o="$(cat "$S/index.md" 2>/dev/null)"
+    { [ "$rc" -eq 0 ] && [ "$(printf '%s\n' "$o" | grep -cE '^## [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$')" = 1 ] \
+      && [ "$(printf '%s\n' "$o" | grep -A1 -E '^## ' | sed -n 2p)" = '- AI が確認なしで本番の terraform apply を打てた穴をふさいだ' ] \
+      && printf '%s\n' "$o" | grep -qxF -- '- PR #2205 確認で止める設定を 38 行足した（取り込み済み）'; } \
+      || echo "FAIL state-append (${sh}) 1 回分を見出しつきで足して索引を作らない rc=${rc} err=$(cat "$s/err") 索引=[${o}]"
+  done
+  # 追記のみ: 手で足した行も含めて、それまでの中身が新しい中身の頭に 1 バイトも変わらず残る
+  printf '手で足した行\n' >> "$S/index.md"; cp "$S/index.md" "$s/before.md"
+  printf -- '- 2 回目のしたこと\n成果物: なし\n' | st_ap /bin/bash; rc=$?
+  { [ "$rc" -eq 0 ] && head -c "$(wc -c < "$s/before.md" | tr -d ' ')" "$S/index.md" | cmp -s - "$s/before.md" \
+    && [ "$(grep -c '^## ' "$S/index.md")" = 2 ] && tail -n 2 "$S/index.md" | grep -qF '2 回目のしたこと'; } \
+    || echo "FAIL state-append-only 2 回目でそれまでの中身を変えたか、末尾に足さない rc=${rc} 索引=[$(cat "$S/index.md")]"
+  # 鍵の形: 書かずに止め（rc 2・索引が 1 バイトも変わらない）、本文の何行目かを言い、値を出さない
+  a36="$(printf 'a1B2c3D4e5%.0s' 1 2 3 4)"; k16="Q7W3E9R2T5Y8U4I6"
+  cp "$S/index.md" "$s/before.md"
+  for v in "ghp_${a36}" "gho_${a36}" "github_pat_11${a36}_${a36}" "xoxb-12345-${a36}" "AK""IA${k16}" "AS""IA${k16}" \
+           "sk-ant-api03-${a36}" "token=sk-proj-${a36}" "AI""za${a36}" "-----BEGIN RSA PRIV""ATE KEY-----"; do
+    printf -- '- 鍵を貼った\n- 学び: %s を貼ってしまった\n成果物: なし\n' "$v" | st_ap /bin/bash; rc=$?
+    { [ "$rc" -eq 2 ] && cmp -s "$S/index.md" "$s/before.md" && ! grep -qF -- "$v" "$s/err" && grep -qF '2 行目' "$s/err"; } \
+      || echo "FAIL state-secret 鍵の形（${v:0:6}…）で止めないか、書いたか、値か行を言わない rc=${rc} err=$(cut -c1-160 "$s/err")"
+  done
+  # 似ているだけの語では止めない（この機能そのものを書いた回の索引には「ghp_ の形」が出る）
+  printf -- '- task-ledger と harness_ghp_line を直した（ghp_ の形・sk- の形・AKIA の形・xoxb- の形を止める検査を足した）\n- 学び: desk-top-abcdefghijklmnopqrstuvwxyz は語の一部\n成果物: なし\n' | st_ap /bin/bash; rc=$?
+  [ "$rc" -eq 0 ] || echo "FAIL state-secret-near 似ているだけの語で止めた rc=${rc} err=$(cat "$s/err")"
+  # grep が動かない（exit 2）ときは、鍵が無いことにせず書かない側に倒す
+  mkdir -p "$s/fakebin"; cp "$S/index.md" "$s/before.md"
+  printf '#!/bin/bash\ncase " $* " in *" -nE "*) exit 2 ;; esac\nexec /usr/bin/grep "$@"\n' > "$s/fakebin/grep"; chmod +x "$s/fakebin/grep"
+  printf -- '- したこと\n成果物: なし\n' | env PATH="$s/fakebin:/usr/bin:/bin" /bin/bash -c '. "$0/scripts/state-index.sh"; harness_state_index_append "$1" >/dev/null' "$s" "$S" 2>"$s/err"; rc=$?
+  { [ "$rc" -eq 2 ] && cmp -s "$S/index.md" "$s/before.md" && grep -qF '検査できない' "$s/err"; } \
+    || echo "FAIL state-secret-closed grep が動かないのに書いたか、検査できないと言わない rc=${rc} err=$(cat "$s/err")"
+  # 本文の形: 空・見出しの行は書かずに止める。#2205 で始まる行（番号）は見出しではない
+  cp "$S/index.md" "$s/before.md"
+  printf '  \n\n' | st_ap /bin/bash; rc=$?
+  { [ "$rc" -eq 2 ] && cmp -s "$S/index.md" "$s/before.md"; } || echo "FAIL state-body 空の本文で止めない rc=${rc}"
+  printf -- '- したこと\n## 見出し\n' | st_ap /bin/bash; rc=$?
+  { [ "$rc" -eq 2 ] && cmp -s "$S/index.md" "$s/before.md" && grep -qF '2 行目' "$s/err"; } || echo "FAIL state-body 見出しの行で止めない rc=${rc} err=$(cat "$s/err")"
+  printf -- '#2205 を取り込んだ\n成果物: なし\n' | st_ap /bin/bash; rc=$?
+  [ "$rc" -eq 0 ] || echo "FAIL state-body #2205 で始まる行を見出しとして止めた rc=${rc} err=$(cat "$s/err")"
+  # 末尾の回数: 索引が無ければ空・既定は 3 回分を古い順・回数を渡せる
+  rm -rf "$R/.claude"
+  o="$(st_tl)"; [ -z "$o" ] || echo "FAIL state-tail 索引が無いのに何か出した: [${o}]"
+  for k in 1 2 3 4 5; do printf -- '- 回 %s のしたこと\n成果物: なし\n' "$k" | st_ap /bin/bash; done
+  o="$(st_tl)"
+  { [ "$(printf '%s\n' "$o" | grep -c '^## ')" = 3 ] && [ "$(printf '%s\n' "$o" | sed -n 's/^- 回 \([0-9]\) .*/\1/p' | tr -d '\n')" = 345 ] \
+    && [ "$(printf '%s\n' "$o" | head -n 1 | cut -c1-3)" = '## ' ]; } || echo "FAIL state-tail 末尾の 3 回分を古い順で出さない: [${o}]"
+  o="$(st_tl 1)"
+  { [ "$(printf '%s\n' "$o" | grep -c '^## ')" = 1 ] && printf '%s' "$o" | grep -qF '回 5 の'; } || echo "FAIL state-tail 回数 1 で末尾の 1 回分にならない: [${o}]"
+  /bin/bash -c '. "$0/scripts/state-index.sh"; harness_state_index_tail' "$s" >/dev/null 2>&1; rc=$?
+  [ "$rc" -eq 2 ] || echo "FAIL state-tail dir を渡さないのに黙って空を返した rc=${rc}"
+  # 開始時: 索引（save の最後に足すので latest.md より新しい）を「前回の続き」に出さない
+  git init -q "$R" 2>/dev/null
+  mkdir -p "$S"; printf '# session state — x\n' > "$S/latest.md"; touch -t 202001010000 "$S/latest.md"; touch "$S/index.md"
+  o="$(cd "$R" && env -i HOME="$s/home" PATH=/usr/bin:/bin CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$R" HARNESS_UPDATE_CHECK=off \
+        bash "$s/hooks/session-start.sh" 2>&1 </dev/null)"
+  printf '%s' "$o" | grep -qF '前回の続き: .claude/state/latest.md' || echo "FAIL state-start 索引が前回の続きに出た: ${o}"
+  rm -rf "$s"
+}
+
+# r6_mutants <update|guard|notify|worktrees|hm|state> -> 直す前の形にする壊し方を「名前|相対 path|sed 式」で 1 行ずつ
 r6_mutants() {
   case "$1" in
     update)
@@ -1590,6 +1674,24 @@ watch-plain-end-turn|bin/hirai-watch|s/and ended_turn(conv) and asks_for_answer(
 watch-wait-hours|bin/hirai-watch|s/age >= wait_hours \* 60/age >= 0/
 X
       ;;
+    state)
+      cat <<'X'
+state-append|scripts/state-index.sh|s/"## \$(date/"$(date/
+state-append-only|scripts/state-index.sh|s/printf '%s' "\$out" >> "\$f"/printf '%s' "$out" > "$f"/
+state-secret|scripts/state-index.sh|s/if hits="\$(printf/if false \&\& hits="$(printf/
+state-secret|scripts/state-index.sh|s/'(AKIA|ASIA)\[0-9A-Z\]{16}'/'(AKIA)[0-9A-Z]{16}'/
+state-secret-near|scripts/state-index.sh|s/'(^|\[^A-Za-z0-9_-\])sk-/'sk-/
+state-secret-closed|scripts/state-index.sh|s/^      \*) printf .*$/      *) ;;/
+state-tail|scripts/state-index.sh|s/^  if \[ -z "\${1:-}" \]; then echo/  if false; then echo/
+state-secret-near|scripts/state-index.sh|s/'gh\[pousr\]_\[A-Za-z0-9\]{20,}'/'gh[pousr]_'/
+state-body|scripts/state-index.sh|s/^  if ! printf '%s' "\$body" | LC_ALL=C command grep -q/  if false \&\& printf '%s' "$body" | LC_ALL=C command grep -q/
+state-body|scripts/state-index.sh|s/^  if \[ -n "\$heading_at" \]; then$/  if false; then/
+state-body|scripts/state-index.sh|s/'^#{1,6}(\[\[:space:\]\]|\$)'/'^#'/
+state-tail|scripts/state-index.sh|s/i > 0 && i > c - n/i > 0/
+state-tail|scripts/state-index.sh|s/^HARNESS_STATE_INDEX_TAIL=3$/HARNESS_STATE_INDEX_TAIL=4/
+state-start|hooks/session-start.sh|s/ | grep -vx 'index\\.md'//
+X
+      ;;
   esac
 }
 
@@ -1604,7 +1706,7 @@ r6_skip_reason() {
   esac
 }
 
-# r6_suite <update|guard|notify|worktrees> -> 直した形で外れが 0 件、壊した複製で必ず FAIL が出ることを確かめ、問題を 1 行ずつ返す (無ければ空)
+# r6_suite <update|guard|notify|worktrees|hm|state> -> 直した形で外れが 0 件、壊した複製で必ず FAIL が出ることを確かめ、問題を 1 行ずつ返す (無ければ空)
 r6_suite() {
   local fn="r6_$1_checks" out tag rel ex why
   out="$($fn 2>&1)"; [ -z "$out" ] || printf '%s\n' "$out"
@@ -3695,11 +3797,13 @@ print(" ".join(k for k in ("commands", "agents", "hooks") if k in m))
   # 承認の要否を取り違えると 2 方向に壊れる — (1) ルールが承認なしに増え、毎セッションの
   # 予算が黙って尽きる (2) 逆に T2 への追記まで止まり、何も残らない。並びと語で両方を止める。
   # 位置は見出し番号ではなくバイト位置で見るので、番号を振り直しても壊れない。
-  local sm="$ROOT/commands/state.md" n_sm marker off prev=-1 key
+  # 行数の上限は 170（4.6.0 で 150 から上げた。索引の手順〔save の 7・resume の直近の経緯と grep の案内〕に 20 行ほど要り、
+  # 既存の文を削って収めると意味が落ちる。/state を打ったときだけ読まれる手順書で、常時読まれる予算〔case 4・5〕には載らない）。
+  local sm="$ROOT/commands/state.md" n_sm marker off prev=-1 key sm_max=170
   if [ ! -f "$sm" ]; then fail 10 "commands/state.md が存在する" "無い"; return; fi
   n_sm="$(grep -c '' "$sm" | tr -d ' ')"
-  if [ "${n_sm:-0}" -gt 150 ]; then
-    fail 10 "commands/state.md <= 150 行" "${n_sm} 行 -- 詳細は skill 側へ出す"; return
+  if [ "${n_sm:-0}" -gt "$sm_max" ]; then
+    fail 10 "commands/state.md <= ${sm_max} 行" "${n_sm} 行 -- 詳細は skill 側へ出す"; return
   fi
   # 並び: 節の見出し → 0 件なら書かない → 承認を取る → /add-rule へ渡す
   for marker in '次回に効くものを置く' '0 件なら' 'AskUserQuestion' 'tkm-harness:add-rule'; do
@@ -3714,6 +3818,28 @@ print(" ".join(k for k in ("commands", "agents", "hooks") if k in m))
     grep -qF "$key" "$sm" || bad="$bad state.md:[${key}]が無い"
   done
   if [ -n "$bad" ]; then fail 10 "/state save が次回へ効かせる工程を持つ" "$bad"; return; fi
+
+  # (d2) 索引（4.6.0・テックリード 2026-12-01）。save は 退避（必ず）→ latest.md → 索引に 1 回分 → 次回に効くもの、
+  # resume は latest.md に加えて索引の末尾を読み、「直近の経緯」と grep の案内を出す。退避は任意の節に戻さない。
+  # 関数の振る舞いは r6_state_checks が見る。ここは手順書がその関数を正しい並びで呼ぶことを見る。
+  prev=-1
+  for marker in 'cp "$S/latest.md" "$S/$(date +%Y%m%d-%H%M).md"' '**上書き**' 'harness_state_index_append "$S"' \
+                '## 次回に効くものを置く' '# 再開 (`/state resume`)' 'harness_state_index_tail "$S"' '直近の経緯' \
+                "grep -n '<語>'"; do
+    off="$(grep -obF -m1 -- "$marker" "$sm" 2>/dev/null | head -n 1 | cut -d: -f1)"
+    if [ -z "$off" ]; then bad="$bad state.md:[${marker}]が無い"; continue; fi
+    if [ "$off" -le "$prev" ]; then bad="$bad state.md:[${marker}]の順序が逆"; fi
+    prev="$off"
+  done
+  for key in '. "$P/scripts/state-index.sh"' 'HARNESS_STATE_INDEX_TAIL' '困ったとき' '消える場所を指さない' \
+             '問いの番号' '成果物:' '学び:'; do
+    grep -qF -- "$key" "$sm" || bad="$bad state.md:[${key}]が無い"
+  done
+  grep -qF '履歴を残す場合' "$sm" && bad="$bad state.md:退避が任意の節（履歴を残す場合）に残っている"
+  grep -qF '[ -f "$S/latest.md" ] && cp' "$sm" && bad="$bad state.md:退避が && の連鎖で終わる（latest.md が無いと Bash ツールが失敗と返す）"
+  if [ -n "$bad" ]; then fail 10 "/state の索引（save で足す・resume で末尾を読む）" "$bad"; return; fi
+  local r6st; r6st="$(r6_suite state)"
+  if [ -n "$r6st" ]; then fail 10 "/state の索引の振る舞い（scripts/state-index.sh・開始時の前回の続き）" "$r6st"; return; fi
 
   # (e) 承認テンプレート (T2) の本体と、承認を求める全コマンドからのポインタ。
   # 「〜してよいですか」だけでは承認する側が判断できない (rules/core.md 「承認はカードで
@@ -4502,7 +4628,7 @@ PYEOF
   local r6n; r6n="$(r6_suite notify)$(r6_suite worktrees)"; [ -z "$r6n" ] || pr_bad="$pr_bad [6 巡目の notify・hirai-worktrees] $r6n"
   if [ -n "$pr_bad" ]; then fail 10 "commands はプラグイン本体の場所を素材行で解決する" "$pr_bad"; return; fi
 
-  pass 10 "MCP 定義は鍵を直書きせず・serena は起動時に画面を開かず README の起動方法と同じ (壊した複製 4 通りで FAIL) / agent ${n} 件の frontmatter が妥当 / plugin.json は既定配置に任せている / state.md ${n_sm} 行 (<=150) に 仕分け→0 件なら書かない→承認→/add-rule 委譲 の工程がこの順で在る / 承認テンプレート (T2) にカード 3 種と目印 + カードの 7 語 + AskUserQuestion + 記入例 ${n_ex} 件 (どれも長さの決まりの内) + 悪い例/良い例 + 進め方の用語集 / 承認を求める ${n_site} コマンドすべてが AskUserQuestion と同じ行にポインタを持ちカードの 7 語を備える / 手順書の逐語実行で /init は承認の型を導入先へ置き 2 回目は上書きせず user では docs/ を作らず、/update は無いときだけ足し在れば触らず docs/ を新設しない / commands の CLAUDE_PLUGIN_ROOT 無防備使用 0 件・素材行 ${n_boot} 本が 1 種類で \$P を使う全ブロックに在り、未設定でも installed_plugins.json の tkm-harness の最大版 (辞書順では負ける 3.10.0 で確認。退役した hirai-lite-v2 の大きい版には落ちない) → hirai-lite キャッシュの最大版の順で解決し harness_plugin_root と一致 / update.md ${n_up} 行 (<=220) / init.md ${n_in} 行 (<=310) / 手順 0 の逐語実行で 控えはコピー (project 側も home 側も元が残る)・置き場は一時領域の rules-backup-*・消えるタイミングを表示 を実挙動で確認 / hirai-notify は サブ dir・相対 path・引用符つき notify・/bin/bash 3.2・UTF-8 で <絶対 path>｜<要約> を送り、値の無い --to・--dispatch-id と取り違えは exit 2、引数が環境変数より先、notify: off は何も送らない / pr-retarget は bin/ にあり旧名が無く、承認ビューの節は足すプラグインにあり、設計の起点は 3 行以内で、ADR の置き場の行がある / guard の入れ子・heredoc・日本語・大小の path・notify の秘密の伏せと coordinator の期限・hirai-worktrees の 4 条件が壊した複製で FAIL し / hirai-task は偽の HOME・gh 無しで --selftest が通り、引数なしと git の外では exit 2、gh を呼ばず、絶対パスを持たない (内部の名前は HIRAI_INTERNAL_WORDS を渡したときだけ見る)"
+  pass 10 "MCP 定義は鍵を直書きせず・serena は起動時に画面を開かず README の起動方法と同じ (壊した複製 4 通りで FAIL) / agent ${n} 件の frontmatter が妥当 / plugin.json は既定配置に任せている / state.md ${n_sm} 行 (<=${sm_max}) に 仕分け→0 件なら書かない→承認→/add-rule 委譲 の工程がこの順で在り、索引は 退避→latest.md→1 回分を足す→次回に効くもの・resume は末尾を読んで直近の経緯と grep を案内する (索引の追記・追記のみ・鍵の形で止まる・末尾の回数・開始時に索引を前回の続きにしないことを壊した複製 14 通りで FAIL) / 承認テンプレート (T2) にカード 3 種と目印 + カードの 7 語 + AskUserQuestion + 記入例 ${n_ex} 件 (どれも長さの決まりの内) + 悪い例/良い例 + 進め方の用語集 / 承認を求める ${n_site} コマンドすべてが AskUserQuestion と同じ行にポインタを持ちカードの 7 語を備える / 手順書の逐語実行で /init は承認の型を導入先へ置き 2 回目は上書きせず user では docs/ を作らず、/update は無いときだけ足し在れば触らず docs/ を新設しない / commands の CLAUDE_PLUGIN_ROOT 無防備使用 0 件・素材行 ${n_boot} 本が 1 種類で \$P を使う全ブロックに在り、未設定でも installed_plugins.json の tkm-harness の最大版 (辞書順では負ける 3.10.0 で確認。退役した hirai-lite-v2 の大きい版には落ちない) → hirai-lite キャッシュの最大版の順で解決し harness_plugin_root と一致 / update.md ${n_up} 行 (<=220) / init.md ${n_in} 行 (<=310) / 手順 0 の逐語実行で 控えはコピー (project 側も home 側も元が残る)・置き場は一時領域の rules-backup-*・消えるタイミングを表示 を実挙動で確認 / hirai-notify は サブ dir・相対 path・引用符つき notify・/bin/bash 3.2・UTF-8 で <絶対 path>｜<要約> を送り、値の無い --to・--dispatch-id と取り違えは exit 2、引数が環境変数より先、notify: off は何も送らない / pr-retarget は bin/ にあり旧名が無く、承認ビューの節は足すプラグインにあり、設計の起点は 3 行以内で、ADR の置き場の行がある / guard の入れ子・heredoc・日本語・大小の path・notify の秘密の伏せと coordinator の期限・hirai-worktrees の 4 条件が壊した複製で FAIL し / hirai-task は偽の HOME・gh 無しで --selftest が通り、引数なしと git の外では exit 2、gh を呼ばず、絶対パスを持たない (内部の名前は HIRAI_INTERNAL_WORDS を渡したときだけ見る)"
 }
 
 case_1; case_2; case_3; case_4; case_5; case_6; case_7; case_8; case_9; case_10
