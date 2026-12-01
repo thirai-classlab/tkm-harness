@@ -28,7 +28,8 @@ import html
 import re
 from collections import Counter
 
-DESIGN_TURN = '設計の承認'  # hirai_load.TURN_DESIGN と同じ語（bin/hirai-task の pr_turn が入れる）
+REVIEW_TURN = 'レビュー'  # hirai_load.TURN_REVIEW と同じ語（bin/hirai-task の pr_turn が入れる）
+INGEST_TURN = '取り込み'  # hirai_load.TURN_INGEST と同じ語
 STATUS_ORDER = ('完了', 'レビュー中', '進行中', '着手可', '依存待ち', '判断待ち', '承認待ち', '保留')
 NO_STATUS = '(未設定)'
 STUCK_STATUSES = ('承認待ち', '判断待ち', '依存待ち', '保留', '')
@@ -492,14 +493,18 @@ def your_turn(model: dict, open_tasks: list) -> list:
     def pr_of(t: dict) -> str:
         prs = data['open_prs'].get(t['number']) or []
         return f' → PR #{prs[0]}' if prs else '（PR なし）'
-    design = [{'number': n} for n, kind in sorted((data.get('pr_turn') or {}).items()) if kind == DESIGN_TURN]
+    turns = data.get('pr_turn') or {}
+    review = [{'number': n} for n, kind in sorted(turns.items()) if kind == REVIEW_TURN]
+
+    def ingest_ready(t: dict) -> bool:  # TL が Approve した PR（取り込みに当たる PR）が付いた task だけ。Draft のまま確かめている間の task は外す
+        return any(turns.get(n) == INGEST_TURN for n in data['open_prs'].get(t['number']) or [])
     return [
         ('承認待ちの feature（ボードで着手可に）', feats, 'card'),
-        ('設計の承認（PR の上で承認）', design, 'pr'),
+        ('レビュー（PR の Approve 待ち）', review, 'pr'),
         ('判断待ち（裁定する）', [t for t in open_tasks if t.get('status') == '判断待ち'], 'card'),
         ('[User] の作業', [t for t in open_tasks if USER_MARK in (t.get('title') or '')], 'card'),
         ('操作の承認', [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and t.get('status') == '承認待ち'], 'card'),
-        ('レビュー中（PR の merge）', [t for t in open_tasks if t.get('status') == 'レビュー中'], pr_of),
+        ('レビュー中（PR の merge）', [t for t in open_tasks if t.get('status') == 'レビュー中' and ingest_ready(t)], pr_of),
     ]
 
 

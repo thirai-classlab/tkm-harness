@@ -53,7 +53,7 @@ exit code が 2 (プラグイン本体が見つからない) なら、その場�
 2. 同行の詳細列にある `docs/tasks/task-<task-id>-<slug>.md` を Read する。ファイルが存在しなければ「タスクファイル不在。/tkm-harness:new-task で作成する」と報告して終了する。
 3. タスクファイルに `依存先:` があれば、そこに並ぶ id のタスクファイルを全部 Read し、ゴールと完了条件を確認する。依存先の status が `完了` でないものが 1 件以上あれば、その id を列挙して「先に着手するか、この依存を外すか」を user に聞く。
    **承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。 「しないと」には未完了の依存を待つ期間（分からなければ「未確認」）、「承認すると」には依存を待たずに進められる step の範囲、「詳しく」に未完了の依存の番号を書く。
-4. 対応する `docs/draft/<slug>.md` が存在すれば Read する。draft に `approved_at:` が空、または行自体が無い場合は「未承認 draft のため着手しない」と報告して終了する。
+4. 対応する `docs/draft/<slug>.md` が存在すれば Read する。draft に `approved_at:` が空、または行自体が無い場合は「未承認 draft のため着手しない」と報告して終了する。`approved_at:` は、設計 draft を積んだ Draft の PR を TL が Approve したときに `<日付>（PR #<n> の Approve）` で入る（作者が TL の PR は `（PR #<n>。会話の承認の記録）`）。承認の受け方は `/tkm-harness:commit`「PR を作る」。
 5. branch を切替える。
 
 ```bash

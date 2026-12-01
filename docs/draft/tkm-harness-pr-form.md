@@ -1,4 +1,4 @@
-# PR の形を設定で選べるようにし、設計の承認を PR の上の承認にする（4.7.0）
+# PR の形を設定で選べるようにし、承認を PR の Approve にする（4.7.0）
 
 id_prefix: TKP
 kind: ハーネス・進め方
@@ -16,16 +16,19 @@ merged_into:
 
 起案: 2026-12-01。
 
-決まったこと（導入先のテックリード。2026-12-01）:
+決まったこと（導入先のテックリード。2026-12-01・2026-12-02。2026-12-02 の分が正）:
 - PR は feature ごとに 1 本にする（RMP の ADR-0815 の「割り振り 1 = feature 1 = 作業ツリー 1 = PR 1 本」と同じ。ADR-0815 の「1 日で終わらない feature は割ってから振る」は採らない）
 - PR の形（1 本か 2 本か）は、`.claude/settings.json` に置く設定で選べるようにする
-- 設計の承認は PR の上の承認。merge は取り込みで、承認とは別の行為
-- 役目と承認の形は、導入先の 2026-11-30 の進め方の資料のまま: 役目は TL・エンジニア（AI を動かした人）・AI の 3 つ。承認は PR の上（TL のコメント「承認」。ラベルで管理しない）。AI は、承認する・Draft を外す・取り込む・検査を緩める・戻せない操作をする・秘密の値を出す、をしない。TL が自分で AI を動かした PR は、エンジニアの確かめを TL が兼ねる
+- 承認は PR の Approve。merge は取り込みで、承認とは別の行為（2026-12-02）
+- 「エンジニア OK」の段は無い。PR は Draft で出し、AI が TL にレビューを頼み（`gh pr edit <n> --add-reviewer <TL>`）、TL が GitHub の Approve を押せば承認。ラベルは使わない（2026-12-02）
+- 流れ: 設計 draft を積んだ Draft の PR → AI が TL にレビューを頼む → TL が Approve（設計の承認。AI は `approved_at` を書く）→ 同じ PR に構築 → AI が同じ TL にもう一度頼む（再依頼。`gh pr edit <n> --add-reviewer <TL>` で、一度 Approve した TL を依頼の一覧に再び足す）→ TL が Approve → TL が Ready for review にして squash で取り込む。AI は承認・Draft を外す・取り込む・検査を緩める・戻せない操作・秘密の値を出す、をしない（2026-12-02）
+- TL がだれかは、プロジェクト単位の設定 `TKM_HARNESS_TL`（`.claude/settings.json` の env。GitHub の login。新しい項目。読み方・書き方・一時の上書き `HC_TL` は既存の項目と同じ。未設定のときは番の数えで TL を見分けない）（2026-12-02）
+- 作者が TL の PR（TL が自分で AI を動かした PR）は、GitHub が作者へのレビュー依頼（API が 422「Review cannot be requested from pull request author.」を返すのを実測した）と自分の Approve を受け付けない。この PR では依頼を出さず、TL は会話で承認し、AI が PR に「記録: …」で始まるコメントを残す（承認の記録）（2026-12-02）
 - feature は日数では割らない（小さい PR は作らない）
 
 ## 1. 問題
 
-### 提案: 設定 `TKM_HARNESS_PR` で PR の形（`feature` = 1 本・既定 / `design-and-feature` = 2 本）を選べるようにし、どちらの形でも設計の承認を PR の上の TL の承認で受け、取り込み（merge）は人がする
+### 提案: 設定 `TKM_HARNESS_PR` で PR の形（`feature` = 1 本・既定 / `design-and-feature` = 2 本）を選べるようにし、どちらの形でも承認を TL の Approve で受け（TL は設定 `TKM_HARNESS_TL`）、取り込み（merge）は TL がする
 
 **決めること**: この形で 4.7.0 を作るか。**推奨**: 承認する
 
@@ -53,24 +56,27 @@ merged_into:
 - TKP-R1.4 Given `tasks: ledger` で `design-and-feature` When 会話を開く Then `feature` として扱い、開始時の 1 行目を `pr: feature（台帳の形では 2 本の形を使わない）` にする（行は増やさない）
 - TKP-R1.5 Given どの値でも When `/tkm-harness:config pr <値>` Then `harness_settings_set` が settings.json の env の `TKM_HARNESS_PR` に書く（2 つの値のほかは rc 2 で書かない）
 
-### 要件 TKP-R2: システムは、設計の承認を PR の上の TL の承認で受け、着手の承認と取り込みと分ける
-- TKP-R2.1 Given `feature` の形で、feature が着手可になり `hirai-task start` で進行中の Draft の PR に設計 draft を積んだ When TL が PR にコメント「承認」を書く Then AI は設計 draft の `approved_at:` を `<日付>（PR #<n> の上の承認）` にし、§12 に `- <日付> 承認（PR #<n> の上のコメント）` を足してから、同じ PR に実装を積む
-- TKP-R2.2 Given 承認（コメント「承認」。会話での承認は AI の「記録: …」のコメント）が無い When AI が実装を積もうとする Then 積まずに、PR のコメントでエンジニアに渡す
-- TKP-R2.3 Given 起票の元になる設計 draft（`new --from-table`）を PR で出した When TL が PR の上で承認する Then AI は `status: 承認`・`approvals:` の段・`approved_at:` を書き、merge を待たずに起票してよい。feature を着手可にするのは今までどおり人（承認ビュー）
-- TKP-R2.4 Given 承認された PR When 取り込みを頼む Then 取り込み（merge）は承認とは別に人に頼み、merge を承認と書かない
-- TKP-R2.5 Given TL が自分で AI を動かした PR When 設計を承認に回す Then エンジニアの確かめを TL が兼ねる（GitHub の Approve は作者自身では押せないので、コメント「承認」で残す）
+### 要件 TKP-R2: システムは、承認を PR の上の TL の Approve で受け、着手の承認と取り込みと分ける
+- TKP-R2.1 Given `feature` の形で、feature が着手可になり `hirai-task start` で進行中の Draft の PR に設計 draft を積んだ When AI が `gh pr edit <n> --add-reviewer <TL>` で依頼し、TL が Approve を押す Then AI は設計 draft の `approved_at:` を `<日付>（PR #<n> の Approve）` にし、§12 に `- <日付> 承認（PR #<n> の Approve）` を足してから、同じ PR に実装を積む
+- TKP-R2.2 Given TL の Approve が無い（作者が TL の PR は「記録: …」のコメントも無い） When AI が実装を積もうとする Then 積まずに、PR のコメントでエンジニアに渡す
+- TKP-R2.3 Given 起票の元になる設計 draft（`new --from-table`）を Draft の PR で出した When TL が Approve する Then AI は `status: 承認`・`approvals:` の段・`approved_at:` を書き、merge を待たずに起票してよい。feature を着手可にするのは今までどおり人（承認ビュー）
+- TKP-R2.4 Given 実装を積み終えた When AI が同じ TL にもう一度頼み、TL が Approve する Then 取り込み（Ready for review にして squash で merge）は TL がする。merge を承認と書かない
+- TKP-R2.5 Given 作者が TL の PR（TL が自分で AI を動かした PR） When 設計か実装を承認に回す Then AI は依頼を出さず（GitHub が作者への依頼を断る）、TL が会話で承認し、AI が PR に「記録: …」で始まるコメントを残す。`approved_at:` は `<日付>（PR #<n>。会話の承認の記録）`、§12 は `- <日付> 承認（PR #<n>。会話の承認の記録）`
 
 ### 要件 TKP-R3: AI は、承認する・Draft を外す・取り込む・検査を緩める・戻せない操作をする・秘密の値を出す、をしない
-- TKP-R3.1 Given 設計か実装を積み終えた When 確かめに回す Then AI は PR のコメントでエンジニア（AI を動かした人）に渡し、Draft は外さない（確かめて Draft を外し、TL に渡すのはエンジニア）
-- TKP-R3.2 Given 取り込める状態の PR When AI が見た Then `gh pr merge`・`gh pr ready`・`gh pr review --approve` を打たず、PR のコメントで取り込みを頼む
-- TKP-R3.3 Given どの段でも When AI が PR にコメントを書く Then 本文を「承認」で始めない（AI と TL が同じアカウントのとき、承認と見分けられなくなるため）
+- TKP-R3.1 Given 設計か実装を積み終えた When 確かめに回す Then AI は `gh pr edit <n> --add-reviewer <TL>` で TL に頼み、Draft は外さない（外すのは TL）
+- TKP-R3.2 Given 取り込める状態の PR When AI が見た Then `gh pr merge`・`gh pr ready`・`gh pr review --approve` を打たず、TL に頼む
+- TKP-R3.3 Given TL が未設定 When AI が依頼先を決められない Then 依頼を出さず、user に TL を聞いて `/tkm-harness:config tl <login>` を案内する
 
-### 要件 TKP-R4: システムは、だれの番かを PR の状態で数え、進みの表（`hirai-task load`）と全体像（`hirai-task board`）に出す
-- TKP-R4.1 Given 開いている PR が Draft でなく、検査が緑で衝突が無い When 進みの表・全体像を出す Then 「取り込み（TL の番）」に数える。Draft の PR は取り込みに数えない
-- TKP-R4.2 Given Draft の PR に「設計を TL に渡す」で始まるコメントがあり、そのあとに TL の承認（「承認」で始まるコメント・「記録:」で始まる会話の承認の記録のどれか）が無い When 出す Then 「設計の承認（TL の番）」に数える（「設計を TL に渡す」の書き出しは仮置き）
-- TKP-R4.3 Given 上の 2 つのどちらでもない Draft の PR When 出す Then 「エンジニアの番（Draft）」に数える（作者ごと）
-- TKP-R4.4 Given `design-and-feature` の設計の PR（base が既定の branch でない）が Draft でなく、TL の承認が無い When 出す Then 「設計の承認（TL の番）」に数え、承認があれば「取り込み（TL の番）」に数える
-- TKP-R4.5 Given 会話の始め When 進みの表を入れる Then 1 行目の「あなたの番」の内訳に「設計の承認」を足す（承認・設計の承認・裁定・取り込み）
+### 要件 TKP-R4: システムは、だれの番かを PR の状態で数え、判定は Python の 1 か所（`pr_turns`）にして、進みの表（`hirai-task load`）・全体像（`hirai-task board`）・開始時の 1 行に出す
+- TKP-R4.1 Given レビュー依頼に TL がいる PR（Draft でも） When 数える Then 「レビュー（TL の番）」
+- TKP-R4.2 Given TL の最新のレビューが Approve で、そのあとに TL への依頼が無く、本文に `Closes` がある PR（作者は問わない） When TL の会話（読んだ人が TL）で数える Then 「取り込み（TL の番）」。TL でない人の会話には数えない
+- TKP-R4.3 Given 作者が TL の PR（依頼が無い） When 数える Then 「作業中（TL 自身）」で、TL の番に入れない。ただし最後のコメントが「記録:」で始まり `Closes` がある PR は「取り込み」
+- TKP-R4.4 Given 上のどれでもない Draft の PR When 数える Then 「エンジニア（AI）の番」（作者ごと）。Draft でないどれでもない PR は数えない
+- TKP-R4.5 Given 設定 `pr` が `design-and-feature` の設計の PR（base が既定の branch でない） When TL が Approve した Then `Closes` が無くても「取り込み」。`feature` の形で積み上げた PR（base が既定の branch でない）は普通の PR として数える
+- TKP-R4.6 Given TL が未設定 When 数える Then TL の番（レビュー・取り込み・作業中）は数えず、Draft はエンジニアの番
+- TKP-R4.7 Given 会話の始め When 開始時の 1 行を出す Then 「あなたの番」の内訳は「承認・レビュー・裁定・取り込み」（控えに数があるとき）。数は `hirai-task line --refresh` の背景の子が `pr_turns` で数えて控えに書く（jq では数えない）
+- TKP-R4.8 Given 全体像（`board --summary`） When 出す Then 「レビュー（PR の Approve 待ち）」はレビューに当たる PR、「レビュー中（PR の merge）」は取り込みに当たる PR が付いた task だけ
 
 ### 変更された要件
 
@@ -115,11 +121,11 @@ A。
 
 ## 8. リスク
 
-- 未決: GitHub の Approve も承認として数えるか（資料はコメント「承認」）。既定は数えない（仮置き）
+- 決まった: 承認は GitHub の Approve（2026-12-02）。コメント「承認」で承認する決まりと、「設計を TL に渡す」の書き出しは無くした
 - 未決: `feature` の形で `Closes` を本文に書く時期（Draft の PR を開いた時点で task がレビュー中に動く）。既定は「実装を積んでから書く」（仮置き）
 - 未決: `commands/commit.md:59`・`rules/code.md:40` の「差分が 500 行を超えるなら feature を割って、下の PR から積む」を残すか（決まったことは「小さい PR は作らない」）。既定は残す（仮置き）
-- 会話での承認も受ける（仮置き）。user が会話で明示した承認は、AI が PR に「記録: …」で始まるコメントで残す（本文を「承認」で始めない）。`commands/commit.md`・`commands/new-draft.md`・`skills/github-project/SKILL.md`・TKP-R2.2 は同じ言い方にする
-- 未決: TL のコメント「承認」を書き手で見分ける手段（TL の GitHub の名前を置く設定が無い）。当面は TKP-R3.3 で AI が「承認」で始まるコメントを書かないことで見分ける（仮置き）
+- 会話の承認は、作者が TL の PR だけ（GitHub が依頼と自分の Approve を断るため）。TL が会話で承認し、AI が PR に「記録: …」で始まるコメントを残す（2026-12-02）。ほかの PR は Approve だけ
+- 決まった: TL がだれかは設定 `TKM_HARNESS_TL`（2026-12-02）。コメントの書き手で見分ける必要は無くなった（Approve は GitHub が書き手を持つ）
 - AI が merge を打たなくなるので、今まで AI に取り込ませていた導入先は、人の手が 1 つ増える
 - 2 本の形は動かした実績が無い。最初に使う導入先で 1 本通してから既定を変えない
 
@@ -159,17 +165,19 @@ A。
 | TKP-4 | 文書 | harness | `commands/commit.md`「PR を作る」: 形で分ける。`feature` は設計 draft を積んだ PR を `gh pr create --draft` で出す。`design-and-feature` の設計の PR は base を機能の branch に | — | TKP-1 | R1.2・R2.1 | 文がある |
 | TKP-5 | 文書 | harness | `commands/finish-task.md` 手順 2: `design-and-feature` の設計の PR は base = 機能の branch を通す | — | TKP-1 | R1.2 | 文がある |
 | TKP-6 | 文書 | harness | `commands/start-task.md` 手順 5: `design-and-feature` のときだけ機能の branch を既定の branch から作る | — | TKP-1 | R1.2 | 文がある |
-| TKP-7 | 文書 | harness | `commands/new-draft.md` 手順 6・7・`templates/draft.md:17`・`commands/new-task.md`: 承認は PR の上（コメント「承認」）。`approved_at` と §12 の書き方 | — | — | R2.1・R2.3 | grep が 0 件 |
+| TKP-7 | 文書 | harness | `commands/new-draft.md` 手順 6・7・`templates/draft.md:17`・`commands/new-task.md`: 承認は PR の Approve（作者が TL の PR は会話の承認の記録）。`approved_at` と §12 の書き方 | — | — | R2.1・R2.3 | grep が 0 件 |
 | TKP-8 | 実装 | harness | `bin/hirai-task`: `_HISTORY_APPROVAL_RE`:3689 が新しい履歴の行を読む（今の「merge で承認」も読み続ける）。`fetch_closed_prs`・`is_design_pr`:4999-5017 が base を既定の branch に絞らずに設計の PR を拾う | — | TKP-7 | R2.1・R1.2 | selftest に 2 件足して通る |
-| TKP-9 | 文書 | harness | `skills/github-project/SKILL.md:11・20-24`・`docs/rules-reference/approval-view.md:3-13`・`glossary.md:64`・`approval-template.md:24・257・259`・`project-setup.md:17`・`task-ledger.md:10`・`git-and-pr.md:94`: PR の形は設定 `pr`、設計の承認（PR の上）と着手の承認（承認ビュー）と取り込み（人）を分ける | — | — | R2.1〜R2.5 | 文がある |
+| TKP-9 | 文書 | harness | `skills/github-project/SKILL.md:11・20-24`・`docs/rules-reference/approval-view.md:3-13`・`glossary.md:64`・`approval-template.md:24・257・259`・`project-setup.md:17`・`task-ledger.md:10`・`git-and-pr.md:94`: PR の形は設定 `pr`、承認（PR の Approve）と着手の承認（承認ビュー）と取り込み（TL）を分ける | — | — | R2.1〜R2.5 | 文がある |
 | TKP-10 | 文書 | harness | `rules/code.md:40-41`: 「1 PR = 1 feature」を形で分ける | — | — | R1.2 | 文がある |
 | TKP-11 | 文書 | harness | `commands/commit.md:46-55`・`commands/finish-task.md:98`・`rules/core.md:7`: `gh pr merge` を「AI は打たない。取り込みは人に頼む」に。`gh pr ready`・`gh pr review --approve` も AI がしない操作に | — | — | R3.1〜R3.3・R2.4 | grep の行がどれも「打たない」側 |
 | TKP-12 | 検査 | harness | `tests/smoke.sh`・`scripts/hirai_task_selftest.py`: 5 通りの値・「merge で承認」が無いこと | — | TKP-1〜TKP-11 | R1・R2 | exit 0。壊して FAIL を見る |
 | TKP-13 | 文書 | harness | `CHANGELOG.md`・`VERSION`・`.claude-plugin/plugin.json`・`.claude-plugin/marketplace.json`（`plugins[0].version`・`metadata.version`）・`README.md` を 4.7.0 に | — | TKP-12 | — | smoke case 9 が通る |
-| TKP-14 | 実装 | harness | 番の数え（R4）: `bin/hirai-task` の PR の読み（`_LOAD_PR_NODE` に comments の頭）・`scripts/hirai_load.py` の `turn_rows`・`scripts/hirai_board.py` の `your_turn`・`hooks/session-start.sh` の「あなたの番」の内訳・`commands/commit.md` と `commands/board.md` の渡し方の書き出し「設計を TL に渡す」 | — | TKP-1 | R4 | selftest に 4 通り（取り込み・設計の承認・エンジニアの番・2 本の形の設計の PR）を足して通る |
+| TKP-14 | 実装 | harness | 番の数え（R4）: `scripts/hirai_load.py` の `pr_turns`（1 か所）・`bin/hirai-task` の PR の読み（`reviewRequests`・`latestReviews`）と `line --refresh` の背景の子・`scripts/ghp-path.sh`（jq の判定を消す。`harness_ghp_write_turns`）・`scripts/hirai_board.py` の `your_turn`・`commands/board.md`・`skills/github-project/SKILL.md` | — | TKP-1・TKP-15 | R4 | selftest に場合（レビュー依頼中・Approve 後の再依頼・Approve 済みで Closes あり・作者が TL・TL 未設定・積み上げた PR・古い控え）を足して通る |
+| TKP-15 | 実装 | harness | 設定 `tl`（`TKM_HARNESS_TL`。`harness_tl`・`harness_settings_set tl`・`HC_TL`）と `commands/config.md`・README の設定の表 | — | TKP-1 | R1・R3.3 | `harness_tl` が読み・書く。不正な login は rc 2 |
 
 ## 12. 履歴
 
 - 2026-12-01 起案
 - 2026-12-01 承認（PR #14 の上のコメント。TL の会話での答えを AI が「記録: …」のコメントで残した。§8 の仮置き）
-- 2026-12-02 ラベルで管理しないと決めた（テックリード）。承認の印にラベル（「TL 承認済み」ほか）を使わない。承認は PR の上の TL のコメント「承認」と、会話での承認を AI が残す「記録: …」のコメントだけ。番の数え（R4）もラベルを読まない
+- 2026-12-02 ラベルで管理しないと決めた（テックリード）。承認の印にラベル（「TL 承認済み」ほか）を使わない。番の数え（R4）もラベルを読まない
+- 2026-12-02 承認の受け方を決め直した（テックリード）。「エンジニア OK」の段は無い。PR は Draft で出し、AI が `gh pr edit <n> --add-reviewer <TL>` で TL に頼み、TL が GitHub の Approve を押せば承認。実装を積んだら同じ TL にもう一度頼み、2 度目の Approve のあと TL が Ready for review にして squash で取り込む。TL は設定 `TKM_HARNESS_TL`。作者が TL の PR は依頼を出せない（API が 422）ので、TL が会話で承認し、AI が「記録: …」のコメントを残す。コメント「承認」で承認する決まりと「設計を TL に渡す」の書き出しは無くした。番の数え（R4）は判定を Python の `pr_turns` の 1 か所にし、開始時の 1 行の jq は消した

@@ -14,7 +14,7 @@
 ## 2. 仕事の組み立て
 
 - **3 段**: wave → feature → task。段は項目「種別」と sub-issue で表す。着手の承認は feature の単位で、人がボードで「着手可」に動かす。着手可の feature の子の task（目印なし）は、あとから足したものも着手してよい
-- **task**: feature の中の作業の 1 項目。PR の形は設定 `pr` で決まる（既定 `feature` は feature ごとに 1 本。`design-and-feature` は設計の PR と機能の PR の 2 本）。本文に含む task の `Closes #<番号>` を全部書く（`feature` の形では Draft の PR を開いた時点では書かず、実装を積んでから足す（`design-and-feature` の設計の PR には書かない））。設計の承認は PR の上、取り込み（merge）は人
+- **task**: feature の中の作業の 1 項目。PR の形は設定 `pr` で決まる（既定 `feature` は feature ごとに 1 本。`design-and-feature` は設計の PR と機能の PR の 2 本）。本文に含む task の `Closes #<番号>` を全部書く（`feature` の形では Draft の PR を開いた時点では書かず、実装を積んでから足す（`design-and-feature` の設計の PR には書かない））。設計の承認は PR の Approve（TL が押す）、取り込み（merge）は TL
 - **止める依存**: blocked by で表す。wave の行の並び順が wave の並び
 - **止めた設計**: 種別「設計メモ」・Status「保留」の issue にする。理由と再開条件は本文に書く
 

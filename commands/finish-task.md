@@ -83,9 +83,9 @@ git show --stat --name-only HEAD | grep 'docs/tasks/list.md'
 
 3 つ全部が成立した時点でタスク完了とする。
 
-## merge を頼む前の確かめ（どちらの形も）
+## TL にレビューを頼む前の確かめ（どちらの形も）
 
-PR が GitHub に出ているときだけ。取り込み（merge）は人がする。AI は打たず、PR のコメントで頼む。頼む前に、次の 3 つを 1 行ずつ報告する（`rules/code.md`「PR」と同じ内容）。
+PR が GitHub に出ているときだけ。承認は TL の Approve、取り込み（merge）は TL がする。AI は打たず、`gh pr edit <n> --add-reviewer <TL>`（TL は設定 `TKM_HARNESS_TL`。一度 Approve した人にも同じ操作で再依頼する）で頼む。作者が TL の PR は依頼を出さず、会話の承認を AI が「記録: …」のコメントで残す（`/tkm-harness:commit`）。頼む前に、次の 3 つを 1 行ずつ報告する（`rules/code.md`「PR」と同じ内容）。
 
 1. 必須の検査が全て pass: `gh pr checks <PR 番号>` の全行が pass（pending・fail が 1 行でもあれば頼まない）
 2. AI レビューが CRITICAL・HIGH 0 件で終わっている（巡数と残った指摘は PR 本文に書く）
@@ -95,4 +95,4 @@ PR が GitHub に出ているときだけ。取り込み（merge）は人がす�
 
 ## push は別扱い
 
-feature branch への `git push` と `gh pr create` はここでは実行しない。user が push を指示した時点で実行する。既定ブランチへの push は user 承認を取る。`gh pr merge`・`gh pr ready`・`gh pr review --approve` は、承認を取っても AI は打たない（取り込みは人に頼む。PR のコメントで頼み、本文は「承認」で始めない）。元に戻せない操作なので、**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。
+feature branch への `git push` と `gh pr create` はここでは実行しない。user が push を指示した時点で実行する。既定ブランチへの push は user 承認を取る。`gh pr merge`・`gh pr ready`・`gh pr review --approve` は、承認を取っても AI は打たない（承認と取り込みは TL がする。AI は `gh pr edit <n> --add-reviewer <TL>` で頼む）。元に戻せない操作なので、**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。

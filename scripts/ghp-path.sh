@@ -113,8 +113,9 @@ harness_ghp_form() {
 
 # harness_ghp_line [root] -> あなたの番 の行に埋め込む件数の中身 (見出し語は付けない)。
 # 形式: "N（承認 a・裁定 b・取り込み c）／進行中 d／待ち解け e（HH:MM 時点）"
-# 控えに設計の承認の件数 (design_approve) があれば "N（承認 a・設計の承認 s・裁定 b・取り込み c）／…" にする
-# (PR の読みが取れたときだけ。取り込みは Draft でない PR で、Draft の PR は数えない)。
+# 控えに TL の番の件数 (review・turn_ingest) があれば "N（承認 a・レビュー s・裁定 b・取り込み c）／…" にし、取り込みは
+# turn_ingest を使う (PR の状態から scripts/hirai_load.py の pr_turns が数えて `hirai-task line --refresh` が書く。ここでは数えない)。
+# 数が無い (TL 未設定・まだ数えていない) ときは "N（承認 a・裁定 b・取り込み c）／…" で、c は Project の開いている PR の項目の数。
 # form が ghp でない・控えが無い・件数 (a-d) が欠けている場合は空 + rc 1 を返す
 # (呼び出し側は台帳の形にフォールバックする)。gh は呼ばない (控えを読むだけ)。
 #
@@ -134,10 +135,13 @@ harness_ghp_line() {
   d="$(harness_ghp_cache_get "$f" in_progress)" || return 1
   e="$(harness_ghp_cache_get "$f" unblocked)" || e="—"
   hm="$(harness_ghp_cache_get "$f" fetched_hm)" || hm="—"
-  s="$(harness_ghp_cache_get "$f" design_approve)" || s=""
+  s="$(harness_ghp_cache_get "$f" review)" || s=""
+  if [ -n "$s" ]; then
+    c="$(harness_ghp_cache_get "$f" turn_ingest)" || c=0
+  fi
   n=$(( ${a:-0} + ${s:-0} + ${b:-0} + ${c:-0} )) 2>/dev/null || n="$a"
   if [ -n "$s" ]; then
-    printf '%s（承認 %s・設計の承認 %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）' \
+    printf '%s（承認 %s・レビュー %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）' \
       "$n" "$a" "$s" "$b" "$c" "$d" "$e" "$hm"
   else
     printf '%s（承認 %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）' \
@@ -153,7 +157,7 @@ harness_ghp_line() {
 harness_ghp_write_probe() (
   set -uo pipefail
   local f="${1:?}" form="${2:?}" pid="${3:-}" pn="${4:-}"
-  local o_a o_b o_c o_d o_fe o_hm o_s
+  local o_a o_b o_c o_d o_fe o_hm o_s o_i o_e
   mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
   o_a="$(harness_ghp_cache_get "$f" approve 2>/dev/null || true)"
   o_b="$(harness_ghp_cache_get "$f" arbitrate 2>/dev/null || true)"
@@ -161,32 +165,70 @@ harness_ghp_write_probe() (
   o_d="$(harness_ghp_cache_get "$f" in_progress 2>/dev/null || true)"
   o_fe="$(harness_ghp_cache_get "$f" fetched_epoch 2>/dev/null || true)"
   o_hm="$(harness_ghp_cache_get "$f" fetched_hm 2>/dev/null || true)"
-  o_s="$(harness_ghp_cache_get "$f" design_approve 2>/dev/null || true)"
+  o_s="$(harness_ghp_cache_get "$f" review 2>/dev/null || true)"
+  o_i="$(harness_ghp_cache_get "$f" turn_ingest 2>/dev/null || true)"
+  o_e="$(harness_ghp_cache_get "$f" turn_epoch 2>/dev/null || true)"
   [ -n "$pid" ] || pid="$(harness_ghp_cache_get "$f" project_id 2>/dev/null || true)"
   [ -n "$pn" ] || pn="$(harness_ghp_cache_get "$f" project_number 2>/dev/null || true)"
   harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$o_a" "$o_b" "$o_c" "$o_d" "$o_fe" "$o_hm" \
-    "$(date -u +%s 2>/dev/null || echo 0)" "$o_s"
+    "$(date -u +%s 2>/dev/null || echo 0)" "$o_s" "$o_i" "$o_e"
 )
 
-# harness_ghp_write_counts <file> <approve> <arbitrate> <ingest> <in_progress> [now_epoch] [design_approve] ->
+# harness_ghp_write_counts <file> <approve> <arbitrate> <ingest> <in_progress> [now_epoch] ->
 # 件数 (a-d) と、その取得時刻 (間隔判定用の UNIX epoch + 表示用のローカル HH:MM 文字列) を
 # 書く。form・project_id・project_number・probed_epoch は既存の値を残す。
 harness_ghp_write_counts() (
   set -uo pipefail
-  local f="${1:?}" a="${2:-0}" b="${3:-0}" c="${4:-0}" d="${5:-0}" now_epoch="${6:-}" s="${7:-}"
-  local form pid pn o_pe hm
+  local f="${1:?}" a="${2:-0}" b="${3:-0}" c="${4:-0}" d="${5:-0}" now_epoch="${6:-}"
+  local form pid pn o_pe hm s i e
   form="$(harness_ghp_cache_get "$f" form 2>/dev/null || echo ghp)"
   pid="$(harness_ghp_cache_get "$f" project_id 2>/dev/null || true)"
   pn="$(harness_ghp_cache_get "$f" project_number 2>/dev/null || true)"
   o_pe="$(harness_ghp_cache_get "$f" probed_epoch 2>/dev/null || echo 0)"
   [ -n "$now_epoch" ] || now_epoch="$(date -u +%s 2>/dev/null || echo 0)"
   hm="$(date +%H:%M 2>/dev/null)"
+  s="$(harness_ghp_cache_get "$f" review 2>/dev/null || true)"
+  i="$(harness_ghp_cache_get "$f" turn_ingest 2>/dev/null || true)"
+  e="$(harness_ghp_cache_get "$f" turn_epoch 2>/dev/null || true)"
   mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
-  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$now_epoch" "$hm" "$o_pe" "$s"
+  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$now_epoch" "$hm" "$o_pe" "$s" "$i" "$e"
+)
+
+# harness_ghp_write_turns <root> <review> <turn_ingest> -> 番の数え (TL の番) を控えに書く。ほかの値は残す。
+# 空の値はその key を消す (TL 未設定のとき。harness_ghp_line が前の形の 1 行に戻る)。数えるのは Python (scripts/hirai_load.py の pr_turns)。
+harness_ghp_write_turns() (
+  set -uo pipefail
+  local root="${1:-}" s="${2:-}" i="${3:-}" f form pid pn a b c d fe hm pe e
+  f="$(harness_ghp_cache_file "$root")"
+  [ -f "$f" ] || return 0
+  form="$(harness_ghp_cache_get "$f" form 2>/dev/null || echo ghp)"
+  pid="$(harness_ghp_cache_get "$f" project_id 2>/dev/null || true)"
+  pn="$(harness_ghp_cache_get "$f" project_number 2>/dev/null || true)"
+  a="$(harness_ghp_cache_get "$f" approve 2>/dev/null || true)"
+  b="$(harness_ghp_cache_get "$f" arbitrate 2>/dev/null || true)"
+  c="$(harness_ghp_cache_get "$f" ingest 2>/dev/null || true)"
+  d="$(harness_ghp_cache_get "$f" in_progress 2>/dev/null || true)"
+  fe="$(harness_ghp_cache_get "$f" fetched_epoch 2>/dev/null || true)"
+  hm="$(harness_ghp_cache_get "$f" fetched_hm 2>/dev/null || true)"
+  pe="$(harness_ghp_cache_get "$f" probed_epoch 2>/dev/null || echo 0)"
+  e="$(date -u +%s 2>/dev/null || echo 0)"
+  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$fe" "$hm" "$pe" "$s" "$i" "$e"
+)
+
+# harness_ghp_turn_stale [root] -> 番の数えを取り直す時期なら rc 0 (form が ghp で、turn_epoch が無いか HARNESS_GHP_COUNTS_STALE 秒より古い)。
+harness_ghp_turn_stale() (
+  set -uo pipefail
+  local f e now
+  f="$(harness_ghp_cache_file "${1:-}")"
+  [ "$(harness_ghp_cache_get "$f" form 2>/dev/null)" = "ghp" ] || return 1
+  e="$(harness_ghp_cache_get "$f" turn_epoch 2>/dev/null || echo 0)"
+  now="$(date -u +%s 2>/dev/null || echo 0)"
+  [ "$e" -gt 0 ] 2>/dev/null || return 0
+  [ "$(( now - e ))" -ge "${HARNESS_GHP_COUNTS_STALE:-$HARNESS_GHP_COUNTS_STALE_DEFAULT}" ] 2>/dev/null
 )
 
 # harness_ghp_write_raw <file> <form> <pid> <pn> <a> <b> <c> <d> <fetched_epoch> <fetched_hm>
-#   <probed_epoch> [design_approve] -> 上の 2 つが共有する実際の書き込み。空の値はその key を書かない
+#   <probed_epoch> [review] [turn_ingest] [turn_epoch] -> 上の 3 つが共有する実際の書き込み。空の値はその key を書かない
 # (呼び出し側が「まだ無い」と「0」を区別できるようにする)。*_epoch は UNIX 時刻の整数
 # (間隔の計算専用。日時の文字列を逆算しない — GNU date の -d と BSD date の -jf は書式が
 # 違い、両対応は事故のもとになるため)。fetched_hm は書き込み時点の**手元のローカル時刻**を
@@ -194,7 +236,7 @@ harness_ghp_write_counts() (
 harness_ghp_write_raw() (
   set -uo pipefail
   local f="${1:?}" form="${2:?}" pid="${3:-}" pn="${4:-}" \
-        a="${5:-}" b="${6:-}" c="${7:-}" d="${8:-}" fe="${9:-}" hm="${10:-}" pe="${11:-0}" ds="${12:-}" tmp
+        a="${5:-}" b="${6:-}" c="${7:-}" d="${8:-}" fe="${9:-}" hm="${10:-}" pe="${11:-0}" rv="${12:-}" ti="${13:-}" te="${14:-}" tmp
   tmp="$f.tmp.$$"
   {
     printf '{\n  "form": "%s",\n' "$form"
@@ -204,30 +246,14 @@ harness_ghp_write_raw() (
     [ -n "$b" ] && printf '  "arbitrate": %s,\n' "$b"
     [ -n "$c" ] && printf '  "ingest": %s,\n' "$c"
     [ -n "$d" ] && printf '  "in_progress": %s,\n' "$d"
-    [ -n "$ds" ] && printf '  "design_approve": %s,\n' "$ds"
+    [ -n "$rv" ] && printf '  "review": %s,\n' "$rv"
+    [ -n "$ti" ] && printf '  "turn_ingest": %s,\n' "$ti"
+    [ -n "$te" ] && printf '  "turn_epoch": %s,\n' "$te"
     [ -n "$fe" ] && printf '  "fetched_epoch": %s,\n' "$fe"
     [ -n "$hm" ] && printf '  "fetched_hm": "%s",\n' "$hm"
     printf '  "probed_epoch": %s\n}\n' "${pe:-0}"
   } > "$tmp" 2>/dev/null && mv -f "$tmp" "$f" 2>/dev/null
 )
-
-# harness_ghp_pr_turn_counts <owner> <repo> -> "設計の承認 取り込み" を stdout (開いている PR を新しい 50 本まで読む)。
-# 設計の承認: Draft で「設計を TL に渡す」で始まるコメントがあり、そのあとに承認 (「承認」「記録:」で始まるコメント) が無い PR、と、base が既定の branch でない Draft でない PR で承認が無いもの。
-# 取り込み: Draft でない PR のうち上に当たらないもの。Draft のそれ以外はエンジニアの番で、どちらにも数えない。
-# 書き出しの語は scripts/hirai_load.py (HANDOFF_MARK・APPROVAL_MARKS) と同じ。gh の失敗は rc 非 0。
-harness_ghp_pr_turn_counts() {
-  local q jq
-  q='query($o:String!,$r:String!){repository(owner:$o,name:$r){defaultBranchRef{name} pullRequests(states:OPEN,first:50){nodes{isDraft baseRefName comments(last:20){nodes{body}}}}}}'
-  jq='.data.repository as $r | ($r.defaultBranchRef.name // "") as $d | $r.pullRequests.nodes
-    | map(. as $p | [($p.comments.nodes // [])[].body | sub("^\\s+";"")] as $h
-      | ([$h | to_entries[] | select(.value | startswith("設計を TL に渡す")) | .key] | max // -1) as $i
-      | (any($h[]; startswith("承認") or startswith("記録:"))) as $any
-      | (any($h[$i + 1:][]; startswith("承認") or startswith("記録:"))) as $after
-      | if $p.isDraft then (if $i >= 0 and ($after | not) then "d" else "e" end)
-        elif ($d != "" and $p.baseRefName != $d and ($any | not)) then "d" else "i" end)
-    | "\(map(select(. == "d")) | length) \(map(select(. == "i")) | length)"'
-  gh api graphql -f query="$q" -f o="${1:?}" -f r="${2:?}" --jq "$jq"
-}
 
 # harness_ghp_refresh <background|now> [root] -> 常に rc 0 (fail-open)。
 # gh を叩く唯一の入り口。gh 不在・git remote 不在・GHP でないリポでは、静かに抜ける。
@@ -351,13 +377,8 @@ harness_ghp_refresh() (
       case "$c" in ''|*[!0-9]*) c="" ;; esac
       case "$d" in ''|*[!0-9]*) d="" ;; esac
       if [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -n "$d" ]; then
-        # 取り込み (c) は Draft の PR を数えない。PR の読み (q3) が取れたときだけ c を置き換え、設計の承認 (s) を足す
-        local s="" q3_out
-        q3_out="$(harness_ghp_pr_turn_counts "$owner" "$repo" 2>/dev/null)" || q3_out=""
-        case "$q3_out" in
-          [0-9]*" "[0-9]*) s="${q3_out% *}"; c="${q3_out#* }" ;;
-        esac
-        harness_ghp_write_counts "$f" "$a" "$b" "$c" "$d" "$now" "$s"
+        # TL の番 (レビュー・取り込み) はここで数えない。`hirai-task line --refresh` が Python の pr_turns で数え、harness_ghp_write_turns で控えに足す
+        harness_ghp_write_counts "$f" "$a" "$b" "$c" "$d" "$now"
       fi
     fi
     # 失敗 (gh 非 0 終了・応答が数字 4 つの形でない) はここで既存の counts を書き換えずに

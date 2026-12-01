@@ -15,7 +15,7 @@ FAILED=0
 # (CLAUDECODE=1 だと settings の file を読まない。必要な検査は env で付け直す)
 unset CLAUDE_PLUGIN_ROOT CLAUDECODE HC_TASKS HC_WORKTREE HC_NOTIFY TKM_HARNESS_TASKS TKM_HARNESS_WORKTREE TKM_HARNESS_NOTIFY \
   HC_MODE HC_AUTO_SYNC TKM_HARNESS_MODE TKM_HARNESS_AUTO_SYNC TKM_HARNESS_PROJECT TKM_HARNESS_REPO TKM_HARNESS_LOAD_DEADLINE TKM_HARNESS_LOAD_DEADLINE_LABEL \
-  TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI HIRAI_TASK_PROJECT HIRAI_TASK_REPO HC_PR TKM_HARNESS_PR
+  TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI HIRAI_TASK_PROJECT HIRAI_TASK_REPO HC_PR TKM_HARNESS_PR HC_TL TKM_HARNESS_TL
 R6_SKIP_FILE="$(mktemp)"   # HARNESS_SMOKE_QUICK=1 で飛ばした壊した複製の本数（r6_suite は $( ) の中で動くのでファイルに足す）
 
 # mkt -> 実体の path (pwd -P) にした使い捨ての dir。macOS の /var → /private/var の違いで、実体を返す script の出力と期待値が食い違わない
@@ -248,6 +248,9 @@ r6_update_checks() {
   # 「merge で承認」の文が、手順・雛形・規範に残っていない (TKP-12)
   o="$(cd "$s" && grep -rnE 'merge を承認とみなす|merge で承認|merge で受け' commands templates skills rules docs/rules-reference 2>/dev/null || true)"
   [ -z "$o" ] || echo "FAIL E-no-merge-approval 「merge で承認」の文が残っている: $o"
+  # コメント「承認」で承認する決まりと「設計を TL に渡す」の書き出しが、手順・雛形・規範・番の数えに残っていない (2026-12-02。承認は PR の Approve)
+  o="$(cd "$s" && grep -rnE '設計を TL に渡す|コメント「承認」|「承認」で始め' commands templates skills rules docs/rules-reference scripts/hirai_load.py scripts/hirai_board.py scripts/ghp-path.sh bin/hirai-task 2>/dev/null || true)"
+  [ -z "$o" ] || echo "FAIL E-no-comment-approval コメントで承認する決まりが残っている: $o"
   rm -f "$M/.claude/settings.json"; printf 'tasks: github-project\nworktree: block\n' > "$M/.claude/mode.yml"
   # E2 root の解き方 (fix8): 自分の .claude を持つパッケージはそこ・持たないサブディレクトリは toplevel・HOME が git のときは dir のまま
   #     worktree: は toplevel の mode.yml だけ・台帳と state もそこの root を見る
@@ -1316,6 +1319,22 @@ chk tkp-set-pr "0/design-and-feature" "$rc1/$(fn "$P" -- harness_setting pr "$P"
 fn "$P" -- harness_settings_set pr feature "$P" >/dev/null 2>&1
 chk tkp-set-pr-feature "feature" "$(fn "$P" -- harness_setting pr "$P")"
 chk tkp-set-pr-bad "2/2/feature" "$(fn "$P" -- harness_settings_set pr weird "$P" >/dev/null 2>&1; echo $?)/$(fn "$P" -- harness_settings_set pr "" "$P" >/dev/null 2>&1; echo $?)/$(fn "$P" -- harness_setting pr "$P")"
+# --- TKP (4.7.0): 設定 tl (TL の GitHub の login)。設定なし・settings の file・一時の上書き・環境変数と、書く側の受け付けと拒否 ---
+rm_cfg
+chk tkp-tl-none "" "$(fn "$P" -- harness_tl "$P")"
+J TKM_HARNESS_TL tech-lead > "$P/.claude/settings.json"
+chk tkp-tl-file "tech-lead" "$(fn "$P" -- harness_tl "$P")"
+chk tkp-tl-hc "other-tl" "$(fn "$P" HC_TL=other-tl -- harness_tl "$P")"
+chk tkp-tl-env "env-tl" "$(fn "$P" TKM_HARNESS_TL=env-tl -- harness_tl "$P")"
+rm_cfg
+fn "$P" -- harness_settings_set tl Tech-Lead-1 "$P" >/dev/null 2>&1; rc1=$?
+chk tkp-set-tl "0/Tech-Lead-1" "$rc1/$(fn "$P" -- harness_tl "$P")"
+bad=""
+for v in "" "a b" "-lead" "lead_x" "a/b" "$(printf 'a%.0s' $(seq 1 40))"; do
+  fn "$P" -- harness_settings_set tl "$v" "$P" >/dev/null 2>&1; [ "$?" -eq 2 ] || bad="$bad [$v]"
+done
+chk tkp-set-tl-bad "" "$bad"
+chk tkp-set-tl-nowrite "Tech-Lead-1" "$(fn "$P" -- harness_tl "$P")"
 rm_cfg
 rm_cfg
 # 移行: mode.yml の mode・auto_sync・load_*・nightly_ci を settings へ写す (mode は settings.local.json・ほかは settings.json)。写し先に値が在れば写さない。mode.yml の行は消さない

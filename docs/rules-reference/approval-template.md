@@ -254,9 +254,9 @@ issue の本文では `<!-- card:work -->` で囲む。
 | ルール追加 | `add-rule.md` | 工程 ⑥ の配置前 / 工程 ⑤ の削除候補 | 承認 |
 | ルールの提案（セッション終わり） | `state.md` | 手順 11 | 承認 |
 | ルールの棚卸し（降格・失効の判断） | `rules-audit.md` | 分類 3・4 を user に選ばせるところ | 判断 |
-| 設計 draft の承認 | `new-draft.md` | PR の上（コメント「承認」） | 承認 |
+| 設計 draft の承認 | `new-draft.md` | PR の Approve（TL が押す。AI は依頼するだけ） | 承認 |
 | タスク着手（依存が未完了のとき） | `start-task.md` | 手順 3 | 承認 |
-| タスク完了（step が残っているとき）/ 既定の branch への push（PR の取り込みは人に頼む。AI は打たない） | `finish-task.md` | 手順 4 / 末尾 | 承認 |
+| タスク完了（step が残っているとき）/ 既定の branch への push（PR の承認と取り込みは TL がする。AI は打たない） | `finish-task.md` | 手順 4 / 末尾 | 承認 |
 | commit の分割 / 元に戻せない操作 | `commit.md` | 手順 3 / 「承認が要る操作」 | 承認 |
 | 費用や動きに影響する設定変更 | `config.md` | 2（ultracode）/ 7（更新の自動化） | 承認 |
 | 参照されていないファイルの削除 | `verify.md` | 6 | 承認 |
