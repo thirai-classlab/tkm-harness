@@ -379,7 +379,7 @@ EOF_F
 }
 
 # harness_setting <項目> [root] [files] -> 上の優先 1〜4 で決めた値をそのまま stdout (無ければ空。既定と未知の値の扱いは呼ぶ側)。常に rc 0。
-# 項目は mode・auto_sync・tasks・worktree・notify・load_on_start・project・repo・load_deadline・load_deadline_label・load_mainline・load_mainline_label・nightly_ci。
+# 項目は mode・auto_sync・tasks・worktree・notify・load_on_start・pr・project・repo・load_deadline・load_deadline_label・load_mainline・load_mainline_label・nightly_ci。
 # 3 つ目の引数 files は「この root は会話のリポでない」の印 (worktree-guard が別のリポの対象を決めるとき): 2 を使わず 3 を読む。
 harness_setting() {
   local item="${1:-}" root="${2:-${CLAUDE_PROJECT_DIR:-$PWD}}" up hc env v="" first=1

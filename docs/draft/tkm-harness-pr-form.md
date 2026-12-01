@@ -11,7 +11,7 @@ supersedes: —
 wave: —
 status: 承認
 approvals: 要件=PR #14 設計=PR #14 task=PR #14
-approved_at: 2026-12-01（PR #14。TL が会話で承認。作者と同じアカウントで GitHub の Approve が付かないため、PR のコメントに記録）
+approved_at: 2026-12-01（PR #14 の上の承認）
 merged_into:
 
 起案: 2026-12-01。
@@ -33,7 +33,7 @@ merged_into:
 
 **位置**: ハーネスの改善。tkm-harness の PR 1 本（4.7.0）
 
-**承認すると**: §11 の 14 か所を直す。何も書かないリポは、PR の本数は今と同じ（`tasks: github-project` は feature ごとに 1 本、台帳の形は task ごとに 1 本）。ただし AI は merge を打たなくなる（取り込みは人）。戻せる（設定を消すか、この PR を戻す）
+**承認すると**: §11-3 の 13 件を直す。何も書かないリポは、PR の本数は今と同じ（`tasks: github-project` は feature ごとに 1 本、台帳の形は task ごとに 1 本）。ただし AI は merge を打たなくなる（取り込みは人）。戻せる（設定を消すか、この PR を戻す）
 
 **しないと**:
 - 2 本の形へ移るとき、手順の文を手で全部書き換えることになる（今の文は 1 本だけ: `skills/github-project/SKILL.md:11`・`commands/commit.md:59`・`rules/code.md:40`）
@@ -55,7 +55,7 @@ merged_into:
 
 ### 要件 TKP-R2: システムは、設計の承認を PR の上の TL の承認で受け、着手の承認と取り込みと分ける
 - TKP-R2.1 Given `feature` の形で、feature が着手可になり `hirai-task start` で進行中の Draft の PR に設計 draft を積んだ When TL が PR にコメント「承認」を書くかラベル「TL 承認済み」を付ける Then AI は設計 draft の `approved_at:` を `<日付>（PR #<n> の上の承認）` にし、§12 に `- <日付> 承認（PR #<n> の上のコメント）` を足してから、同じ PR に実装を積む
-- TKP-R2.2 Given 承認（コメント「承認」かラベル「TL 承認済み」）が無い When AI が実装を積もうとする Then 積まずに、PR のコメントでエンジニアに渡す
+- TKP-R2.2 Given 承認（コメント「承認」かラベル「TL 承認済み」。会話での承認は AI の「記録: …」のコメント）が無い When AI が実装を積もうとする Then 積まずに、PR のコメントでエンジニアに渡す
 - TKP-R2.3 Given 起票の元になる設計 draft（`new --from-table`）を PR で出した When TL が PR の上で承認する Then AI は `status: 承認`・`approvals:` の段・`approved_at:` を書き、merge を待たずに起票してよい。feature を着手可にするのは今までどおり人（承認ビュー）
 - TKP-R2.4 Given 承認された PR When 取り込みを頼む Then 取り込み（merge）は承認とは別に人に頼み、merge を承認と書かない
 - TKP-R2.5 Given TL が自分で AI を動かした PR When 設計を承認に回す Then エンジニアの確かめを TL が兼ねる（GitHub の Approve は作者自身では押せないので、コメント「承認」で残す）
@@ -111,6 +111,7 @@ A。
 - 未決: GitHub の Approve も承認として数えるか（資料はコメント「承認」とラベル「TL 承認済み」）。既定は数えない（仮置き）
 - 未決: `feature` の形で `Closes` を本文に書く時期（Draft の PR を開いた時点で task がレビュー中に動く）。既定は「実装を積んでから書く」（仮置き）
 - 未決: `commands/commit.md:59`・`rules/code.md:40` の「差分が 500 行を超えるなら feature を割って、下の PR から積む」を残すか（決まったことは「小さい PR は作らない」）。既定は残す（仮置き）
+- 会話での承認も受ける（仮置き）。user が会話で明示した承認は、AI が PR に「記録: …」で始まるコメントで残す（本文を「承認」で始めない）。`commands/commit.md`・`commands/new-draft.md`・`skills/github-project/SKILL.md`・TKP-R2.2 は同じ言い方にする
 - 未決: TL のコメント「承認」を書き手で見分ける手段（TL の GitHub の名前を置く設定が無い）。当面は TKP-R3.3 で AI が「承認」で始まるコメントを書かないことで見分ける（仮置き）
 - AI が merge を打たなくなるので、今まで AI に取り込ませていた導入先は、人の手が 1 つ増える
 - 2 本の形は動かした実績が無い。最初に使う導入先で 1 本通してから既定を変えない
@@ -153,7 +154,7 @@ A。
 | TKP-6 | 文書 | harness | `commands/start-task.md` 手順 5: `design-and-feature` のときだけ機能の branch を既定の branch から作る | — | TKP-1 | R1.2 | 文がある |
 | TKP-7 | 文書 | harness | `commands/new-draft.md` 手順 6・7・`templates/draft.md:17`・`commands/new-task.md`: 承認は PR の上（コメント「承認」かラベル「TL 承認済み」）。`approved_at` と §12 の書き方 | — | — | R2.1・R2.3 | grep が 0 件 |
 | TKP-8 | 実装 | harness | `bin/hirai-task`: `_HISTORY_APPROVAL_RE`:3689 が新しい履歴の行を読む（今の「merge で承認」も読み続ける）。`fetch_closed_prs`・`is_design_pr`:4999-5017 が base を既定の branch に絞らずに設計の PR を拾う | — | TKP-7 | R2.1・R1.2 | selftest に 2 件足して通る |
-| TKP-9 | 文書 | harness | `skills/github-project/SKILL.md:11・20-24`・`docs/rules-reference/approval-view.md:3-13`・`glossary.md:64`・`project-setup.md:17`・`task-ledger.md:10`・`git-and-pr.md:94`: PR の形は設定 `pr`、設計の承認（PR の上）と着手の承認（承認ビュー）と取り込み（人）を分ける | — | — | R2.1〜R2.4 | 文がある |
+| TKP-9 | 文書 | harness | `skills/github-project/SKILL.md:11・20-24`・`docs/rules-reference/approval-view.md:3-13`・`glossary.md:64`・`approval-template.md:24・257・259`・`project-setup.md:17`・`task-ledger.md:10`・`git-and-pr.md:94`: PR の形は設定 `pr`、設計の承認（PR の上）と着手の承認（承認ビュー）と取り込み（人）を分ける | — | — | R2.1〜R2.5 | 文がある |
 | TKP-10 | 文書 | harness | `rules/code.md:40-41`: 「1 PR = 1 feature」を形で分ける | — | — | R1.2 | 文がある |
 | TKP-11 | 文書 | harness | `commands/commit.md:46-55`・`commands/finish-task.md:98`・`rules/core.md:7`: `gh pr merge` を「AI は打たない。取り込みは人に頼む」に。`gh pr ready`・`gh pr review --approve`・ラベルの付与も AI がしない操作に | — | — | R3.1〜R3.3・R2.4 | grep の行がどれも「打たない」側 |
 | TKP-12 | 検査 | harness | `tests/smoke.sh`・`scripts/hirai_task_selftest.py`: 5 通りの値・「merge で承認」が無いこと | — | TKP-1〜TKP-11 | R1・R2 | exit 0。壊して FAIL を見る |
@@ -162,4 +163,4 @@ A。
 ## 12. 履歴
 
 - 2026-12-01 起案
-- 2026-12-01 承認（PR #14。TL の会話での答えを PR のコメントに記録）
+- 2026-12-01 承認（PR #14 の上のコメント。TL の会話での答えを AI が「記録: …」のコメントで残した。§8 の仮置き）

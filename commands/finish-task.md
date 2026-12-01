@@ -24,7 +24,7 @@ exit code が 2 (プラグイン本体が見つからない) なら、その場�
 引数が空なら `hirai-task today` の結果から 進行中 の id を選び、どの id を完了させるか聞き返して停止する。
 
 1. issue `<task-id>` の本文の「完了条件」の節から検証コマンドを取り出す（`gh issue view <task-id> --json body --jq .body` などで読む）。1 つずつ実行し、1 つでも exit code が 0 以外なら、その出力の末尾 20 行を提示して停止する。完了条件が書かれていなければ `/tkm-harness:verify` を実行し、build / test / lint が全部 exit 0 になることを確認する。
-2. PR の `Closes` と base を確かめる。`gh pr view --json baseRefName,closingIssuesReferences` を実行する。`baseRefName` が既定ブランチ（`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name` で引く）でない、または `closingIssuesReferences` が空なら、base を既定ブランチに直すか `Closes #<task-id>` を足すよう案内して停止する。ただし `harness_pr_form "$PWD"` が `design-and-feature` のときの設計の PR（`Closes` を持たない）は、`baseRefName` が機能の branch であることを通す（機能の branch は `hirai-task` の branch と同じ名前で、既定ブランチでないこと）。機能の PR は今までどおり base が既定ブランチで `Closes` が要る。
+2. PR の `Closes` と base を確かめる。`gh pr view --json baseRefName,closingIssuesReferences` を実行する。`baseRefName` が既定ブランチ（`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name` で引く）でない、または `closingIssuesReferences` が空なら、base を既定ブランチに直すか `Closes #<task-id>` を足すよう案内して停止する。ただし `harness_pr_form "$PWD"` が `design-and-feature` のときの設計の PR（`Closes` を持たない）は、`baseRefName` が機能の branch であることを通す（機能の branch は `/tkm-harness:start-task` 手順 5 の `<type>/<slug>`。既定ブランチでないこと）。設計の PR のときは確かめだけで止め、手順 3 には進まない（手順 3 は機能の PR で行う）。機能の PR は今までどおり base が既定ブランチで `Closes` が要る。
 3. `hirai-task review <task-id>` を呼ぶ（Status を レビュー中 に書くだけの補助。2 の確認はこのコマンドの役目ではない）。進行中の task にだけ使える（承認待ち・着手可などからは exit 2）。`$HT` が `なし` なら「hirai-task が見つからない（プラグインが壊れている。`/plugin install tkm-harness@tkm-harness` で入れ直す）」と 1 行で報告して終了する（台帳の手順にもフォールバックしない）。
 4. 台帳は読まない・書かない（GitHub Project の形は台帳を持たない）。実装の commit は通常の作業中（`/tkm-harness:commit` 等）に作られている前提とし、ここでは新たに commit を作らない。
 

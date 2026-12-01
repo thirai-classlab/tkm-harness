@@ -11954,6 +11954,15 @@ def main() -> int:
         t('today の no-issue の merge: 既定の branch 向けの PR だけを数える（機能の branch 向けは数えない）',
           _today_no_issue_counts_only_default_branch)
 
+        def _today_wires_default_branch_to_no_issue_line() -> None:
+            # today から絞りへの配線: 偽の gh の default_branch は stg。base が stg の 1 件だけを数える。
+            a = _pr(71, ['no-issue'], _days_ago(1))
+            b = _pr(72, ['no-issue'], _days_ago(1)); b['base'] = {'ref': 'feature/x'}
+            assert _no_issue_line([a, b]) == 'no-issue の merge（7 日）1 件: #71', _no_issue_line([a, b])
+
+        t('today: 既定の branch を no-issue の merge の絞りへ渡す（base が stg と feature/x の 2 件のうち 1 件だけ数える）',
+          _today_wires_default_branch_to_no_issue_line)
+
         def _today_no_issue_cut_off_uses_updated_at() -> None:
             # 100 件目の「更新」が窓の中なら、merge が古くても先に窓内の PR が残りうる（更新で見る）。
             recent = [_pr(500 + n, [], _days_ago(1), _days_ago(1)) for n in range(99)]

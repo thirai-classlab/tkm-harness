@@ -15,7 +15,7 @@ FAILED=0
 # (CLAUDECODE=1 だと settings の file を読まない。必要な検査は env で付け直す)
 unset CLAUDE_PLUGIN_ROOT CLAUDECODE HC_TASKS HC_WORKTREE HC_NOTIFY TKM_HARNESS_TASKS TKM_HARNESS_WORKTREE TKM_HARNESS_NOTIFY \
   HC_MODE HC_AUTO_SYNC TKM_HARNESS_MODE TKM_HARNESS_AUTO_SYNC TKM_HARNESS_PROJECT TKM_HARNESS_REPO TKM_HARNESS_LOAD_DEADLINE TKM_HARNESS_LOAD_DEADLINE_LABEL \
-  TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI HIRAI_TASK_PROJECT HIRAI_TASK_REPO
+  TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI HIRAI_TASK_PROJECT HIRAI_TASK_REPO HC_PR TKM_HARNESS_PR
 R6_SKIP_FILE="$(mktemp)"   # HARNESS_SMOKE_QUICK=1 で飛ばした壊した複製の本数（r6_suite は $( ) の中で動くのでファイルに足す）
 
 # mkt -> 実体の path (pwd -P) にした使い捨ての dir。macOS の /var → /private/var の違いで、実体を返す script の出力と期待値が食い違わない
@@ -237,6 +237,17 @@ r6_update_checks() {
   o="$(cd "$M" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M" HARNESS_UPDATE_CHECK=off \
         bash "$s/hooks/session-start.sh" 2>&1 </dev/null | head -1)"
   case "$o" in *'pr: feature（台帳の形では 2 本の形を使わない）'*) : ;; *) echo "FAIL E-pr-ledger 台帳の形の design-and-feature の断りが 1 行目に出ない: [$o]" ;; esac
+  # 開始時の 1 行目: pr が feature と未知の値のときは、どちらも「pr: feature」(断りも元の値も付かない)
+  for pv in feature weird; do
+    printf '{"env":{"TKM_HARNESS_PR":"%s"}}\n' "$pv" > "$M/.claude/settings.json"
+    o="$(cd "$M" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M" HARNESS_UPDATE_CHECK=off \
+          bash "$s/hooks/session-start.sh" 2>&1 </dev/null | head -1)"
+    case "$o" in *'pr: feature'*) : ;; *) echo "FAIL E-pr-line1-$pv pr=$pv の開始時の 1 行目に pr: feature が出ない: [$o]" ;; esac
+    case "$o" in *'pr: feature（'*|*'design-and-feature'*|*weird*) echo "FAIL E-pr-line1-$pv-clean pr=$pv の 1 行目に断りや元の値が出た: [$o]" ;; esac
+  done
+  # 「merge で承認」の文が、手順・雛形・規範に残っていない (TKP-12)
+  o="$(cd "$s" && grep -rnE 'merge を承認とみなす|merge で承認|merge で受け' commands templates skills rules docs/rules-reference 2>/dev/null || true)"
+  [ -z "$o" ] || echo "FAIL E-no-merge-approval 「merge で承認」の文が残っている: $o"
   rm -f "$M/.claude/settings.json"; printf 'tasks: github-project\nworktree: block\n' > "$M/.claude/mode.yml"
   # E2 root の解き方 (fix8): 自分の .claude を持つパッケージはそこ・持たないサブディレクトリは toplevel・HOME が git のときは dir のまま
   #     worktree: は toplevel の mode.yml だけ・台帳と state もそこの root を見る

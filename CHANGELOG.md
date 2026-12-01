@@ -13,6 +13,9 @@
 - **`hirai-task`**: `today` の merged-designs が base を絞らずに設計の PR を拾う（2 本の形の設計の PR は base が機能の branch）。`no-issue` の merge の数えは、数える側で既定の branch 向けだけに絞る（今までと同じ数え方）。履歴の「承認（PR #<n> の上のコメント）」の行も承認の PR として読み、今の「merge で承認」も読み続ける
 - **手順の文**: `commands/commit.md`（PR を作る・AI が打たない操作）・`finish-task.md`・`start-task.md`・`new-draft.md`・`config.md`・`templates/draft.md`・`skills/github-project/SKILL.md`・`rules/code.md`・`docs/rules-reference/` を、上の形に合わせた
 - **試験**: `tests/smoke.sh` に、設定なし・`feature`・`design-and-feature`・未知・台帳の形の 5 通りの `harness_pr_form` と、書く側の受け付けと拒否、開始時の 1 行目の `pr:` を足した。`scripts/hirai_task_selftest.py` に、履歴の新しい形と、base を絞らない設計の PR の取得、no-issue の数えの base の絞りを足した
+- **T0 の残り**: `rules/core.md` の「承認が要る操作」から取り込みの文を削り、「AI がしないこと」の 1 行と重ならないようにした（9620 → 9537 bytes）。T0 常時ロードは 5966 → 約 5938 tokens（bytes から 3 で割った計算。smoke case 4 での再測は未実施）で、警告 6000 まで残りは約 60 tokens
+- **会話での承認（仮置き）**: user が会話で明示した承認も受ける。AI は PR に「記録: …」で始まるコメントで残す（本文を「承認」で始めない）。`commands/commit.md`・`new-draft.md`・`skills/github-project/SKILL.md`・設計メモ §8 の言い方をそろえた
+- **Draft で出して承認まで実装を積まない手順**は、`tasks: github-project` で設計 draft を積む feature のときだけ。台帳の形と、設計 draft を持たない PR は今までどおり実装を積んで出す
 - **しないこと**: GitHub の ruleset・ラベルの作成・CODEOWNERS・承認の検査は作らない（ラベル「TL 承認済み」は導入先が作ったときだけ読む）。2 本の形は動かした実績が無いので、最初に使う導入先で 1 本通してから既定を変えない
 
 ## 4.6.0

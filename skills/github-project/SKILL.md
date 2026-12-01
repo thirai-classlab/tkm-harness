@@ -19,7 +19,7 @@ description: GitHub Project でやること（wave・feature・task の issue �
 
 ## 承認の場所とカード（v2.8.0）
 
-承認は 3 つに分かれる。設計の承認は PR の上（TL のコメント「承認」かラベル「TL 承認済み」）、着手の承認は承認ビュー（人が「着手可」に動かす）、取り込み（merge）は人がする。取り込みは承認ではなく、AI は `gh pr merge` を打たない。
+承認は 3 つに分かれる。設計の承認は PR の上（TL のコメント「承認」かラベル「TL 承認済み」。会話で明示の承認があれば、AI が「記録: …」で始まるコメントで残す。TL が自分で AI を動かした PR は、エンジニアの確かめを TL が兼ね、コメント「承認」で残す）、着手の承認は承認ビュー（人が「着手可」に動かす）、取り込み（merge）は人がする。取り込みは承認ではなく、AI は `gh pr merge` を打たない。
 
 - **着手の承認は承認ビューで受ける**: メインエージェントは、承認待ちの feature の本文の先頭に承認カードを置き、`hirai-task card <n> --sync` で項目「ひとこと」「推奨」に写す ／ 例: 会話では「承認ビューに 3 件あります（推奨: 承認する 2・承認しない 1）」と件数を伝える ／ 失効: 承認を別の場（会議・外部の道具）に移したとき
 - **承認ビューの答えを拾う**: メインエージェントは、会話の最初に `hirai-task comments` で承認ビューの答え（承認しない・直して出し直す・条件つき）を拾い、カードと本文の承認の記録を直す ／ 例: 「直して出し直す: 範囲を画面 1 つに」→ カードを直して `--sync` ／ 失効: なし
@@ -47,7 +47,7 @@ description: GitHub Project でやること（wave・feature・task の issue �
 
 ### 会話の始まりに表が入る（コーディネーターの会話）
 
-親がいない会話（コーディネーター）には、会話の始まり・`/clear`・圧縮のあと（SessionStart の startup・resume・clear・compact）に、`hirai-task load --cached` の表が `additionalContext` として丸ごと入る（GitHub は叩かない。控えの古さを 1 行添える。控えが無ければ「進みの表の控えがありません（`hirai-task load` で作る）」の 1 行だけ）。担当の会話・GitHub Project で回さないリポ・親の有無を判定できないとき（1 行で断る）は入らない。`TKM_HARNESS_LOAD_ON_START=off`（settings.json の env）で止める（既定は入れる）。このほか、コーディネーターの会話では、振り出し（`orca orchestration worker-start`・`orca worktree set --issue`・`hirai-task` / `gh-task.sh` の `assign`・`start`）と完了（`done`・`after-merge`・`gh pr merge`）のあとに、hook が人の画面（systemMessage）と AI の context の両方へ必ず 1 回出す（段・担当・順番が hook の前回から動いていれば全体の 1 行と作業中の詳細、動いていなければ全体の 1 行だけ。`assign` や `start` が自分の出力に表を出したあとでも出る。AI が出力を切っても人の画面に出る。同じ表を貼り直さない。GitHub は叩かず、控えが無い・load が失敗・空・8 秒で返らないときは出ない）。このほかの時機は、上の表のとおり `assign`・`start`・`done`・`after-merge` の出力の最後と、担当からの知らせを受けたとき。
+親がいない会話（コーディネーター）には、会話の始まり・`/clear`・圧縮のあと（SessionStart の startup・resume・clear・compact）に、`hirai-task load --cached` の表が `additionalContext` として丸ごと入る（GitHub は叩かない。控えの古さを 1 行添える。控えが無ければ「進みの表の控えがありません（`hirai-task load` で作る）」の 1 行だけ）。担当の会話・GitHub Project で回さないリポ・親の有無を判定できないとき（1 行で断る）は入らない。`TKM_HARNESS_LOAD_ON_START=off`（settings.json の env）で止める（既定は入れる）。このほか、コーディネーターの会話では、振り出し（`orca orchestration worker-start`・`orca worktree set --issue`・`hirai-task` / `gh-task.sh` の `assign`・`start`）と完了（`done`・`after-merge`。人が取り込んだあとは `hirai-task after-merge`）のあとに、hook が人の画面（systemMessage）と AI の context の両方へ必ず 1 回出す（段・担当・順番が hook の前回から動いていれば全体の 1 行と作業中の詳細、動いていなければ全体の 1 行だけ。`assign` や `start` が自分の出力に表を出したあとでも出る。AI が出力を切っても人の画面に出る。同じ表を貼り直さない。GitHub は叩かず、控えが無い・load が失敗・空・8 秒で返らないときは出ない）。このほかの時機は、上の表のとおり `assign`・`start`・`done`・`after-merge` の出力の最後と、担当からの知らせを受けたとき。
 
 ### 担当を Orca で立てるとき（表の「担当」と「いまやっていること」の出どころ）
 

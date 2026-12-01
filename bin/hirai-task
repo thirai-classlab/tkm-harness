@@ -203,7 +203,7 @@ memos / today / after-merge）:
       ・wave-holds: OPEN の wave だけを見る。子孫が 1 件以上あり、子の条件は満たしたが、
         本文に「出る条件のコマンド」の行が無い wave（子孫 0 件の新しい wave は
         「満たした」に数えない。「- 出る条件のコマンド: なし（人の判断）」の行を持つ wave は出さない）
-      ・merged-designs: 既定の branch（`GET repos/{REPO}` の default_branch）へ merge された、本文に DESIGN_PR_MARKER の印か「種別: 設計・決定の文書」の行がある PR のうち、
+      ・merged-designs: merge された（base は問わない。design-and-feature の設計の PR は base が機能の branch）、本文に DESIGN_PR_MARKER の印か「種別: 設計・決定の文書」の行がある PR のうち、
         gh-merged-designs-since.json の since 以降のもの（簡易版。「起票済みか」までは
         判定しない。診断のための一覧であり、判断は人が行う）
       ・no-issue の merge: 直近 7 日に `no-issue` ラベルで merge された PR を「N 件: #a・#b」の

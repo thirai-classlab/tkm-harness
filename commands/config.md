@@ -26,6 +26,7 @@ else
   echo "設定一式の置き場: $D / やること一覧: $(harness_tasks_file "$PWD" || echo '(まだありません)')"
 fi
 echo "tasks: $tform / worktree: $(harness_worktree "$PWD") / notify: $(harness_notify "$PWD")"
+echo "pr: $(harness_pr_form "$PWD")（書いてある値: $(harness_setting pr "$PWD" | grep . || echo なし)）"
 echo "project: $(harness_setting project "$PWD" | grep . || echo '自動で探す') / repo: $(harness_setting repo "$PWD" | grep . || echo 'git remote')"
 grep -q '"ultracode"[[:space:]]*:[[:space:]]*true' "$D/settings.json" 2>/dev/null && echo "ultracode: 有効" || echo "ultracode: 無効"
 grep -q '"statusLine"' "$D/settings.json" 2>/dev/null && echo "statusLine（画面下部の情報表示）: 有効" || echo "statusLine（画面下部の情報表示）: 無効"
@@ -184,6 +185,7 @@ env -u TKM_HARNESS_WORKTREE bash -c '. "$0/scripts/tasks-path.sh"; harness_workt
 
 ## 判定できる終了条件
 
+- `pr` を変えたとき、`env -u TKM_HARNESS_PR` を付けた `harness_pr_form "$PWD"` が書いた値と一致する（`tasks: ledger` では `feature` のまま）。
 - 引数なしのとき、8 項目すべてに実測値が入っている（8 の project・repo は値か「自動で探す」「git remote」）。
 - 7 の 2 つの値が、`extraKnownMarketplaces.tkm-harness.autoUpdate`（無ければ無効）と `harness_auto_sync "$PWD"` の実測値と一致している。
 - 1・2・5 の表示が `<正式名>（<解説>）` の形になっている（`normal` / `loop` / `ultracode` / `statusLine` の文字が出ている）。
