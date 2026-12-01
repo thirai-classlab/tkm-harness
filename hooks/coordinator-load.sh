@@ -3,8 +3,8 @@
 #  1. 振り出し（orca orchestration worker-start・orca worktree set --issue・hirai-task / gh-task.sh の assign・start）か
 #     完了（hirai-task / gh-task.sh の done・after-merge・gh pr merge）のあと
 #     （区切った各部分を語に分け、コマンドの位置の語で決める。引用の中の文・閉じない引用では出ない）: 必ず 1 回、systemMessage（人の画面に出る。F7）と
-#     additionalContext（AI に入る。F8）の両方に出す。段・担当・順番が hook の前回から動いていれば全体の 1 行（`--summary`）+ 作業中の詳細
-#     （`load --cached --changed --detail --hook`）、動いていなければ（exit 3）全体の 1 行だけ。
+#     additionalContext（AI に入る。F8）の両方に出す。段・担当・順番が hook の前回から動いていれば全体のサマリー（`--summary`。セクション〔wave〕の表を含む）+ 作業中の詳細
+#     （`load --cached --changed --detail --hook`）、動いていなければ（exit 3）全体のサマリーだけ。
 #     「前回」は hook だけが進める印（load-hook.json）。assign・start・done が自分の出力に出した表は人の画面に出ないので、数えない。
 #  2. `orca orchestration check` で担当からの知らせを受けたとき（コマンドで当てる。出力に "messages":[] が読め id が無ければ黙る）:
 #     動いていれば表を両方に出し、動いていなければ「hirai-task load --changed を打つ」の 1 行を additionalContext に足す。
@@ -52,11 +52,12 @@ except Exception:
 detail = r.stdout.strip() if r.returncode == 0 else ""
 if not detail and (kind == "notice" or r.returncode != 3):
     quiet()
-try:  # 作業中の詳細の頭に全体の 1 行だけ添える（サマリーは会話の最初と手で打つ load で出る）
-    first = next((x for x in subprocess.run([task, "load", "--cached", "--summary"], capture_output=True, text=True, timeout=2).stdout.splitlines() if x.startswith("全体 ")), "")
+try:  # 作業中の詳細の前に全体のサマリー（全体の 1 行・残りの内訳・セクション〔wave〕の表・あなたの番）を置く。
+    # 会話の最初の表は AI の context に入るだけで人の画面には出ないので、人が wave の表を見るのはここ（4.4.0 で 1 行に絞って消えていたのを戻した）
+    summary = subprocess.run([task, "load", "--cached", "--summary"], capture_output=True, text=True, timeout=2).stdout.strip()
 except Exception:
-    first = ""
-table = "\n\n".join(x for x in (first, detail) if x)
+    summary = ""
+table = "\n\n".join(x for x in (summary, detail) if x)
 if not table:  # 控えが無い（--cached が読めない）
     quiet()
 head = "この表は人の画面にも出ています（hook）。同じ表を貼り直さず、必要なら要点だけ述べます。\n"

@@ -576,10 +576,10 @@ case "$1" in
   is-coordinator) exit "${FAKE_COORD:-0}" ;;
   load)
     case "${FAKE_LOAD:-ok}" in
-      ok) printf '%s\n' '全体 40% (2/5)' '| 担当 | 進捗 |' '| a | 60% |' ;;
+      ok) case "$*" in *--summary*) printf '%s\n' '全体 40% (2/5)' 'セクション W1 1/2' ;; *) printf '%s\n' '全体 40% (2/5)' '| 担当 | 進捗 |' '| a | 60% |' ;; esac ;;
       fail) printf '%s\n' '全体 40% (2/5)' '| a | 60% |'; echo 'エラー' >&2; exit 1 ;;
       empty) : ;;
-      unchanged) case "$*" in *--summary*) echo '全体 40% (2/5)'; exit 0 ;; *) exit 3 ;; esac ;;
+      unchanged) case "$*" in *--summary*) printf '%s\n' '全体 40% (2/5)' 'セクション W1 1/2'; exit 0 ;; *) exit 3 ;; esac ;;
       sleep) exec python3 -c 'import time; time.sleep(15); print("全体 40% (2/5)"); print("| a | 60% |")' ;;
       big) python3 -c 'print("あ" * 12000)' ;;
     esac ;;
@@ -636,6 +636,7 @@ import json,sys
 d=json.load(sys.stdin)
 assert set(d)=={"systemMessage","hookSpecificOutput"}, list(d)
 h=d["hookSpecificOutput"]; assert h["hookEventName"]=="PostToolUse" and set(h)=={"hookEventName","additionalContext"}, h
+assert "セクション W1 1/2" in d["systemMessage"] and "セクション W1 1/2" in h["additionalContext"], "wave の表（サマリー）が出ない"
 assert "| a | 60% |" in d["systemMessage"] and "| a | 60% |" in h["additionalContext"] and "人の画面にも出ています" in h["additionalContext"] and "人の画面にも出ています" not in d["systemMessage"]
 ' 2>/dev/null; } || bad="$bad [$c] で表が両方に出ない(rc=$rc);"
     grep -qx 'load --cached --changed --detail --hook' "$s/log" && grep -qx 'load --cached --summary' "$s/log" && ! grep -q 'GH\|--refresh' "$s/log" || bad="$bad [$c] で load --cached --changed --detail と --summary だけを呼んでいない($(tr '\n' ' ' < "$s/log"));"
@@ -650,7 +651,7 @@ assert "| a | 60% |" in d["systemMessage"] and "| a | 60% |" in h["additionalCon
   run13 "$s" 1 ok "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ] && ! grep -q '^load' "$s/log"; } || bad="$bad 担当の会話（is-coordinator=1）で出たか load を呼んだ;"
   run13 "$s" 3 ok "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad 判定できない（3）で出た;"
   run13 "$s" 0 unchanged "hirai-task start 1"
-  { [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["systemMessage"]=="全体 40% (2/5)" and d["hookSpecificOutput"]["additionalContext"].endswith("全体 40% (2/5)"), d' 2>/dev/null; } || bad="$bad 動いていないとき全体の 1 行だけが両方に出ない(out=$out);"
+  { [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["systemMessage"]=="全体 40% (2/5)\nセクション W1 1/2" and d["hookSpecificOutput"]["additionalContext"].endswith("全体 40% (2/5)\nセクション W1 1/2"), d' 2>/dev/null; } || bad="$bad 動いていないとき全体のサマリー（wave の表）が両方に出ない(out=$out);"
   for c in fail empty; do run13 "$s" 0 "$c" "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad load が $c なのに出たか exit が 0 でない;"; done
   t0="$(python3 -c 'import time;print(time.time())')"
   run13 "$s" 0 sleep "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad load が時間切れなのに出たか exit が 0 でない;"
@@ -697,7 +698,7 @@ case_13() {
   done
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["hooks"]; assert len(d["PostToolUse"])==1 and d["PostToolUse"][0]["hooks"][0]["timeout"]==10' "$ROOT/hooks/hooks.json" 2>/dev/null \
     || { fail 13 "hooks.json の PostToolUse は 1 本・timeout 10 秒（load の 8 秒より長い）" "形が違う"; return; }
-  pass 13 "振り出し・完了の 31 通り（bash -c・for・while・if・{ }・( )・!・env・timeout・time・nice・command・exec・sudo・heredoc を含む）で表が systemMessage と additionalContext の両方に出る（load --cached --changed --detail と --summary の 1 行だけ。動いていなければ全体の 1 行だけ）。対象外（引用の中の文・閉じない引用を含む）・担当・判定不能・load 失敗（表を出して exit 1 も）/空/時間切れでは出ず、時間切れは 8 秒で切り、10,000 字で切る。知らせは動いていれば表・いなければ案内の 1 行（壊した写し 10 個で FAIL）"
+  pass 13 "振り出し・完了の 31 通り（bash -c・for・while・if・{ }・( )・!・env・timeout・time・nice・command・exec・sudo・heredoc を含む）で表が systemMessage と additionalContext の両方に出る（load --cached --changed --detail と --summary だけ。サマリー〔wave の表〕も出す。動いていなければ全体の 1 行だけ）。対象外（引用の中の文・閉じない引用を含む）・担当・判定不能・load 失敗（表を出して exit 1 も）/空/時間切れでは出ず、時間切れは 8 秒で切り、10,000 字で切る。知らせは動いていれば表・いなければ案内の 1 行（壊した写し 10 個で FAIL）"
 }
 
 # case 14: コマンドが表を出したあとでも、hook は人の画面と context に出す（本物の bin/hirai-task と hook・偽の gh と orca・使い捨ての git リポと HOME）
@@ -774,7 +775,7 @@ case_14() {
   sed 's/"--detail", "--hook"/"--detail"/' "$ROOT/hooks/coordinator-load.sh" > "$d/hooks/coordinator-load.sh"
   cmp -s "$ROOT/hooks/coordinator-load.sh" "$d/hooks/coordinator-load.sh" && { fail 14 "壊した写しを作れた" "sed が当たらない"; return; }
   [ -n "$(check14 "$d")" ] || { fail 14 "壊した写しで検査が FAIL する" "壊したのに通った"; return; }
-  pass 14 "assign が表を出したあとも hook は表を出し、動いていなければ全体の 1 行、知らせはコマンドで当てる（0 件は黙る。印をコマンドと共有すると FAIL）"
+  pass 14 "assign が表を出したあとも hook は表を出し、動いていなければ全体のサマリー、知らせはコマンドで当てる（0 件は黙る。印をコマンドと共有すると FAIL）"
 }
 
 for n in ${SMOKE_CASES:-1 2 3 4 5 6 7 8 9 10 11 12 13 14}; do "case_$n"; done
