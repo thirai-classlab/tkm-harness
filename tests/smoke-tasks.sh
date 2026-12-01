@@ -134,10 +134,10 @@ check5d() {
   cat > "$bin/gh" <<'GH'
 #!/usr/bin/env bash
 case "$*" in
-  *reviewRequests*) printf '%s\n' '{"data":{"viewer":{"login":"tl"},"repository":{"defaultBranchRef":{"name":"main"},"open":{"totalCount":3,"nodes":[
-    {"number":5,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"a","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[]},"baseRefName":"main","reviewRequests":{"nodes":[{"requestedReviewer":{"login":"tl"}}]},"latestReviews":{"nodes":[]},"comments":{"nodes":[]},"commits":{"nodes":[]}},
-    {"number":6,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"b","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[{"number":9,"repository":{"nameWithOwner":"acme/widgets"}}]},"baseRefName":"main","reviewRequests":{"nodes":[]},"latestReviews":{"nodes":[{"author":{"login":"tl"},"state":"APPROVED","submittedAt":"2026-12-02T00:00:00Z"}]},"comments":{"nodes":[]},"commits":{"nodes":[]}},
-    {"number":7,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"c","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[]},"baseRefName":"main","reviewRequests":{"nodes":[]},"latestReviews":{"nodes":[]},"comments":{"nodes":[]},"commits":{"nodes":[]}}]},"merged":{"nodes":[]}}}}' ;;
+  *reviewRequests*) echo call >> "${GH_CALL_LOG:-/dev/null}"; printf '%s\n' '{"data":{"viewer":{"login":"tl"},"repository":{"defaultBranchRef":{"name":"main"},"open":{"totalCount":3,"nodes":[
+    {"number":5,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"a","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[]},"baseRefName":"main","reviewRequests":{"nodes":[{"requestedReviewer":{"login":"tl"}}]},"latestOpinionatedReviews":{"nodes":[]},"comments":{"nodes":[]},"commits":{"nodes":[]}},
+    {"number":6,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"b","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[{"number":9,"repository":{"nameWithOwner":"acme/widgets"}}]},"baseRefName":"main","reviewRequests":{"nodes":[]},"latestOpinionatedReviews":{"nodes":[{"author":{"login":"tl"},"state":"APPROVED","submittedAt":"2026-12-02T00:00:00Z"}]},"comments":{"nodes":[]},"commits":{"nodes":[]}},
+    {"number":7,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"c","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[]},"baseRefName":"main","reviewRequests":{"nodes":[]},"latestOpinionatedReviews":{"nodes":[]},"comments":{"nodes":[]},"commits":{"nodes":[]}}]},"merged":{"nodes":[]}}}}' ;;
   *"projectV2(number"*) echo PVT_abc ;;
   *"items(first:1"*) printf '0\t0\t0\t0\n' ;;
 esac
@@ -154,6 +154,11 @@ GH
   case "$out" in "$want"*) ;; *) printf '%s' "子が番を数えて控えに書かない（レビュー 1・取り込み 1 の期待。out=${out}）"; return ;; esac
   f="$(HOME="$h" bash -c ". \"$sd/ghp-path.sh\"; harness_ghp_cache_file \"$r\"")"
   grep -Eq '"turn_epoch": *[1-9][0-9]+' "$f" 2>/dev/null || { printf '%s' "番の数えの時刻（turn_epoch）を書かない（毎回 GitHub を叩く）"; return; }
+  # turn_epoch が新しい控えで、もう一度 line --refresh を打っても、PR の問い合わせ（偽の gh）は呼ばれない
+  local glog; glog="$h/gh-pr-calls"; : > "$glog"
+  GH_CALL_LOG="$glog" HOME="$h" PATH="$bin:$PATH" HIRAI_TASK_ROOT="$r" HIRAI_TASK_REPO=acme/widgets "$root/bin/hirai-task" line --refresh >/dev/null
+  sleep 3
+  [ ! -s "$glog" ] || { printf '%s' "新しい控えで --refresh が PR を読みに行った（turn_epoch の間隔を守らない）"; return; }
   # TL を外すと数を書かない（番の数えで TL を見分けない）。控えの時刻を戻して取り直させる
   printf '%s\n' '{"env":{"TKM_HARNESS_PROJECT":"7","TKM_HARNESS_TASKS":"github-project"}}' > "$r/.claude/settings.json"
   HOME="$h" bash -c ". \"$sd/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; sed -i.bak 's/\"turn_epoch\": .*/\"turn_epoch\": 1,/' \"\$f\""
@@ -195,6 +200,11 @@ case_5() {
   sed 's/^    c="\$(harness_ghp_cache_get "\$f" turn_ingest)" || c=0$/    c=0/' "$ROOT/scripts/ghp-path.sh" > "$d/scripts/ghp-path.sh"
   cmp -s "$ROOT/scripts/ghp-path.sh" "$d/scripts/ghp-path.sh" && { fail 5 "壊した写し（取り込みを番の数えに替えない）を作れた" "当たらず元と同じ"; return; }
   [ -n "$(check5d "$d" "$d/scripts")" ] || { fail 5 "壊した写しで check5d が FAIL する" "壊したのに通った"; return; }
+  # 壊した写し（番の数えを毎回取り直す。間隔の判定を外す）でも check5d が FAIL する
+  d="$(mk)"; cp -R "$ROOT/bin" "$ROOT/scripts" "$d/"
+  sed 's/^  \[ "\$(( now - e ))" -ge .*$/  return 0/' "$ROOT/scripts/ghp-path.sh" > "$d/scripts/ghp-path.sh"
+  cmp -s "$ROOT/scripts/ghp-path.sh" "$d/scripts/ghp-path.sh" && { fail 5 "壊した写し（番の数えの間隔を外す）を作れた" "当たらず元と同じ"; return; }
+  [ -n "$(check5d "$d" "$d/scripts")" ] || { fail 5 "壊した写し（間隔を外す）で check5d が FAIL する" "壊したのに通った"; return; }
   # 書いた直後は見分けも件数も間隔内で飛ばされるので、見分け (probed_epoch) を 0 に戻してから gh が呼ばれることを見る
   HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; sed -i.bak 's/\"probed_epoch\": .*/\"probed_epoch\": 0/' \"\$f\""
   run_line --refresh >/dev/null

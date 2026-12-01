@@ -78,7 +78,7 @@ P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&
 - `design-and-feature`: 機能の branch を既定のブランチから切り（`/tkm-harness:start-task` 手順 5）、設計の PR は **base を機能の branch** にして `gh pr create --draft --base <機能の branch>` で出す。機能の PR は base を既定のブランチにする。承認の受け方は `feature` と同じ（どちらの PR も TL が Approve する）。
 - 設計か実装を積み終えたら、確かめる人（エンジニア）に PR のコメントで知らせてから TL に頼む。Draft は外さない（外すのは TL）。進みの表と全体像は PR の状態（TL へのレビュー依頼・TL の Approve）で番を数える（設定 `TKM_HARNESS_TL` が無いと TL の番は数えない）。
 - 本文の型は導入先のものに従う。PR の雛形（`.github/`・`docs/`・直下の `pull_request_template.md` か、`PULL_REQUEST_TEMPLATE/` の種別ごとの file）か本文を見る検査があれば、その型で書く。雛形も検査も無いときだけ、プラグインの 4 種別の型（`templates/pull_request_template.md`。書き方は `docs/rules-reference/git-and-pr.md` §9）で書く。どちらも、雛形を作業用の file に写して埋め、`gh pr create --draft [--base <機能の branch>] --title <題> --body-file <file>` で出す（CLI は雛形を自動では読まない）。
-- 本文にその feature の task の `Closes #<n>` を 1 行ずつ全部入れる（台帳の形は `task-<id>`）。`feature` の形では、Draft の PR を開いた時点では書かず、実装を積んでから足す（開いた時点で task がレビュー中に動くため）。部分の PR は、残りの完了条件を別 task へ移してから `Closes` にする。
+- 本文にその feature の task の `Closes #<n>` を 1 行ずつ全部入れる（台帳の形は `task-<id>`）。`feature` の形では、Draft の PR を開いた時点では書かず、実装を積んでから足す（開いた時点で task がレビュー中に動くため）。部分の PR は、残りの完了条件を別 task へ移してから `Closes` にする。順は、構築を積み終えたら、先に TL へ再依頼し（作者が TL の PR は会話で頼む）、そのあとで `Closes` を足す（TL の Approve や記録より後の commit は、承認のやり直しとして取り込みに数えない）。
 - 積み上げた PR の下が squash で入ったら `hirai-pr-retarget`（土台の `bin/`。Bash ツールでは PATH に入る）で付け替える。
 - 取り込み（merge）は TL がする（AI は打たない）。TL に頼む前に `gh pr checks <n>` を見る手順は `rules/code.md` の「PR」にある。
 

@@ -5776,7 +5776,7 @@ def board_view(snap: dict, how: str) -> dict:
         'rows_total': len(items), 'skipped': skipped, 'issues': issues,
         'blockers': {n: x.get('blocked_by_open_numbers') or [] for n, x in extras.items()},
         'open_prs': {n: x.get('open_pr_numbers') or [] for n, x in extras.items()},
-        'pr_turn': _pr_turns_from_cache(),
+        'pr_turn': _pr_turns_from_cache(), 'tl': _pr_turn_settings()['tl'],
         'wave_blockers': {n: _blocking_wave_numbers(n, items_by_number, extras) for n in waves},
         'not_ready': not_ready,
         'ready': [i['number'] for i in ready_rows(issues, extras)] + [i['number'] for i in ready_feature_rows(issues, extras)],
@@ -5937,9 +5937,9 @@ query($owner:String!, $name:String!, $first:Int!) {
         ''' + _LOAD_PR_NODE + '''
         baseRefName
         reviewRequests(first: ''' + str(LOAD_PR_REVIEWS) + ''') { nodes { requestedReviewer { ... on User { login } } } }
-        latestReviews(first: ''' + str(LOAD_PR_REVIEWS) + ''') { nodes { author { login } state submittedAt } }
+        latestOpinionatedReviews(first: ''' + str(LOAD_PR_REVIEWS) + ''') { nodes { author { login } state submittedAt } }
         comments(last: ''' + str(LOAD_PR_COMMENTS) + ''') { nodes { body createdAt } }
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
       }
     }
     merged: pullRequests(states: MERGED, first: $first, orderBy: {field: UPDATED_AT, direction: DESC}) {
@@ -6103,9 +6103,11 @@ def _load_pr_row(node: dict, known: dict | None = None) -> dict:
         row['review_requests'] = [((x.get('requestedReviewer') or {}).get('login')) or ''
                                   for x in ((node.get('reviewRequests') or {}).get('nodes') or []) if x]
         row['reviews'] = [{'author': ((x.get('author') or {}).get('login')) or '', 'state': x.get('state') or '', 'at': x.get('submittedAt') or ''}
-                          for x in ((node.get('latestReviews') or {}).get('nodes') or []) if x]
+                          for x in ((node.get('latestOpinionatedReviews') or {}).get('nodes') or []) if x]
         row['comments'] = [{'head': (x.get('body') or '').lstrip()[:LOAD_PR_HEAD], 'at': x.get('createdAt') or ''}
                            for x in ((node.get('comments') or {}).get('nodes') or []) if x]
+        last = (((node.get('commits') or {}).get('nodes') or [{}])[-1] or {}).get('commit') or {}
+        row['last_commit_at'] = last.get('committedDate') or ''
     return row
 
 
@@ -6983,9 +6985,10 @@ def cmd_line_worker() -> int:
         _ghp_bash('. "$1" && harness_ghp_refresh background "$2"', timeout=60)
         if _ghp_bash('. "$1" && harness_ghp_turn_stale "$2"', timeout=10).returncode != 0:
             return 0
-        _require_repo()
-        prs = fetch_load_prs()
-        counts = _load_module().turn_counts(prs) if prs.get('tl') else {}
+        counts = {}
+        if _pr_turn_settings()['tl']:  # TL が未設定なら PR を読まず、時刻（turn_epoch）だけ進める
+            _require_repo()
+            counts = _load_module().turn_counts(fetch_load_prs())
         _ghp_bash('. "$1" && harness_ghp_write_turns "$2" "$3" "$4"', str(counts.get('review', '')), str(counts.get('ingest', '')), timeout=10)
     except (Exception, SystemExit):  # noqa: BLE001 - 取り直しは補助。gh の失敗・設定の誤りで会話を止めない
         return 0

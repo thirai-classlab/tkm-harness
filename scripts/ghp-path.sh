@@ -7,7 +7,8 @@
 # パイプ先の早期終了で呼び出し元ごと落ちる事故を防ぐため (関数内で局所化する)。
 #
 # 呼び出し元: bin/hirai-task（refresh_board_counts が harness_ghp_refresh now、`hirai-task line` が
-# harness_ghp_line と harness_ghp_refresh_async background）。土台の session-start・statusline は
+# harness_ghp_line。`line --refresh` が起こす背景の子 `line --refresh-worker` が harness_ghp_refresh background と
+# harness_ghp_turn_stale・harness_ghp_write_turns を呼び、番の数えは子の中の Python が行う）。土台の session-start・statusline は
 # この関数を直接呼ばず、installed_plugins.json から引いた絶対 path で `hirai-task line` を呼ぶ（hook の PATH に
 # プラグインの bin は無い）。
 
@@ -19,8 +20,8 @@
 # どれを使うか決め打ちせず "ambiguous" にして件数を出さない。
 #
 # 通信する (gh を叩く) のは、次の 2 か所だけにする。
-#   ・背景の取り直し (harness_ghp_refresh background。`hirai-task line` が detach して呼ぶ。
-#     土台の hooks/session-start.sh と scripts/statusline.sh が `line` を呼ぶ)
+#   ・背景の取り直し (harness_ghp_refresh background。`hirai-task line --refresh` が切り離して起こす子
+#     (`line --refresh-worker`、Python) が呼ぶ。土台の hooks/session-start.sh と scripts/statusline.sh が `line` を呼ぶ)
 #   ・書き込み用の道具 (bin/hirai-task。refresh_board_counts) が書き込んだ直後
 #     (harness_ghp_refresh now)
 # `line` の 1 行は、ここの「読む側」(harness_ghp_line) だけで作る (gh は呼ばない)。
@@ -387,7 +388,8 @@ harness_ghp_refresh() (
   return 0
 )
 
-# harness_ghp_refresh_async <mode> [root] -> harness_ghp_refresh を detach して呼ぶ。
+# harness_ghp_refresh_async <mode> [root] -> harness_ghp_refresh を detach して呼ぶ (今の `hirai-task line` は使わない。
+# 背景の子は `line --refresh-worker` が Python で起こし、番の数えまで続けて行う。ここは単独で detach したいときの道具)。
 # SessionStart の hook の制限 (土台 3.0.1 から 30 秒) を、gh の通信で使い切らないようにする
 # (scripts/update-check.sh の harness_update_fetch_async と同じ detach の仕方 — fd を
 # 全部閉じ、hook 本体の exit を待たずに動かす)。

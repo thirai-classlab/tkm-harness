@@ -1155,7 +1155,8 @@ def _board_checks(t, tmp_dir: str) -> None:
                          '- #31 T31 自分が止められている（自分の待ち）', '- #35 T35 feature をまたいで待つ ← #40'):
                 assert want in out, f'要約に「{want}」が無い:\n{out}'
             assert '<script>' not in out and '＜script＞' in out, '題名の < > を全角にしていない'
-            assert 'レビュー中（PR の merge）' not in out, 'PR が付いていない（取り込みに当たらない）task を merge の番に出した'
+            fallback_merge = [x for x in out.splitlines() if x.startswith('レビュー中（PR の merge）')]
+            assert fallback_merge, 'TL 未設定（控えも無い）ときに、レビュー中の task 全部へ戻っていない'
             real_turns = gh_task._pr_turns_from_cache  # load の控えから board へのつなぎ: レビュー依頼中の PR を、全体像（board_view → render_summary_md）に出す
             gh_task._pr_turns_from_cache = lambda: {777: 'レビュー'}
             try:
@@ -1163,6 +1164,19 @@ def _board_checks(t, tmp_dir: str) -> None:
             finally:
                 gh_task._pr_turns_from_cache = real_turns
             assert rc == 0 and 'レビュー（PR の Approve 待ち） 1' in with_turn.splitlines() and '- PR #777' in with_turn.splitlines(), with_turn
+            real_settings = gh_task._pr_turn_settings  # TL ありで番の数えがあれば、取り込みは PR の番号で出る（task は出ない）
+            gh_task._pr_turn_settings = lambda: {'tl': 'me', 'pr_form': 'feature'}
+            try:
+                gh_task._pr_turns_from_cache = lambda: {778: '取り込み', 779: 'エンジニアの番'}
+                rc, by_pr = _run_main(['board', '--summary'])
+                gh_task._pr_turns_from_cache = lambda: {779: 'エンジニアの番'}
+                rc2, none_ready = _run_main(['board', '--summary'])
+            finally:
+                gh_task._pr_turns_from_cache = real_turns
+                gh_task._pr_turn_settings = real_settings
+            lines_by_pr = by_pr.splitlines()
+            assert rc == 0 and rc2 == 0 and lines_by_pr[lines_by_pr.index('レビュー中（PR の merge） 1') + 1] == '- PR #778', by_pr
+            assert 'レビュー中（PR の merge）' not in none_ready, none_ready
             with open(gh_task.BOARD_CACHE, encoding='utf-8') as f:
                 snap = json.load(f)
             for item in snap['items']:
@@ -1293,18 +1307,18 @@ def _load_rows() -> list[dict]:
 
 
 def _load_pr(number, closes, *, draft=False, checks='SUCCESS', mergeable='MERGEABLE', author='me',
-             base=None, requests=None, reviews=None, comments=None) -> dict:
+             base=None, requests=None, reviews=None, comments=None, committed='2026-11-30T00:00:00Z') -> dict:
     """comments は本文の並び（古い順）。None なら comments・レビューの欄ごと無い（古い読みの形）。
     requests は TL などへのレビュー依頼の login の並び。reviews は (login, state) の並び（各人の最新のレビュー）。"""
     extra = {} if comments is None else {
         'baseRefName': base or 'main',
         'reviewRequests': {'nodes': [{'requestedReviewer': {'login': x}} for x in requests or []]},
-        'latestReviews': {'nodes': [{'author': {'login': a}, 'state': st, 'submittedAt': '2026-12-02T00:00:00Z'} for a, st in reviews or []]},
+        'latestOpinionatedReviews': {'nodes': [{'author': {'login': a}, 'state': st, 'submittedAt': '2026-12-02T00:00:00Z'} for a, st in reviews or []]},
         'comments': {'nodes': [{'body': b, 'createdAt': f'2026-12-01T00:{i:02d}:00Z'} for i, b in enumerate(comments)]}}
     return {**extra, 'number': number, 'isDraft': draft, 'mergeable': mergeable, 'author': {'login': author},
             'closingIssuesReferences': {'nodes': [
                 {'number': n, 'repository': {'nameWithOwner': 'example-org/example-repo'}} for n in closes]},
-            'commits': {'nodes': [{'commit': {'statusCheckRollup': ({'state': checks} if checks else None)}}]}}
+            'commits': {'nodes': [{'commit': {'committedDate': committed, 'statusCheckRollup': ({'state': checks} if checks else None)}}]}}
 
 
 def _load_default_prs() -> dict:
@@ -1599,10 +1613,10 @@ def _load_checks(t, tmp_dir: str) -> None:
 
         def _pr_turn_kinds() -> None:
             # 番の数え（TKP-R4）。判定は load.pr_turns 1 か所。TL = 'me'（読んだ人も 'me'）。作者 'eng' はエンジニア
-            def prow(number, *, draft=True, author='eng', base='main', closes=(), requests=(), reviews=(), comments=()) -> dict:
-                return {'number': number, 'draft': draft, 'author': author, 'base': base, 'closes': list(closes), 'checks': 'SUCCESS', 'conflict': False,
-                        'review_requests': list(requests), 'reviews': [{'author': a, 'state': st, 'at': ''} for a, st in reviews],
-                        'comments': [{'head': c, 'at': ''} for c in comments]}
+            def prow(number, *, draft=True, author='eng', base='main', closes=(), requests=(), reviews=(), comments=(), committed='', review_at='', comment_at='') -> dict:
+                return {'last_commit_at': committed, 'number': number, 'draft': draft, 'author': author, 'base': base, 'closes': list(closes), 'checks': 'SUCCESS', 'conflict': False,
+                        'review_requests': list(requests), 'reviews': [{'author': a, 'state': st, 'at': review_at} for a, st in reviews],
+                        'comments': [{'head': c, 'at': comment_at} for c in comments]}
             approved = [('me', 'APPROVED')]
             rows = [
                 prow(301, requests=['me']),                                              # レビュー依頼中（Draft でも）→ レビュー
@@ -1619,15 +1633,23 @@ def _load_checks(t, tmp_dir: str) -> None:
                 prow(312, reviews=[('me', 'CHANGES_REQUESTED')], closes=[44]),           # 変更の依頼 → エンジニアの番
                 prow(313, requests=['ME']),                                              # login の大文字小文字は問わない → レビュー
                 prow(314, author='me', requests=['me'], closes=[45]),                    # 依頼が付いていれば作者でもレビューが先
+                prow(315, reviews=[('me', 'COMMENTED'), ('me', 'APPROVED')], closes=[46]),  # APPROVED のあとに COMMENTED があっても承認は消えない → 取り込み
+                prow(316, reviews=approved, closes=[47], committed='2026-12-02T01:00:00Z', review_at='2026-12-02T00:00:00Z'),  # 設計の Approve のあとに commit と Closes が足された → 取り込みでない
+                prow(317, reviews=approved, closes=[48], committed='2026-12-02T01:00:00Z', review_at='2026-12-02T02:00:00Z'),  # 最後の commit のあとの Approve → 取り込み
+                prow(318, author='me', closes=[49], comments=['記録: 承認'], committed='2026-12-02T01:00:00Z', comment_at='2026-12-02T00:00:00Z'),  # 記録のあとに commit → 作業中（TL 自身）
+                prow(319, author='me', closes=[50], comments=['記録: 承認'], committed='2026-12-02T01:00:00Z', comment_at='2026-12-02T02:00:00Z'),  # commit のあとの記録 → 取り込み
+                prow(320, author='me', closes=[51], comments=['記録: 承認', 'ご確認ください']),  # (a) 記録のあとに別のコメント → 作業中（TL 自身）
+                prow(321, author='me', closes=[], comments=['記録: 承認']),                # (b) 記録はあるが Closes が無い → 作業中（TL 自身）
             ]
             base_prs = {'open': rows, 'me': 'me', 'default_branch': 'main', 'tl': 'me', 'pr_form': 'feature'}
             got = load.pr_turns(base_prs)
             assert got == {301: 'レビュー', 302: 'レビュー', 303: '取り込み', 304: 'エンジニアの番', 305: '取り込み', 306: '作業中（TL 自身）',
-                           307: 'レビュー', 308: '取り込み', 311: 'エンジニアの番', 312: 'エンジニアの番', 313: 'レビュー', 314: 'レビュー'}, got
+                           307: 'レビュー', 308: '取り込み', 311: 'エンジニアの番', 312: 'エンジニアの番', 313: 'レビュー', 314: 'レビュー',
+                           315: '取り込み', 316: 'エンジニアの番', 317: '取り込み', 318: '作業中（TL 自身）', 319: '取り込み', 320: '作業中（TL 自身）', 321: '作業中（TL 自身）'}, got
             assert 309 not in got and 310 not in got, got
             assert load.pr_turns({**base_prs, 'pr_form': 'design-and-feature'})[309] == '取り込み'      # 設計の PR は 2 本の形のときだけ
             assert load.pr_turns({**base_prs, 'pr_form': 'design-and-feature'})[308] == '取り込み'
-            assert load.turn_counts(base_prs) == {'review': 5, 'ingest': 3}, load.turn_counts(base_prs)
+            assert load.turn_counts(base_prs) == {'review': 5, 'ingest': 6}, load.turn_counts(base_prs)
             # TL が未設定: 番の数えで TL を見分けない（TL の番も作業中も無く、Draft はエンジニアの番）
             none = load.pr_turns({**base_prs, 'tl': ''})
             assert set(none.values()) == {'エンジニアの番'} and 310 not in none and 307 not in none, none
@@ -1655,7 +1677,7 @@ def _load_checks(t, tmp_dir: str) -> None:
             out = load.render(m)
             assert re.search(r'レビュー\s+PR #501（Draft）', out) and re.search(r'取り込み\s+PR #502（Draft）、PR #504（Draft）', out), out
             assert 'エンジニアの番（Draft） 1' in out and '作業中（TL 自身） 1' in out, out
-            assert any('reviewRequests' in c and 'latestReviews' in c and 'orderBy: {field: CREATED_AT' in c for c in calls), 'PR の問い合わせにレビュー依頼・最新のレビュー・新しい順の指定が無い'
+            assert any('reviewRequests' in c and 'latestOpinionatedReviews' in c and 'committedDate' in c and 'orderBy: {field: CREATED_AT' in c for c in calls), 'PR の問い合わせにレビュー依頼・最新のレビュー・新しい順の指定が無い'
             modes['tl'] = ''  # 控えには TL を焼かない: 設定を外して控えから読み直すと TL の番は数えない（--cached）
             rc, js = _run_main(['load', '--cached', '--json'])
             assert rc == 0 and not json.loads(js)['turn'], js[:300]
@@ -1676,12 +1698,16 @@ def _load_checks(t, tmp_dir: str) -> None:
             review = next(r for label, r, _ in rows if label.startswith('レビュー（'))
             assert [r['number'] for r in review] == [7, 9], review
             assert all(not label.startswith('レビュー（PR の Approve') for label, r, _ in board_mod.your_turn({'data': {**data, 'pr_turn': {}}}, []) if r)
-            # 「レビュー中（PR の merge）」は取り込みに当たる PR が付いた task だけ（Draft のまま確かめている間の task は外す）
+            # 「レビュー中（PR の merge）」は TL 設定ありで番の数えがあれば取り込みに当たる PR の番号で出す
             tasks = [{'number': 21, 'status': 'レビュー中', 'title': 'a'}, {'number': 22, 'status': 'レビュー中', 'title': 'b'},
                      {'number': 23, 'status': 'レビュー中', 'title': 'c'}]
-            data = {'issues': [], 'open_prs': {21: [8], 22: [7], 23: []}, 'pr_turn': {7: 'レビュー', 8: '取り込み'}}
+            data = {'issues': [], 'open_prs': {21: [8], 22: [7], 23: []}, 'pr_turn': {7: 'レビュー', 8: '取り込み'}, 'tl': 'me'}
             merge = next(r for label, r, _ in board_mod.your_turn({'data': data}, tasks) if label.startswith('レビュー中'))
-            assert [t['number'] for t in merge] == [21], merge
+            assert [r['number'] for r in merge] == [8], merge
+            # TL が未設定、または番の数えが空（load の控えが無い）なら、今までどおりレビュー中の task 全部
+            for fallback in ({**data, 'tl': ''}, {**data, 'pr_turn': {}}):
+                merge = next(r for label, r, _ in board_mod.your_turn({'data': fallback}, tasks) if label.startswith('レビュー中'))
+                assert [t['number'] for t in merge] == [21, 22, 23], merge
         t('board: あなたの番に レビュー（PR）を出し、レビュー中（PR の merge）は取り込みに当たる PR の task だけにする', _board_review_turn)
 
         def _stray_and_dedup_and_json() -> None:
@@ -12454,6 +12480,9 @@ def main() -> int:
         def _line_worker_counts_turns_with_pr_turns_and_writes_them() -> None:
             # 背景の子: 件数の取り直し → 番の数え（Python の pr_turns）→ 控えへ。同じ判定が 1 か所（hirai_load.pr_turns）
             real_fetch, real_require, real_module = gh_task.fetch_load_prs, gh_task._require_repo, gh_task._load_module
+            real_settings = gh_task._pr_turn_settings
+            tl_now = {'tl': 'tl'}
+            gh_task._pr_turn_settings = lambda: {'tl': tl_now['tl'], 'pr_form': 'feature'}
             load_mod = real_module()
             gh_task._load_module = lambda: load_mod  # 偽のプラグインの根には hirai_load.py が無い
             def prow(number, **kw):
@@ -12471,10 +12500,14 @@ def main() -> int:
                     got = f.read().splitlines()
                     assert rc == 0 and got == [f'refresh|background|{gh_task._root()}', f'turns|{gh_task._root()}|2|1'], ('レビュー 2・取り込み 1 を控えに書く', rc, got)
                 root, marker = _line_plugin('  return 1')
-                gh_task.fetch_load_prs = lambda numbers=(): {**prs, 'tl': ''}
+                tl_now['tl'] = ''
+                fetched = []
+                gh_task.fetch_load_prs = lambda numbers=(): fetched.append(1) or prs
                 _run_line(root, ['--refresh-worker'])
                 with open(marker, encoding='utf-8') as f:
                     assert f.read().splitlines()[-1] == f'turns|{gh_task._root()}||', 'TL 未設定は数を空にして書く（前の形の 1 行に戻る）'
+                assert not fetched, 'TL 未設定なのに PR を読みに行った'
+                tl_now['tl'] = 'tl'
                 root, marker = _line_plugin('  return 1', stale_rc=1)  # 前回から間もない: 取り直しの GitHub を叩かず書かない
                 fetched = []
                 gh_task.fetch_load_prs = lambda numbers=(): fetched.append(1) or prs
@@ -12489,6 +12522,7 @@ def main() -> int:
                     assert rc == 0 and f.read().splitlines() == [f'refresh|background|{gh_task._root()}'], 'gh の失敗で書いた'
             finally:
                 gh_task.fetch_load_prs, gh_task._require_repo, gh_task._load_module = real_fetch, real_require, real_module
+                gh_task._pr_turn_settings = real_settings
 
         t('line --refresh の子は、Python の pr_turns で番を数えて控えに書く（TL 未設定は空・新しい控えと gh の失敗では書かない）', _line_worker_counts_turns_with_pr_turns_and_writes_them)
 

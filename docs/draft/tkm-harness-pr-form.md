@@ -70,13 +70,13 @@ merged_into:
 
 ### 要件 TKP-R4: システムは、だれの番かを PR の状態で数え、判定は Python の 1 か所（`pr_turns`）にして、進みの表（`hirai-task load`）・全体像（`hirai-task board`）・開始時の 1 行に出す
 - TKP-R4.1 Given レビュー依頼に TL がいる PR（Draft でも） When 数える Then 「レビュー（TL の番）」
-- TKP-R4.2 Given TL の最新のレビューが Approve で、そのあとに TL への依頼が無く、本文に `Closes` がある PR（作者は問わない） When TL の会話（読んだ人が TL）で数える Then 「取り込み（TL の番）」。TL でない人の会話には数えない
-- TKP-R4.3 Given 作者が TL の PR（依頼が無い） When 数える Then 「作業中（TL 自身）」で、TL の番に入れない。ただし最後のコメントが「記録:」で始まり `Closes` がある PR は「取り込み」
+- TKP-R4.2 Given TL の最新の Approve／変更依頼（コメントだけのレビューは数えない）が Approve で、それが最後の commit より後（日付が無い古い控えは今の判定）で、そのあとに TL への依頼が無く、本文に `Closes` がある PR（作者は問わない） When TL の会話（読んだ人が TL）で数える Then 「取り込み（TL の番）」。TL でない人の会話には数えない
+- TKP-R4.3 Given 作者が TL の PR（依頼が無い） When 数える Then 「作業中（TL 自身）」で、TL の番に入れない。ただし最後のコメントが「記録:」で始まり、それが最後の commit より後で、`Closes` がある PR は「取り込み」
 - TKP-R4.4 Given 上のどれでもない Draft の PR When 数える Then 「エンジニア（AI）の番」（作者ごと）。Draft でないどれでもない PR は数えない
 - TKP-R4.5 Given 設定 `pr` が `design-and-feature` の設計の PR（base が既定の branch でない） When TL が Approve した Then `Closes` が無くても「取り込み」。`feature` の形で積み上げた PR（base が既定の branch でない）は普通の PR として数える
 - TKP-R4.6 Given TL が未設定 When 数える Then TL の番（レビュー・取り込み・作業中）は数えず、Draft はエンジニアの番
 - TKP-R4.7 Given 会話の始め When 開始時の 1 行を出す Then 「あなたの番」の内訳は「承認・レビュー・裁定・取り込み」（控えに数があるとき）。数は `hirai-task line --refresh` の背景の子が `pr_turns` で数えて控えに書く（jq では数えない）
-- TKP-R4.8 Given 全体像（`board --summary`） When 出す Then 「レビュー（PR の Approve 待ち）」はレビューに当たる PR、「レビュー中（PR の merge）」は取り込みに当たる PR が付いた task だけ
+- TKP-R4.8 Given 全体像（`board --summary`） When 出す Then 「レビュー（PR の Approve 待ち）」はレビューに当たる PR、「レビュー中（PR の merge）」は取り込みに当たる PR を PR の番号で出す（TL が未設定、または番を数えられない＝load の控えが無いときは、status が レビュー中 の task 全部）
 
 ### 変更された要件
 

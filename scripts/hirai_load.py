@@ -603,18 +603,30 @@ def _same_login(a: str, b: str) -> bool:
     return bool(a) and bool(b) and a.casefold() == b.casefold()
 
 
-def _tl_review_state(pr: dict, tl: str) -> str:
-    """TL の最新のレビューの状態（APPROVED など）。無ければ ''。"""
+def _tl_review(pr: dict, tl: str) -> dict:
+    """TL の最新の Approve／変更依頼（コメントだけのレビューは数えない。読みは latestOpinionatedReviews）。無ければ {}。"""
     for review in pr.get('reviews') or []:
-        if _same_login(review.get('author') or '', tl):
-            return (review.get('state') or '').upper()
-    return ''
+        if _same_login(review.get('author') or '', tl) and (review.get('state') or '').upper() not in ('COMMENTED', 'PENDING', 'DISMISSED'):
+            return review
+    return {}
+
+
+def _tl_review_state(pr: dict, tl: str) -> str:
+    """TL の最新の Approve／変更依頼の状態（APPROVED など）。無ければ ''。"""
+    return (_tl_review(pr, tl).get('state') or '').upper()
+
+
+def _after_last_commit(pr: dict, at: str) -> bool:
+    """承認（または「記録:」）が最後の commit より後か。日付が片方でも無い（古い控え）ときは True（今までの判定）。"""
+    committed = pr.get('last_commit_at') or ''
+    return not committed or not at or at > committed  # ISO 8601 の UTC（Z）なので文字列の比べで足りる
 
 
 def _record_is_latest(pr: dict) -> bool:
-    """最後のコメントが「記録:」で始まる（作者が TL の PR で、TL が会話で承認し、AI がそれを残した印）。"""
+    """最後のコメントが「記録:」で始まり、最後の commit より後（作者が TL の PR で、TL が会話で承認し、AI がそれを残した印）。"""
     comments = pr.get('comments') or []
-    return bool(comments) and (comments[-1].get('head') or '').lstrip().startswith(RECORD_MARK)
+    return bool(comments) and (comments[-1].get('head') or '').lstrip().startswith(RECORD_MARK) \
+        and _after_last_commit(pr, comments[-1].get('at') or '')
 
 
 def pr_turn(pr: dict, default_branch: str = '', tl: str = '', viewer: str = '', pr_form: str = '') -> str:
@@ -631,7 +643,7 @@ def pr_turn(pr: dict, default_branch: str = '', tl: str = '', viewer: str = '', 
         if pr.get('closes') and _record_is_latest(pr) and _same_login(viewer, tl):
             return TURN_INGEST
         return TURN_SELF
-    approved = _tl_review_state(pr, tl) == 'APPROVED'
+    approved = _tl_review_state(pr, tl) == 'APPROVED' and _after_last_commit(pr, _tl_review(pr, tl).get('at') or '')
     design_pr = pr_form == PR_FORM_DESIGN_AND_FEATURE and bool(pr.get('base') and default_branch and pr['base'] != default_branch)
     if approved and (pr.get('closes') or design_pr):
         return TURN_INGEST if _same_login(viewer, tl) else ''

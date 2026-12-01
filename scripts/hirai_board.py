@@ -495,16 +495,17 @@ def your_turn(model: dict, open_tasks: list) -> list:
         return f' → PR #{prs[0]}' if prs else '（PR なし）'
     turns = data.get('pr_turn') or {}
     review = [{'number': n} for n, kind in sorted(turns.items()) if kind == REVIEW_TURN]
-
-    def ingest_ready(t: dict) -> bool:  # TL が Approve した PR（取り込みに当たる PR）が付いた task だけ。Draft のまま確かめている間の task は外す
-        return any(turns.get(n) == INGEST_TURN for n in data['open_prs'].get(t['number']) or [])
+    # 取り込み: TL 設定ありで番の数えがあるときは PR の番号で出す（review の行と同じ形）。未設定か番の数えが空（load の控えが無い）ときは、レビュー中の task 全部
+    by_pr = bool(data.get('tl')) and bool(turns)
+    ingest = [{'number': n} for n, kind in sorted(turns.items()) if kind == INGEST_TURN]
+    merge_rows, merge_suffix = (ingest, 'pr') if by_pr else ([t for t in open_tasks if t.get('status') == 'レビュー中'], pr_of)
     return [
         ('承認待ちの feature（ボードで着手可に）', feats, 'card'),
         ('レビュー（PR の Approve 待ち）', review, 'pr'),
         ('判断待ち（裁定する）', [t for t in open_tasks if t.get('status') == '判断待ち'], 'card'),
         ('[User] の作業', [t for t in open_tasks if USER_MARK in (t.get('title') or '')], 'card'),
         ('操作の承認', [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and t.get('status') == '承認待ち'], 'card'),
-        ('レビュー中（PR の merge）', [t for t in open_tasks if t.get('status') == 'レビュー中' and ingest_ready(t)], pr_of),
+        ('レビュー中（PR の merge）', merge_rows, merge_suffix),
     ]
 
 
