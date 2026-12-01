@@ -5776,6 +5776,7 @@ def board_view(snap: dict, how: str) -> dict:
         'rows_total': len(items), 'skipped': skipped, 'issues': issues,
         'blockers': {n: x.get('blocked_by_open_numbers') or [] for n, x in extras.items()},
         'open_prs': {n: x.get('open_pr_numbers') or [] for n, x in extras.items()},
+        'pr_turn': _pr_turns_from_cache(),
         'wave_blockers': {n: _blocking_wave_numbers(n, items_by_number, extras) for n in waves},
         'not_ready': not_ready,
         'ready': [i['number'] for i in ready_rows(issues, extras)] + [i['number'] for i in ready_feature_rows(issues, extras)],
@@ -5915,6 +5916,8 @@ LOAD_OWNER_MAX = 40
 LOAD_ASSIGNEE_CHUNK = 50  # 1 回の問い合わせで Assignees を引く task の数（超えた分は次の問い合わせ）
 LOAD_ASSIGNEE_LIMIT = 500  # Assignees を引く task の上限（超えた分は表に 1 行で断る）
 LOAD_OVERLAY_SECONDS = 24 * 3600
+LOAD_PR_COMMENTS = 20  # PR の直近のコメントを何本まで読むか（番の数えに使う。承認・渡しの印は新しいほうにある）
+LOAD_PR_HEAD = 80  # コメントの本文を頭から何字まで控えに残すか（「承認」「設計を TL に渡す」で始まるかを見るだけ）
 LOAD_FETCH_SECONDS = 120  # 板の時刻は取得の終わり。取得中（1 分前後）の変更も重ねるための余裕
 LOAD_POST_STEP_SECONDS = 25  # 書いたあとの表・Assignees の確かめで、gh 1 回を待つ上限（何度か呼ぶので、合計はこれより長くなりうる）
 LOAD_EXIT_UNCHANGED = 3  # --changed で動いた所が無い（表を 1 行も出さない）
@@ -5926,10 +5929,14 @@ _LOAD_PR_QUERY = '''
 query($owner:String!, $name:String!, $first:Int!) {
   viewer { login }
   repository(owner:$owner, name:$name) {
+    defaultBranchRef { name }
     open: pullRequests(states: OPEN, first: $first, orderBy: {field: CREATED_AT, direction: DESC}) {
       totalCount
       nodes {
         ''' + _LOAD_PR_NODE + '''
+        baseRefName
+        labels(first: 20) { nodes { name } }
+        comments(last: ''' + str(LOAD_PR_COMMENTS) + ''') { nodes { body createdAt } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
     }
@@ -6087,8 +6094,14 @@ def _load_pr_row(node: dict, known: dict | None = None) -> dict:
     mergeable = node.get('mergeable')
     # GitHub は計算中に UNKNOWN を返す。その間は前の控えの値を使う（衝突の印が消えたり付いたりしない）
     conflict = mergeable == 'CONFLICTING' if mergeable != 'UNKNOWN' else bool((known or {}).get(node.get('number')))
-    return {'number': node.get('number'), 'draft': bool(node.get('isDraft')), 'conflict': conflict,
-            'author': (node.get('author') or {}).get('login') or '', 'head': node.get('headRefName') or '', 'closes': closes, 'checks': rollup.get('state') or ''}
+    row = {'number': node.get('number'), 'draft': bool(node.get('isDraft')), 'conflict': conflict,
+           'author': (node.get('author') or {}).get('login') or '', 'head': node.get('headRefName') or '', 'closes': closes, 'checks': rollup.get('state') or ''}
+    if 'comments' in node:  # 番の数え（TKP-R4）の材料。無い（merged・古い控え）行は、設計の承認を 0 件として扱う
+        row['base'] = node.get('baseRefName') or ''
+        row['labels'] = [x['name'] for x in ((node.get('labels') or {}).get('nodes') or []) if x and x.get('name')]
+        row['comments'] = [{'head': (x.get('body') or '').lstrip()[:LOAD_PR_HEAD], 'at': x.get('createdAt') or ''}
+                           for x in ((node.get('comments') or {}).get('nodes') or []) if x]
+    return row
 
 
 def _assignee_logins(node) -> list[str]:
@@ -6118,15 +6131,28 @@ def fetch_load_prs(numbers: list[int] | tuple = ()) -> dict:
     total = opened.get('totalCount')
     return {'key': _board_key(), 'repo': REPO, 'fetched_epoch': time.time(),
             'me': ((data.get('viewer') or {}).get('login')) or '', 'assignees': assignees,
+            'default_branch': ((repo.get('defaultBranchRef') or {}).get('name')) or '',
             'open_total': total if isinstance(total, int) else len(nodes),
             'open': [_load_pr_row(n, known) for n in nodes], 'unknown_assignees': max(0, len(numbers) - len(wanted)),
             'merged': [_load_pr_row(n) for n in (merged.get('nodes') or []) if n]}
 
 
+def _pr_turns_from_cache() -> dict[int, str]:
+    """開いている PR の番（設計の承認・取り込み・エンジニアの番）。load が控えた PR の読みから数える（通信しない。控えが無ければ空）。"""
+    try:
+        prs = _cached_load_prs()
+        return _load_module().pr_turns(prs) if prs else {}
+    except Exception:  # noqa: BLE001 - 番の数えは補助。取れなければ board は出す
+        return {}
+
+
 def _valid_pr_row(row) -> bool:
     return isinstance(row, dict) and isinstance(row.get('number'), int) and isinstance(row.get('draft'), bool) \
         and isinstance(row.get('closes'), list) and all(isinstance(n, int) for n in row['closes']) \
-        and isinstance(row.get('checks'), str) and isinstance(row.get('author'), str) and isinstance(row.get('conflict'), bool)
+        and isinstance(row.get('checks'), str) and isinstance(row.get('author'), str) and isinstance(row.get('conflict'), bool) \
+        and isinstance(row.get('base', ''), str) and isinstance(row.get('labels', []), list) \
+        and all(isinstance(x, str) for x in row.get('labels', [])) and isinstance(row.get('comments', []), list) \
+        and all(isinstance(x, dict) and isinstance(x.get('head'), str) for x in row.get('comments', []))
 
 
 def _cached_load_prs() -> dict | None:

@@ -1284,8 +1284,13 @@ def _load_rows() -> list[dict]:
     ]
 
 
-def _load_pr(number, closes, *, draft=False, checks='SUCCESS', mergeable='MERGEABLE', author='me') -> dict:
-    return {'number': number, 'isDraft': draft, 'mergeable': mergeable, 'author': {'login': author},
+def _load_pr(number, closes, *, draft=False, checks='SUCCESS', mergeable='MERGEABLE', author='me',
+             base=None, labels=None, comments=None) -> dict:
+    """comments は本文の並び（古い順）。None なら comments の欄ごと無い（古い読みの形）。"""
+    extra = {} if comments is None else {
+        'baseRefName': base or 'main', 'labels': {'nodes': [{'name': x} for x in labels or []]},
+        'comments': {'nodes': [{'body': b, 'createdAt': f'2026-12-01T00:{i:02d}:00Z'} for i, b in enumerate(comments)]}}
+    return {**extra, 'number': number, 'isDraft': draft, 'mergeable': mergeable, 'author': {'login': author},
             'closingIssuesReferences': {'nodes': [
                 {'number': n, 'repository': {'nameWithOwner': 'example-org/example-repo'}} for n in closes]},
             'commits': {'nodes': [{'commit': {'statusCheckRollup': ({'state': checks} if checks else None)}}]}}
@@ -1331,6 +1336,8 @@ def _load_gh(calls: list, *, rows=None, prs=None, deadline_bodies=None, fail_sea
             return 0, json.dumps({'data': {'repository': repo}}), ''
         if 'pullRequests(states: OPEN' in joined:
             repo = {'open': {'totalCount': len(prs['open']), 'nodes': prs['open']}, 'merged': {'nodes': prs['merged']}}
+            if prs.get('default'):
+                repo['defaultBranchRef'] = {'name': prs['default']}
             for i, num in re.findall(r'a(\d+): issue\(number: (\d+)\)', joined):
                 logins = (by_number.get(int(num)) or {}).get('assignees', [])
                 repo[f'a{i}'] = {'number': int(num), 'assignees': {'nodes': [{'login': x} for x in logins]}}
@@ -1562,8 +1569,9 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert f'自分の担当 {len(set(own))}' in lines and f'ほかの開発者 {len(dev)}' in lines, [x for x in lines if x.startswith(('自分の', 'ほかの'))]
             assert len({load.disp_width(x[:x.index('#')]) for x in own}) == 1, '左の列の桁がそろっていない'
             turn = next(i for i, x in enumerate(lines) if x.startswith('あなたの番 '))
-            assert lines[turn + 1].split()[:3] == ['取り込み', 'PR', '#142（Draft・緑）、#145（緑）'] or '取り込み' in lines[turn + 1] and '#142（Draft・緑）' in lines[turn + 1] and '#145（緑）' in lines[turn + 1], lines[turn + 1]
-            assert '#143' not in lines[turn + 1] and '#144' not in lines[turn + 1] and '#149' not in lines[turn + 1], '赤・衝突・ほかの人の PR を取り込み待ちに出した'
+            assert lines[turn + 1].split() == ['取り込み', 'PR', '#145（緑）'] or ('取り込み' in lines[turn + 1] and '#145（緑）' in lines[turn + 1]), lines[turn + 1]
+            assert '#142' not in lines[turn + 1] and '#143' not in lines[turn + 1] and '#144' not in lines[turn + 1] and '#149' not in lines[turn + 1], 'Draft・赤・衝突・ほかの人の PR を取り込み待ちに出した'
+            assert 'エンジニアの番（Draft） 1' in lines and ' me  PR #142' in lines, [x for x in lines if 'エンジニア' in x or 'PR #142' in x]
             rows = _load_rows() + [dict(_load_rows()[6], number=60 + i, id=f'I_{60 + i}', status='判断待ち', owner='', order=None) for i in range(4)] \
                 + [dict(_load_rows()[6], number=64, id='I_64', status='着手可', owner='', order=None, title='[User] 手で打つ')]
             out2 = load.render(model_of(rows=rows))
@@ -1571,6 +1579,52 @@ def _load_checks(t, tmp_dir: str) -> None:
             nothing = load.render(model_of(prs={'open': [], 'merged': []}))
             assert 'あなたの番' not in nothing, '材料が無いのに あなたの番 を出した'
         t('load: いま動いている（feature・task・段の語・担当）と あなたの番（取り込み・判断・人の作業）を出す', _running_and_turn)
+
+        def _pr_turn_kinds() -> None:
+            handoff, ok = '設計を TL に渡す。確かめました', '承認します'
+            prs = {'default': 'main', 'merged': [], 'open': [
+                _load_pr(201, [], comments=[]),                                                   # (a) Draft でない・緑・衝突なし → 取り込み
+                _load_pr(202, [], draft=True, author='eng', comments=['雑談', handoff]),          # (b) 渡しのあと承認なし → 設計の承認
+                _load_pr(203, [], draft=True, author='eng', comments=[handoff, ok]),              # (c) 渡しのあとに承認 → エンジニアの番
+                _load_pr(204, [], draft=True, author='eng', comments=['作業中']),                 # (c) 渡し無し → エンジニアの番
+                _load_pr(205, [], draft=True, author='eng', comments=[handoff], labels=['TL 承認済み']),  # ラベルも承認
+                _load_pr(206, [], draft=True, author='eng', comments=[ok, handoff]),              # 承認が渡しより前 → 設計の承認
+                _load_pr(207, [], draft=True, author='eng', comments=[handoff, '記録: 会話で承認']),  # 「記録:」も承認 → エンジニアの番
+                _load_pr(208, [], author='eng', base='design/x', comments=[]),                    # (d) 設計の PR・Draft でない・承認なし → 設計の承認
+                _load_pr(209, [], base='design/x', comments=[ok]),                                # (d) 承認あり → 取り込み
+                _load_pr(210, [], draft=True, base='design/x', comments=['x']),                    # (d) 設計の PR でも Draft ならエンジニアの番
+            ]}
+            m = model_of(prs=prs)
+            turn = {r['kind']: [p['number'] for p in r['prs']] for r in m['turn']}
+            assert turn.get('設計の承認') == [202, 206, 208], turn
+            assert turn.get('取り込み') == [201, 209], turn
+            eng = {n for r in m['engineer'] for n in r['prs']}
+            assert eng == {203, 204, 205, 207, 210}, eng
+            out = load.render(m)
+            assert re.search(r'設計の承認\s+PR #202（Draft）、PR #206（Draft）、PR #208$', out, re.M), out
+            assert 'エンジニアの番（Draft） 5' in out, out
+            # 古い控え（comments の欄が無い）でも落ちず、設計の承認は 0 件・取り込みは Draft でないものだけ
+            old = {'default': 'main', 'merged': [], 'open': [_load_pr(301, []), _load_pr(302, [], draft=True), _load_pr(303, [], base='design/x')]}
+            mo = model_of(prs=old)
+            turn = {r['kind']: [p['number'] for p in r['prs']] for r in mo['turn']}
+            assert '設計の承認' not in turn and turn.get('取り込み') == [301, 303], turn
+            assert [n for r in mo['engineer'] for n in r['prs']] == [302], mo['engineer']
+            cached = json.load(open(gh_task.LOAD_PR_CACHE, encoding='utf-8'))
+            for row in cached['open']:
+                row.pop('comments', None); row.pop('labels', None); row.pop('base', None)
+            json.dump(cached, open(gh_task.LOAD_PR_CACHE, 'w', encoding='utf-8'))
+            assert gh_task._cached_load_prs() is not None, '欄の無い古い控えを読めない'
+            assert load.pr_turns(gh_task._cached_load_prs()) == {301: '取り込み', 302: 'エンジニアの番', 303: '取り込み'}
+        t('load: 番を PR の状態で数える（取り込み・設計の承認・エンジニアの番・2 本の形の設計の PR・古い控え）', _pr_turn_kinds)
+
+        def _board_design_turn() -> None:
+            import hirai_board as board_mod
+            data = {'issues': [], 'open_prs': {}, 'pr_turn': {7: '設計の承認', 8: '取り込み', 9: '設計の承認'}}
+            rows = board_mod.your_turn({'data': data}, [])
+            design = next(r for label, r, _ in rows if label.startswith('設計の承認'))
+            assert [r['number'] for r in design] == [7, 9], design
+            assert all('設計の承認' not in label for label, r, _ in board_mod.your_turn({'data': {**data, 'pr_turn': {}}}, []) if r)
+        t('board: あなたの番に 設計の承認（PR）を出す', _board_design_turn)
 
         def _stray_and_dedup_and_json() -> None:
             assert model_of()['stray'] == [47, 52]
@@ -1663,7 +1717,7 @@ def _load_checks(t, tmp_dir: str) -> None:
             prs['open'].append(_load_pr(145, [45], draft=True))
             gh_task.run_gh = _load_gh(calls, prs=prs)
             rc, out = _run_main(['load', '--changed'])
-            assert rc == 0 and 'PR #145（Draft・緑）' in out, f'段が動いたのに出ない: {rc} {out!r}'
+            assert rc == 0 and 'エンジニアの番（Draft） 2' in out and 'PR #145' in out, f'段が動いたのに出ない: {rc} {out!r}'
             rc, out = _run_main(['load', '--changed'])
             assert rc == gh_task.LOAD_EXIT_UNCHANGED, '2 回目の --changed が 2 重に出た'
             # 段は同じ 60 のまま、CI が実行中から赤になった（止まった）ら出す
@@ -2057,7 +2111,7 @@ def _load_checks(t, tmp_dir: str) -> None:
                 assert open(gh_task.LOAD_STATE, encoding='utf-8').read() == before, 'ほかの会話の load が、コーディネーターの前回の控えを書き換えた'
                 gh_task.is_coordinator = lambda: True
                 rc, out = _run_main(['load', '--changed'])
-                assert rc == 0 and 'PR #145（Draft・緑）' in out, f'担当の load が食って、動いたのに出ない: {rc}'
+                assert rc == 0 and 'エンジニアの番（Draft） 2' in out and 'PR #145' in out, f'担当の load が食って、動いたのに出ない: {rc}'
                 rc, out = _run_main(['load', '--changed'])
                 assert (rc, out) == (3, ''), (rc, out)
                 # 本体の checkout の、コーディネーターでない会話（置き場が共有と同じでも）は、別の名前の file を使う

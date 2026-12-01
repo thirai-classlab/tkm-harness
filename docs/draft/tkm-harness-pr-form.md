@@ -33,7 +33,7 @@ merged_into:
 
 **位置**: ハーネスの改善。tkm-harness の PR 1 本（4.7.0）
 
-**承認すると**: §11-3 の 13 件を直す。何も書かないリポは、PR の本数は今と同じ（`tasks: github-project` は feature ごとに 1 本、台帳の形は task ごとに 1 本）。ただし AI は merge を打たなくなる（取り込みは人）。戻せる（設定を消すか、この PR を戻す）
+**承認すると**: §11-3 の 14 件を直す。何も書かないリポは、PR の本数は今と同じ（`tasks: github-project` は feature ごとに 1 本、台帳の形は task ごとに 1 本）。ただし AI は merge を打たなくなる（取り込みは人）。戻せる（設定を消すか、この PR を戻す）
 
 **しないと**:
 - 2 本の形へ移るとき、手順の文を手で全部書き換えることになる（今の文は 1 本だけ: `skills/github-project/SKILL.md:11`・`commands/commit.md:59`・`rules/code.md:40`）
@@ -64,6 +64,13 @@ merged_into:
 - TKP-R3.1 Given 設計か実装を積み終えた When 確かめに回す Then AI は PR のコメントでエンジニア（AI を動かした人）に渡し、Draft は外さない（確かめて Draft を外し、TL に渡すのはエンジニア）
 - TKP-R3.2 Given 取り込める状態の PR When AI が見た Then `gh pr merge`・`gh pr ready`・`gh pr review --approve`・ラベル「TL 承認済み」の付与を打たず、PR のコメントで取り込みを頼む
 - TKP-R3.3 Given どの段でも When AI が PR にコメントを書く Then 本文を「承認」で始めない（AI と TL が同じアカウントのとき、承認と見分けられなくなるため）
+
+### 要件 TKP-R4: システムは、だれの番かを PR の状態で数え、進みの表（`hirai-task load`）と全体像（`hirai-task board`）に出す
+- TKP-R4.1 Given 開いている PR が Draft でなく、検査が緑で衝突が無い When 進みの表・全体像を出す Then 「取り込み（TL の番）」に数える。Draft の PR は取り込みに数えない
+- TKP-R4.2 Given Draft の PR に「設計を TL に渡す」で始まるコメントがあり、そのあとに TL の承認（「承認」で始まるコメント・ラベル「TL 承認済み」・「記録:」で始まる会話の承認の記録のどれか）が無い When 出す Then 「設計の承認（TL の番）」に数える（「設計を TL に渡す」の書き出しは仮置き）
+- TKP-R4.3 Given 上の 2 つのどちらでもない Draft の PR When 出す Then 「エンジニアの番（Draft）」に数える（作者ごと）
+- TKP-R4.4 Given `design-and-feature` の設計の PR（base が既定の branch でない）が Draft でなく、TL の承認が無い When 出す Then 「設計の承認（TL の番）」に数え、承認があれば「取り込み（TL の番）」に数える
+- TKP-R4.5 Given 会話の始め When 進みの表を入れる Then 1 行目の「あなたの番」の内訳に「設計の承認」を足す（承認・設計の承認・裁定・取り込み）
 
 ### 変更された要件
 
@@ -159,6 +166,7 @@ A。
 | TKP-11 | 文書 | harness | `commands/commit.md:46-55`・`commands/finish-task.md:98`・`rules/core.md:7`: `gh pr merge` を「AI は打たない。取り込みは人に頼む」に。`gh pr ready`・`gh pr review --approve`・ラベルの付与も AI がしない操作に | — | — | R3.1〜R3.3・R2.4 | grep の行がどれも「打たない」側 |
 | TKP-12 | 検査 | harness | `tests/smoke.sh`・`scripts/hirai_task_selftest.py`: 5 通りの値・「merge で承認」が無いこと | — | TKP-1〜TKP-11 | R1・R2 | exit 0。壊して FAIL を見る |
 | TKP-13 | 文書 | harness | `CHANGELOG.md`・`VERSION`・`.claude-plugin/plugin.json`・`.claude-plugin/marketplace.json`（`plugins[0].version`・`metadata.version`）・`README.md` を 4.7.0 に | — | TKP-12 | — | smoke case 9 が通る |
+| TKP-14 | 実装 | harness | 番の数え（R4）: `bin/hirai-task` の PR の読み（`_LOAD_PR_NODE` に labels と comments の頭）・`scripts/hirai_load.py` の `turn_rows`・`scripts/hirai_board.py` の `your_turn`・`hooks/session-start.sh` の「あなたの番」の内訳・`commands/commit.md` と `commands/board.md` の渡し方の書き出し「設計を TL に渡す」 | — | TKP-1 | R4 | selftest に 4 通り（取り込み・設計の承認・エンジニアの番・2 本の形の設計の PR）を足して通る |
 
 ## 12. 履歴
 

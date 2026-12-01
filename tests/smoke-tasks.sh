@@ -136,6 +136,18 @@ case_5() {
   out="$(run_line)"
   case "$out" in "3（承認 2・裁定 1・取り込み 0）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "控えがあれば 1 行を出す" "out=$out"; return ;; esac
   [ ! -e "$calls" ] || { fail 5 "引数なしの line は gh を呼ばない (控えあり)" "呼んだ"; return; }
+  # 設計の承認の件数が控えにあれば内訳に足す（古い控えは上の形のまま）
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_counts \"\$f\" 2 1 0 3 \"\" 4"
+  out="$(run_line)"
+  case "$out" in "7（承認 2・設計の承認 4・裁定 1・取り込み 0）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "設計の承認があれば内訳に足す" "out=$out"; return ;; esac
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_counts \"\$f\" 2 1 0 3"
+  if command -v jq >/dev/null 2>&1; then
+    mkdir -p "$h/stub"
+    printf '%s\n' '{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[{"isDraft":false,"baseRefName":"main","labels":{"nodes":[]},"comments":{"nodes":[]}},{"isDraft":true,"baseRefName":"main","labels":{"nodes":[]},"comments":{"nodes":[{"body":"設計を TL に渡す"}]}},{"isDraft":true,"baseRefName":"main","labels":{"nodes":[]},"comments":{"nodes":[]}},{"isDraft":false,"baseRefName":"design/x","labels":{"nodes":[]},"comments":{"nodes":[]}}]}}}}' > "$h/stub/prs.json"
+    printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = "--jq" ] && { shift; J="$1"; }; shift; done\njq -r "$J" < "%s"\n' "$h/stub/prs.json" > "$h/stub/gh"; chmod +x "$h/stub/gh"
+    out="$(PATH="$h/stub:$PATH" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; harness_ghp_pr_turn_counts o r")"
+    [ "$out" = "2 1" ] || { fail 5 "PR の番の数え（設計の承認 2・取り込み 1。Draft は取り込みに数えない）" "out=$out"; return; }
+  fi
   # 書いた直後は見分けも件数も間隔内で飛ばされるので、見分け (probed_epoch) を 0 に戻してから gh が呼ばれることを見る
   HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; sed -i.bak 's/\"probed_epoch\": .*/\"probed_epoch\": 0/' \"\$f\""
   run_line --refresh >/dev/null

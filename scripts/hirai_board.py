@@ -28,6 +28,7 @@ import html
 import re
 from collections import Counter
 
+DESIGN_TURN = '設計の承認'  # hirai_load.TURN_DESIGN と同じ語（bin/hirai-task の pr_turn が入れる）
 STATUS_ORDER = ('完了', 'レビュー中', '進行中', '着手可', '依存待ち', '判断待ち', '承認待ち', '保留')
 NO_STATUS = '(未設定)'
 STUCK_STATUSES = ('承認待ち', '判断待ち', '依存待ち', '保留', '')
@@ -491,8 +492,10 @@ def your_turn(model: dict, open_tasks: list) -> list:
     def pr_of(t: dict) -> str:
         prs = data['open_prs'].get(t['number']) or []
         return f' → PR #{prs[0]}' if prs else '（PR なし）'
+    design = [{'number': n} for n, kind in sorted((data.get('pr_turn') or {}).items()) if kind == DESIGN_TURN]
     return [
         ('承認待ちの feature（ボードで着手可に）', feats, 'card'),
+        ('設計の承認（PR の上で承認）', design, 'pr'),
         ('判断待ち（裁定する）', [t for t in open_tasks if t.get('status') == '判断待ち'], 'card'),
         ('[User] の作業', [t for t in open_tasks if USER_MARK in (t.get('title') or '')], 'card'),
         ('操作の承認', [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and t.get('status') == '承認待ち'], 'card'),
@@ -514,7 +517,9 @@ def render_summary_md(data: dict) -> str:
              '### あなたの番']
     turn = [(label, rows, suffix) for label, rows, suffix in your_turn(model, open_tasks) if rows]
     for label, rows, suffix in turn:
-        lines += [f'{label} {len(rows)}', *(card_list(model, rows) if suffix == 'card' else md_list(rows, suffix))]
+        body = card_list(model, rows) if suffix == 'card' else [f"- PR #{r['number']}" for r in rows[:MD_TOP]] + ([f'- ほか {len(rows) - MD_TOP} 件'] if len(rows) > MD_TOP else []) if suffix == 'pr' \
+            else md_list(rows, suffix)
+        lines += [f'{label} {len(rows)}', *body]
     if not turn:
         lines.append('なし')
     groups = [('承認待ちの task', [t for t in stuck if t.get('status') == '承認待ち'], True),

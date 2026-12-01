@@ -76,7 +76,7 @@ P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&
 - `feature`（既定）: `tasks: github-project` で、設計 draft を積む feature のときだけ、設計 draft を積んだ PR を `gh pr create --draft` で出し（base は既定のブランチ）、TL が PR の上で承認する（コメント「承認」かラベル「TL 承認済み」。会話で明示の承認があれば AI が「記録: …」で始まるコメントで残す。GitHub の Approve は数えない）まで、実装は積まない。承認が付いたら `/tkm-harness:new-draft` 手順 6・7 のとおり draft に記録してから、**同じ PR** に実装を積む。承認が無いまま積もうとしたら、積まずに PR のコメントでエンジニア（AI を動かした人）に渡す。台帳の形と、設計 draft を持たない PR は、今までどおり実装を積んで出す（取り込みは人に頼む点だけ変わる）。
 - TL が自分で AI を動かした PR は、エンジニアの確かめを TL が兼ねる（作者は Approve を押せないので、TL がコメント「承認」で残す）。
 - `design-and-feature`: 機能の branch を既定のブランチから切り（`/tkm-harness:start-task` 手順 5）、設計の PR は **base を機能の branch** にして `gh pr create --draft --base <機能の branch>` で出す。機能の PR は base を既定のブランチにする。承認の受け方は `feature` と同じ。
-- 設計か実装を積み終えたら、PR のコメントでエンジニアに渡す。Draft は外さない（確かめて Draft を外し、TL に渡すのはエンジニア）。
+- 設計か実装を積み終えたら、PR のコメントでエンジニアに渡す。Draft は外さない（確かめて Draft を外し、TL に渡すのはエンジニア）。エンジニアが TL に設計を渡すコメントは、書き出しを「設計を TL に渡す」にする（仮置き）。進みの表と全体像は、この書き出しのコメントがあり、そのあとに承認（「承認」「記録:」で始まるコメント・ラベル「TL 承認済み」）が無い Draft の PR を「設計の承認（TL の番）」に数え、渡しの無い Draft の PR は「エンジニアの番」に数える。
 - 本文の型は導入先のものに従う。PR の雛形（`.github/`・`docs/`・直下の `pull_request_template.md` か、`PULL_REQUEST_TEMPLATE/` の種別ごとの file）か本文を見る検査があれば、その型で書く。雛形も検査も無いときだけ、プラグインの 4 種別の型（`templates/pull_request_template.md`。書き方は `docs/rules-reference/git-and-pr.md` §9）で書く。どちらも、雛形を作業用の file に写して埋め、`gh pr create --draft [--base <機能の branch>] --title <題> --body-file <file>` で出す（CLI は雛形を自動では読まない）。
 - 本文にその feature の task の `Closes #<n>` を 1 行ずつ全部入れる（台帳の形は `task-<id>`）。`feature` の形では、Draft の PR を開いた時点では書かず、実装を積んでから足す（開いた時点で task がレビュー中に動くため）。部分の PR は、残りの完了条件を別 task へ移してから `Closes` にする。
 - 積み上げた PR の下が squash で入ったら `hirai-pr-retarget`（土台の `bin/`。Bash ツールでは PATH に入る）で付け替える。
