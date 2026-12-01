@@ -8,8 +8,8 @@
 導入先のテックリードが 2026-12-01 に決めた。PR は feature ごとに 1 本にし、1 本か 2 本かは設定で選ぶ。設計の承認は PR の上で受け、merge は取り込みで、承認とは別の行為にする。AI は merge を打たない。設計メモ: [docs/draft/tkm-harness-pr-form.md](docs/draft/tkm-harness-pr-form.md)（TKP-R1〜R3）。
 
 - **設定 `TKM_HARNESS_PR`**（`/tkm-harness:config pr <値>`）: `feature`（既定。feature ごとに 1 本。台帳の形は task ごとに 1 本）／ `design-and-feature`（設計の PR〔base は機能の branch〕と機能の PR〔base は既定の branch〕の 2 本）。空・未知の値は `feature`。`tasks: ledger` のリポでは `design-and-feature` を書いても `feature` として扱う。会話の開始時の 1 行目に `pr: <値>` が出る（行は増えない）。読む関数は `harness_pr_form`、書く側は `harness_settings_set pr`（2 つの値のほかは exit 2 で書かない）。一時の上書きは `HC_PR`
-- **設計の承認は PR の上**: 承認は PR の上の TL のコメント「承認」かラベル「TL 承認済み」（GitHub の Approve は数えない）。`approved_at` は `<日付>（PR #<n> の上の承認）`、設計メモの §12 は `- <日付> 承認（PR #<n> の上のコメント）`。merge は取り込みで、承認とは書かない（「merge を承認とみなす」「merge で承認」の文は消した）。`feature` の形では、Draft の PR に設計を積み、承認のあとに同じ PR へ実装を積む
-- **AI は merge を打たない**: `gh pr merge`・`gh pr ready`・`gh pr review --approve`・ラベル「TL 承認済み」の付与をしない。取り込みは PR のコメントで人に頼む。コメントの本文を「承認」で始めない。`rules/core.md` に「AI がしないこと」の 1 行を足し、承認が要る操作から PR merge を外した。**導入先への影響**: 今まで AI に取り込ませていた導入先は、人の手が 1 つ増える。何も書かないリポは PR の本数が変わらない
+- **設計の承認は PR の上**: 承認は PR の上の TL のコメント「承認」だけ（ラベルで管理しない。GitHub の Approve は数えない）。`approved_at` は `<日付>（PR #<n> の上の承認）`、設計メモの §12 は `- <日付> 承認（PR #<n> の上のコメント）`。merge は取り込みで、承認とは書かない（「merge を承認とみなす」「merge で承認」の文は消した）。`feature` の形では、Draft の PR に設計を積み、承認のあとに同じ PR へ実装を積む
+- **AI は merge を打たない**: `gh pr merge`・`gh pr ready`・`gh pr review --approve` を打たない（承認の印のラベルも付けない）。取り込みは PR のコメントで人に頼む。コメントの本文を「承認」で始めない。`rules/core.md` に「AI がしないこと」の 1 行を足し、承認が要る操作から PR merge を外した。**導入先への影響**: 今まで AI に取り込ませていた導入先は、人の手が 1 つ増える。何も書かないリポは PR の本数が変わらない
 - **`hirai-task`**: `today` の merged-designs が base を絞らずに設計の PR を拾う（2 本の形の設計の PR は base が機能の branch）。`no-issue` の merge の数えは、数える側で既定の branch 向けだけに絞る（今までと同じ数え方）。履歴の「承認（PR #<n> の上のコメント）」の行も承認の PR として読み、今の「merge で承認」も読み続ける
 - **手順の文**: `commands/commit.md`（PR を作る・AI が打たない操作）・`finish-task.md`・`start-task.md`・`new-draft.md`・`config.md`・`templates/draft.md`・`skills/github-project/SKILL.md`・`rules/code.md`・`docs/rules-reference/` を、上の形に合わせた
 - **番の数え（TKP-R4）**: `hirai-task load`・`board`・会話の開始時の 1 行（承認・設計の承認・裁定・取り込み）が、PR の状態で番を分ける。Draft でない緑の PR は取り込み、Draft で「設計を TL に渡す」のコメントのあとに承認が無い PR と承認の無い設計の PR は設計の承認、それ以外の Draft はエンジニアの番（取り込みから Draft を外した）。PR の読みに base・labels・直近 20 のコメントの頭 80 字を足した（古い控えは設計の承認を 0 件として読む）。書き出しの語は仮置き
@@ -17,7 +17,7 @@
 - **T0 の残り**: `rules/core.md` の「承認が要る操作」から取り込みの文を削り、「AI がしないこと」の 1 行と重ならないようにした（9620 → 9537 bytes）。T0 常時ロードは 5966 → 約 5938 tokens（bytes から 3 で割った計算。smoke case 4 での再測は未実施）で、警告 6000 まで残りは約 60 tokens
 - **会話での承認（仮置き）**: user が会話で明示した承認も受ける。AI は PR に「記録: …」で始まるコメントで残す（本文を「承認」で始めない）。`commands/commit.md`・`new-draft.md`・`skills/github-project/SKILL.md`・設計メモ §8 の言い方をそろえた
 - **Draft で出して承認まで実装を積まない手順**は、`tasks: github-project` で設計 draft を積む feature のときだけ。台帳の形と、設計 draft を持たない PR は今までどおり実装を積んで出す
-- **しないこと**: GitHub の ruleset・ラベルの作成・CODEOWNERS・承認の検査は作らない（ラベル「TL 承認済み」は導入先が作ったときだけ読む）。2 本の形は動かした実績が無いので、最初に使う導入先で 1 本通してから既定を変えない
+- **しないこと**: GitHub の ruleset・ラベルの作成・CODEOWNERS・承認の検査は作らない（承認の印にラベルは使わない）。2 本の形は動かした実績が無いので、最初に使う導入先で 1 本通してから既定を変えない
 
 ## 4.6.0
 heyapro-app のコーディネーターから（2026-12-01）。`/tkm-harness:state save` は `latest.md` を上書きするだけで、`resume` は前回の 1 本しか読まなかった。退避（`<日時>.md`）は任意で、heyapro-app には 170 本たまっていたが、だれも読んでいなかった。そのため「なぜ今こうなっているか」「もう決めたことか」「前にも詰まったか」「何が残ったか」が、2 回前より前の分は分からなかった。テックリードが 2026-12-01 に、経緯まで辿れる索引の形を決めた。**save のたびに索引 `.claude/state/index.md` へ 1 回分を足し、resume で末尾を読むようにした**。

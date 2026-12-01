@@ -143,7 +143,7 @@ case_5() {
   HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_counts \"\$f\" 2 1 0 3"
   if command -v jq >/dev/null 2>&1; then
     mkdir -p "$h/stub"
-    printf '%s\n' '{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[{"isDraft":false,"baseRefName":"main","labels":{"nodes":[]},"comments":{"nodes":[]}},{"isDraft":true,"baseRefName":"main","labels":{"nodes":[]},"comments":{"nodes":[{"body":"設計を TL に渡す"}]}},{"isDraft":true,"baseRefName":"main","labels":{"nodes":[]},"comments":{"nodes":[]}},{"isDraft":false,"baseRefName":"design/x","labels":{"nodes":[]},"comments":{"nodes":[]}}]}}}}' > "$h/stub/prs.json"
+    printf '%s\n' '{"data":{"repository":{"defaultBranchRef":{"name":"main"},"pullRequests":{"nodes":[{"isDraft":false,"baseRefName":"main","comments":{"nodes":[]}},{"isDraft":true,"baseRefName":"main","comments":{"nodes":[{"body":"設計を TL に渡す"}]}},{"isDraft":true,"baseRefName":"main","comments":{"nodes":[]}},{"isDraft":false,"baseRefName":"design/x","comments":{"nodes":[]}}]}}}}' > "$h/stub/prs.json"
     printf '#!/usr/bin/env bash\nwhile [ $# -gt 0 ]; do [ "$1" = "--jq" ] && { shift; J="$1"; }; shift; done\njq -r "$J" < "%s"\n' "$h/stub/prs.json" > "$h/stub/gh"; chmod +x "$h/stub/gh"
     out="$(PATH="$h/stub:$PATH" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; harness_ghp_pr_turn_counts o r")"
     [ "$out" = "2 1" ] || { fail 5 "PR の番の数え（設計の承認 2・取り込み 1。Draft は取り込みに数えない）" "out=$out"; return; }

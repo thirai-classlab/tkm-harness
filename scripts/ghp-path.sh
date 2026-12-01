@@ -212,21 +212,19 @@ harness_ghp_write_raw() (
 )
 
 # harness_ghp_pr_turn_counts <owner> <repo> -> "設計の承認 取り込み" を stdout (開いている PR を新しい 50 本まで読む)。
-# 設計の承認: Draft で「設計を TL に渡す」で始まるコメントがあり、そのあとに承認 (「承認」「記録:」で始まるコメント・
-# ラベル「TL 承認済み」) が無い PR、と、base が既定の branch でない Draft でない PR で承認が無いもの。
+# 設計の承認: Draft で「設計を TL に渡す」で始まるコメントがあり、そのあとに承認 (「承認」「記録:」で始まるコメント) が無い PR、と、base が既定の branch でない Draft でない PR で承認が無いもの。
 # 取り込み: Draft でない PR のうち上に当たらないもの。Draft のそれ以外はエンジニアの番で、どちらにも数えない。
-# 書き出しの語は scripts/hirai_load.py (HANDOFF_MARK・APPROVAL_MARKS・APPROVAL_LABEL) と同じ。gh の失敗は rc 非 0。
+# 書き出しの語は scripts/hirai_load.py (HANDOFF_MARK・APPROVAL_MARKS) と同じ。gh の失敗は rc 非 0。
 harness_ghp_pr_turn_counts() {
   local q jq
-  q='query($o:String!,$r:String!){repository(owner:$o,name:$r){defaultBranchRef{name} pullRequests(states:OPEN,first:50){nodes{isDraft baseRefName labels(first:20){nodes{name}} comments(last:20){nodes{body}}}}}}'
+  q='query($o:String!,$r:String!){repository(owner:$o,name:$r){defaultBranchRef{name} pullRequests(states:OPEN,first:50){nodes{isDraft baseRefName comments(last:20){nodes{body}}}}}}'
   jq='.data.repository as $r | ($r.defaultBranchRef.name // "") as $d | $r.pullRequests.nodes
     | map(. as $p | [($p.comments.nodes // [])[].body | sub("^\\s+";"")] as $h
-      | ([$p.labels.nodes[].name] | index("TL 承認済み") != null) as $lab
       | ([$h | to_entries[] | select(.value | startswith("設計を TL に渡す")) | .key] | max // -1) as $i
       | (any($h[]; startswith("承認") or startswith("記録:"))) as $any
       | (any($h[$i + 1:][]; startswith("承認") or startswith("記録:"))) as $after
-      | if $p.isDraft then (if $i >= 0 and ($lab or $after | not) then "d" else "e" end)
-        elif ($d != "" and $p.baseRefName != $d and ($lab or $any | not)) then "d" else "i" end)
+      | if $p.isDraft then (if $i >= 0 and ($after | not) then "d" else "e" end)
+        elif ($d != "" and $p.baseRefName != $d and ($any | not)) then "d" else "i" end)
     | "\(map(select(. == "d")) | length) \(map(select(. == "i")) | length)"'
   gh api graphql -f query="$q" -f o="${1:?}" -f r="${2:?}" --jq "$jq"
 }

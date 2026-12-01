@@ -594,7 +594,6 @@ def running_rows(model: dict) -> list[dict]:
 
 HANDOFF_MARK = '設計を TL に渡す'  # エンジニアが TL に設計を渡すコメントの書き出し（仮置き）
 APPROVAL_MARKS = ('承認', '記録:')  # TL の承認のコメントの書き出し（「記録:」は会話での承認の記録）
-APPROVAL_LABEL = 'TL 承認済み'
 TURN_INGEST, TURN_DESIGN, TURN_ENGINEER = '取り込み', hirai_board.DESIGN_TURN, 'エンジニアの番'
 
 
@@ -602,15 +601,14 @@ def pr_turn(pr: dict, default_branch: str = '') -> str:
     """開いている PR がだれの番か: 取り込み・設計の承認（どちらも TL の番）・エンジニアの番（Draft）・''（どれでもない）。
     comments の欄が無い（古い控え）PR は、設計の承認を 0 件として扱い、Draft でないものだけ取り込みにする。"""
     comments = pr.get('comments')
-    labeled = APPROVAL_LABEL in (pr.get('labels') or [])
     heads = [c.get('head') or '' for c in comments or []]
     handoff = max((i for i, h in enumerate(heads) if h.startswith(HANDOFF_MARK)), default=-1)
-    approved = labeled or any(h.startswith(APPROVAL_MARKS) for h in heads[handoff + 1:])
+    approved = any(h.startswith(APPROVAL_MARKS) for h in heads[handoff + 1:])
     if pr.get('draft'):
         return TURN_DESIGN if handoff >= 0 and not approved else TURN_ENGINEER
     design_pr = bool(pr.get('base') and default_branch and pr['base'] != default_branch)
     if design_pr and comments is not None:  # 渡しの有無は問わず、承認が無ければ TL の承認待ち
-        approved = labeled or any(h.startswith(APPROVAL_MARKS) for h in heads)
+        approved = any(h.startswith(APPROVAL_MARKS) for h in heads)
         if not approved:
             return TURN_DESIGN
     return TURN_INGEST if ci_state(pr) == '緑' and not pr.get('conflict') else ''

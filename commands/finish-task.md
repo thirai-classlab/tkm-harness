@@ -95,4 +95,4 @@ PR が GitHub に出ているときだけ。取り込み（merge）は人がす�
 
 ## push は別扱い
 
-feature branch への `git push` と `gh pr create` はここでは実行しない。user が push を指示した時点で実行する。既定ブランチへの push は user 承認を取る。`gh pr merge`・`gh pr ready`・`gh pr review --approve`・ラベル「TL 承認済み」の付与は、承認を取っても AI は打たない（取り込みは人に頼む。PR のコメントで頼み、本文は「承認」で始めない）。元に戻せない操作なので、**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。
+feature branch への `git push` と `gh pr create` はここでは実行しない。user が push を指示した時点で実行する。既定ブランチへの push は user 承認を取る。`gh pr merge`・`gh pr ready`・`gh pr review --approve` は、承認を取っても AI は打たない（取り込みは人に頼む。PR のコメントで頼み、本文は「承認」で始めない）。元に戻せない操作なので、**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。

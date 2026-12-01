@@ -1587,7 +1587,7 @@ def _load_checks(t, tmp_dir: str) -> None:
                 _load_pr(202, [], draft=True, author='eng', comments=['雑談', handoff]),          # (b) 渡しのあと承認なし → 設計の承認
                 _load_pr(203, [], draft=True, author='eng', comments=[handoff, ok]),              # (c) 渡しのあとに承認 → エンジニアの番
                 _load_pr(204, [], draft=True, author='eng', comments=['作業中']),                 # (c) 渡し無し → エンジニアの番
-                _load_pr(205, [], draft=True, author='eng', comments=[handoff], labels=['TL 承認済み']),  # ラベルも承認
+                _load_pr(205, [], draft=True, author='eng', comments=[handoff], labels=['TL 承認済み']),  # ラベルだけでは承認にならない → 設計の承認
                 _load_pr(206, [], draft=True, author='eng', comments=[ok, handoff]),              # 承認が渡しより前 → 設計の承認
                 _load_pr(207, [], draft=True, author='eng', comments=[handoff, '記録: 会話で承認']),  # 「記録:」も承認 → エンジニアの番
                 _load_pr(208, [], author='eng', base='design/x', comments=[]),                    # (d) 設計の PR・Draft でない・承認なし → 設計の承認
@@ -1596,13 +1596,13 @@ def _load_checks(t, tmp_dir: str) -> None:
             ]}
             m = model_of(prs=prs)
             turn = {r['kind']: [p['number'] for p in r['prs']] for r in m['turn']}
-            assert turn.get('設計の承認') == [202, 206, 208], turn
+            assert turn.get('設計の承認') == [202, 205, 206, 208], turn
             assert turn.get('取り込み') == [201, 209], turn
             eng = {n for r in m['engineer'] for n in r['prs']}
-            assert eng == {203, 204, 205, 207, 210}, eng
+            assert eng == {203, 204, 207, 210}, eng
             out = load.render(m)
-            assert re.search(r'設計の承認\s+PR #202（Draft）、PR #206（Draft）、PR #208$', out, re.M), out
-            assert 'エンジニアの番（Draft） 5' in out, out
+            assert re.search(r'設計の承認\s+PR #202（Draft）、PR #205（Draft）、PR #206（Draft） ほか 1$', out, re.M), out
+            assert 'エンジニアの番（Draft） 4' in out, out
             # 古い控え（comments の欄が無い）でも落ちず、設計の承認は 0 件・取り込みは Draft でないものだけ
             old = {'default': 'main', 'merged': [], 'open': [_load_pr(301, []), _load_pr(302, [], draft=True), _load_pr(303, [], base='design/x')]}
             mo = model_of(prs=old)

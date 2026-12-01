@@ -5935,7 +5935,6 @@ query($owner:String!, $name:String!, $first:Int!) {
       nodes {
         ''' + _LOAD_PR_NODE + '''
         baseRefName
-        labels(first: 20) { nodes { name } }
         comments(last: ''' + str(LOAD_PR_COMMENTS) + ''') { nodes { body createdAt } }
         commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       }
@@ -6098,7 +6097,6 @@ def _load_pr_row(node: dict, known: dict | None = None) -> dict:
            'author': (node.get('author') or {}).get('login') or '', 'head': node.get('headRefName') or '', 'closes': closes, 'checks': rollup.get('state') or ''}
     if 'comments' in node:  # 番の数え（TKP-R4）の材料。無い（merged・古い控え）行は、設計の承認を 0 件として扱う
         row['base'] = node.get('baseRefName') or ''
-        row['labels'] = [x['name'] for x in ((node.get('labels') or {}).get('nodes') or []) if x and x.get('name')]
         row['comments'] = [{'head': (x.get('body') or '').lstrip()[:LOAD_PR_HEAD], 'at': x.get('createdAt') or ''}
                            for x in ((node.get('comments') or {}).get('nodes') or []) if x]
     return row
@@ -6150,8 +6148,7 @@ def _valid_pr_row(row) -> bool:
     return isinstance(row, dict) and isinstance(row.get('number'), int) and isinstance(row.get('draft'), bool) \
         and isinstance(row.get('closes'), list) and all(isinstance(n, int) for n in row['closes']) \
         and isinstance(row.get('checks'), str) and isinstance(row.get('author'), str) and isinstance(row.get('conflict'), bool) \
-        and isinstance(row.get('base', ''), str) and isinstance(row.get('labels', []), list) \
-        and all(isinstance(x, str) for x in row.get('labels', [])) and isinstance(row.get('comments', []), list) \
+        and isinstance(row.get('base', ''), str) and isinstance(row.get('comments', []), list) \
         and all(isinstance(x, dict) and isinstance(x.get('head'), str) for x in row.get('comments', []))
 
 
