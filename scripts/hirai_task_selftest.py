@@ -8646,6 +8646,18 @@ def main() -> int:
 
         t('coverage: 古い版の判定は履歴の承認の行だけを読み、承認でない PR 番号は数えない', _coverage_stale_reads_history_and_ignores_noise)
 
+        def _coverage_reads_approval_above_pr() -> None:
+            # TKP-8: 新しい履歴の形「承認（PR #n の上のコメント）」も読む。今の「merge で承認」も読み続ける。
+            new = _cov_draft('承認', ROWS_ABC, pr=5, history='- 2026-12-01 承認（PR #14 の上のコメント）')
+            assert gh_task.latest_approval_pr(new.splitlines()) == 14, gh_task.latest_approval_pr(new.splitlines())
+            both = _cov_draft('承認', ROWS_ABC, pr=5, history=(
+                '- 2026-10-01 PR #9 の merge で承認\n- 2026-12-01 承認（PR #14 の上のコメント）'))
+            assert gh_task.latest_approval_pr(both.splitlines()) == 14, gh_task.latest_approval_pr(both.splitlines())
+            old = _cov_draft('承認', ROWS_ABC, pr=5, history='- 2026-10-09 PR #9 の merge で承認')
+            assert gh_task.latest_approval_pr(old.splitlines()) == 9
+
+        t('coverage: 履歴の「承認（PR #n の上のコメント）」の形も承認の PR と読む', _coverage_reads_approval_above_pr)
+
         def _coverage_merged_unknown_boundaries() -> None:
             files = {'cov-merged': _cov_draft('取り込み済み', ROWS_ABC)}
             rows = [dict(number=n, status='承認待ち', kind='task') for n in (41, 42)]
@@ -10338,55 +10350,40 @@ def main() -> int:
 
         t('設計の PR は、本文の印か「種別: 設計・決定の文書」の行で見分ける', _design_pr_by_marker_or_kind)
 
-        def _merged_designs_follow_the_default_branch() -> None:
-            # 既定の branch が stg のとき、stg へ merge した設計 PR を拾う（rmp-app の #873）。
-            import contextlib
-            design = {
+        def _merged_designs_are_found_without_narrowing_base() -> None:
+            # TKP-8: base を既定の branch に絞らずに引く。stg へ merge した設計 PR も、機能の branch へ merge した設計 PR も拾う。
+            design_stg = {
                 'number': 901, 'title': '設計', 'merged_at': '2999-01-01T00:00:00Z',
-                'body': f'<!-- {gh_task.DESIGN_PR_MARKER} -->\n本文',
+                'body': f'<!-- {gh_task.DESIGN_PR_MARKER} -->\n本文', 'base': {'ref': 'stg'},
+            }
+            design_feature = {
+                'number': 902, 'title': '設計 2', 'merged_at': '2999-01-01T00:00:00Z',
+                'body': f'<!-- {gh_task.DESIGN_PR_MARKER} -->\n本文', 'base': {'ref': 'feature/x'},
             }
             calls: list[str] = []
 
-            def make_fake(default_branch_rc: int):
-                def fake(args, input_text=None):
-                    path = args[3] if len(args) > 3 and args[0] == 'api' else ''
-                    calls.append(path)
-                    if path == f'repos/{gh_task.REPO}':
-                        if default_branch_rc:
-                            return default_branch_rc, '', 'boom'
-                        return 0, json.dumps({'default_branch': 'stg'}), ''
-                    if '/pulls?' in path:
-                        # base を付けたときは、その branch へ merge した PR だけを返す。
-                        if 'base=main' in path:
-                            return 0, '[]', ''
-                        return 0, json.dumps([design]), ''
-                    return 1, '', f'unhandled: {path}'
-                return fake
+            def fake(args, input_text=None):
+                path = args[3] if len(args) > 3 and args[0] == 'api' else ''
+                calls.append(path)
+                if path == f'repos/{gh_task.REPO}':
+                    return 0, json.dumps({'default_branch': 'stg'}), ''
+                if '/pulls?' in path:
+                    # base を付けたときは、その branch へ merge した PR だけを返す。
+                    return 0, json.dumps([design_stg] if 'base=stg' in path else [design_stg, design_feature]), ''
+                return 1, '', f'unhandled: {path}'
 
             orig = gh_task.run_gh
             try:
-                gh_task.run_gh = make_fake(0)
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    rows, _ = gh_task.merged_design_rows('2000-01-01T00:00:00Z')
-                assert [r['number'] for r in rows] == [901], f'stg の設計 PR を拾えない: {rows}'
-                assert any('base=stg' in c for c in calls), f'base=stg で引いていない: {calls}'
-                assert sum(1 for c in calls if c == f'repos/{gh_task.REPO}') == 1, calls
-                # 引けなかったときは base を付けずに引き、1 行出す。
-                calls.clear()
-                gh_task.run_gh = make_fake(1)
-                buf = io.StringIO()
-                with contextlib.redirect_stdout(buf):
-                    rows, _ = gh_task.merged_design_rows('2000-01-01T00:00:00Z')
-                assert [r['number'] for r in rows] == [901], f'引けないときに PR を拾えない: {rows}'
+                gh_task.run_gh = fake
+                rows, _ = gh_task.merged_design_rows('2000-01-01T00:00:00Z')
+                assert [r['number'] for r in rows] == [901, 902], f'base が違う設計 PR を拾えない: {rows}'
                 assert not any('base=' in c for c in calls), f'base= を付けて引いた: {calls}'
-                assert len([ln for ln in buf.getvalue().splitlines() if ln.strip()]) == 1, buf.getvalue()
             finally:
                 gh_task.run_gh = orig
 
         t(
-            'default_branch が stg のとき、stg へ merge した設計 PR を拾う（引けなければ base を付けずに引いて 1 行出す）',
-            _merged_designs_follow_the_default_branch,
+            '設計 PR は base を絞らずに引いて拾う（既定の branch でも機能の branch でも）',
+            _merged_designs_are_found_without_narrowing_base,
         )
 
         def _wave_with_human_judgment_line_is_not_held_nor_exited() -> None:
@@ -11869,7 +11866,7 @@ def main() -> int:
             return {
                 'number': number, 'title': f'PR {number}', 'body': '', 'merged_at': merged_at,
                 'updated_at': updated_at or merged_at or '2000-01-01T00:00:00Z',
-                'labels': [{'name': name} for name in labels],
+                'labels': [{'name': name} for name in labels], 'base': {'ref': 'stg'},
             }
 
         def _days_ago(days: float) -> str:
@@ -11946,6 +11943,16 @@ def main() -> int:
 
         t('today の no-issue の merge: 窓は 7 日（6 日前は数え、ちょうど 7 日前は数え、1 秒前は数えない）。ラベルは完全一致',
           _today_no_issue_window_labels_and_boundary)
+
+        def _today_no_issue_counts_only_default_branch() -> None:
+            # TKP-8: 取得は base を絞らないので、数える側で既定の branch 向けだけに絞る。
+            a = _pr(61, ['no-issue'], _days_ago(1)); a['base'] = {'ref': 'main'}
+            b = _pr(62, ['no-issue'], _days_ago(1)); b['base'] = {'ref': 'feature/x'}
+            assert gh_task.no_issue_merge_line([a, b], 'main') == 'no-issue の merge（7 日）1 件: #61'
+            assert gh_task.no_issue_merge_line([a, b]) == 'no-issue の merge（7 日）2 件: #61・#62'
+
+        t('today の no-issue の merge: 既定の branch 向けの PR だけを数える（機能の branch 向けは数えない）',
+          _today_no_issue_counts_only_default_branch)
 
         def _today_no_issue_cut_off_uses_updated_at() -> None:
             # 100 件目の「更新」が窓の中なら、merge が古くても先に窓内の PR が残りうる（更新で見る）。

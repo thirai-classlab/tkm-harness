@@ -4997,19 +4997,11 @@ NO_ISSUE_LOOKBACK_DAYS = 7
 
 
 def fetch_closed_prs() -> list[dict]:
-    """既定の branch へ向けた直近の closed PR を CLOSED_PRS_PAGE_SIZE 件（更新の新しい順）。
-    today の merged-designs と no-issue の merge が、この 1 回の読みを共有する（API を増やさない）。"""
-    # 既定の branch を 1 回だけ引いて base に使う。引けなければ base を付けずに引く。
-    repo_info = rest('GET', f'repos/{REPO}', ok_fail=True)
-    default_branch = repo_info.get('default_branch') if isinstance(repo_info, dict) else None
-    if default_branch:
-        base_query = f'&base={default_branch}'
-    else:
-        base_query = ''
-        print('merged-designs: 既定の branch を引けなかったので、base を絞らずに引いた')
+    """直近の closed PR を CLOSED_PRS_PAGE_SIZE 件（更新の新しい順）。base は絞らない（PR の形 design-and-feature の設計の PR は、
+    base が機能の branch になるため。TKP-8）。today の merged-designs と no-issue の merge が、この 1 回の読みを共有する（API を増やさない）。"""
     prs = rest(
         'GET',
-        f'repos/{REPO}/pulls?state=closed{base_query}&sort=updated&direction=desc&per_page={CLOSED_PRS_PAGE_SIZE}',
+        f'repos/{REPO}/pulls?state=closed&sort=updated&direction=desc&per_page={CLOSED_PRS_PAGE_SIZE}',
     )
     return prs if isinstance(prs, list) else []
 
@@ -5022,7 +5014,7 @@ def is_design_pr(body: str) -> bool:
 def merged_design_rows(
     since: str | None, prs: list[dict] | None = None,
 ) -> tuple[list[dict], str]:
-    """merged-designs: 既定の branch へ merge された設計の PR（is_design_pr）のうち since 以降のもの。簡易版（直近の closed PR 100 件までを見る。
+    """merged-designs: merge された設計の PR（base は問わない）（is_design_pr）のうち since 以降のもの。簡易版（直近の closed PR 100 件までを見る。
     「起票済みか」までは判定しない。診断のための一覧で、判断は人が行う）。
     prs を渡せば読み済みの一覧を使い、渡さなければここで 1 回読む。"""
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -5039,16 +5031,18 @@ def merged_design_rows(
     return rows, now.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def no_issue_merge_line(prs: list[dict]) -> str:
+def no_issue_merge_line(prs: list[dict], default_branch: str | None = None) -> str:
     """直近 NO_ISSUE_LOOKBACK_DAYS 日に NO_ISSUE_LABEL で merge された PR を 1 行にする（0 件なら空文字。ただし 100 件で見切れているときは 0 件でも出す）。
     PR は更新の新しい順に 100 件まで。最後の PR の更新がまだ期間の中なら、その先に期間内の PR が
-    残りうる（merge した PR の更新は merge 以降）ので「100 件まで」と添える。"""
+    残りうる（merge した PR の更新は merge 以降）ので「100 件まで」と添える。
+    fetch_closed_prs は base を絞らないので、default_branch を渡せば数える側で既定の branch 向けの PR だけに絞る（TKP-8）。"""
     cutoff = (
         datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=NO_ISSUE_LOOKBACK_DAYS)
     ).strftime('%Y-%m-%dT%H:%M:%SZ')
     numbers = sorted(
         pr['number'] for pr in prs
         if (pr.get('merged_at') or '') >= cutoff
+        and (not default_branch or (pr.get('base') or {}).get('ref') == default_branch)
         and any(label.get('name') == NO_ISSUE_LABEL for label in (pr.get('labels') or []))
     )
     cut_off = len(prs) >= CLOSED_PRS_PAGE_SIZE and (prs[-1].get('updated_at') or cutoff) >= cutoff
@@ -5373,7 +5367,9 @@ def cmd_today() -> int:
     closed_prs = fetch_closed_prs()
     merged, new_since = merged_design_rows(since, closed_prs)
     _save_since_cache(MERGED_DESIGNS_SINCE_CACHE, REPO, new_since)
-    no_issue_line = no_issue_merge_line(closed_prs)
+    repo_info = rest('GET', f'repos/{REPO}', ok_fail=True)
+    default_branch = repo_info.get('default_branch') if isinstance(repo_info, dict) else None
+    no_issue_line = no_issue_merge_line(closed_prs, default_branch)
     user_actions = user_action_rows(items)
     has_kind_field = any(o.get('fix') for o in orphans) and project_has_kind_field(project_number)
 
@@ -5976,7 +5972,7 @@ def _settings_files() -> list[str]:
 
 
 # 設定の項目ごとの決まり（TKS-R1。土台の harness_setting と同じ順・同じ項目）。
-_HC_KEYS = ('mode', 'auto_sync', 'tasks', 'worktree', 'notify', 'load_on_start')  # 一時の上書き HC_<KEY>
+_HC_KEYS = ('mode', 'auto_sync', 'tasks', 'worktree', 'notify', 'load_on_start', 'pr')  # 一時の上書き HC_<KEY>
 _TEMP_OVERRIDES = {'project': 'HIRAI_TASK_PROJECT', 'repo': 'HIRAI_TASK_REPO'}  # 一時の上書きの別名
 _NO_MODE_YML_KEYS = ('project', 'repo')  # mode.yml に項目が無い
 # 4 種（project・repo・load_*・nightly_ci）は、環境変数を使わず対象のリポの settings の file を先に読む（TKS-R1.3）。

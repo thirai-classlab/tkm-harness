@@ -226,6 +226,18 @@ r6_update_checks() {
   o="$(cd "$M/apps/api" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M/apps/api" HARNESS_UPDATE_CHECK=off \
         bash "$s/hooks/session-start.sh" 2>&1 </dev/null | head -1)"
   case "$o" in *'tasks: github-project'*'worktree: block'*) : ;; *) echo "FAIL E-subdir-tasks-line1 サブディレクトリで開いた開始時の 1 行目に tasks:・worktree: が出ない: [$o]" ;; esac
+  # TKP-2: 開始時の 1 行目に pr: (設定なしは feature・台帳の形の 2 本は断り付き)。行は増えない
+  case "$o" in *'worktree: block'*'pr: feature'*) : ;; *) echo "FAIL E-pr-line1 開始時の 1 行目に pr: feature が出ない: [$o]" ;; esac
+  printf '{"env":{"TKM_HARNESS_PR":"design-and-feature"}}\n' > "$M/.claude/settings.json"
+  o="$(cd "$M" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M" HARNESS_UPDATE_CHECK=off \
+        bash "$s/hooks/session-start.sh" 2>&1 </dev/null)"
+  case "$(printf '%s\n' "$o" | head -1)" in *'pr: design-and-feature'*) : ;; *) echo "FAIL E-pr-design github-project で design-and-feature が 1 行目に出ない: [$o]" ;; esac
+  [ "$(printf '%s\n' "$o" | grep -c . || true)" -le 5 ] || echo "FAIL E-pr-five-lines pr を足して 5 行を超えた: $o"
+  printf 'worktree: block\n' > "$M/.claude/mode.yml"
+  o="$(cd "$M" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M" HARNESS_UPDATE_CHECK=off \
+        bash "$s/hooks/session-start.sh" 2>&1 </dev/null | head -1)"
+  case "$o" in *'pr: feature（台帳の形では 2 本の形を使わない）'*) : ;; *) echo "FAIL E-pr-ledger 台帳の形の design-and-feature の断りが 1 行目に出ない: [$o]" ;; esac
+  rm -f "$M/.claude/settings.json"; printf 'tasks: github-project\nworktree: block\n' > "$M/.claude/mode.yml"
   # E2 root の解き方 (fix8): 自分の .claude を持つパッケージはそこ・持たないサブディレクトリは toplevel・HOME が git のときは dir のまま
   #     worktree: は toplevel の mode.yml だけ・台帳と state もそこの root を見る
   mkdir -p "$M/packages/app/.claude/rules" "$M/packages/app/.claude/state" "$M/packages/app/src" "$M/apps/api/src"
@@ -1274,6 +1286,26 @@ for kv in "mode weird" "mode " "auto_sync yes" "project 0" "project 07" "project
 done
 chk tks-set-bad "" "$bad"
 chk tks-set-bad-nowrite "7/o/r.x-y_z" "$(fn "$P" -- harness_setting project "$P")/$(fn "$P" -- harness_setting repo "$P")"
+# --- TKP (4.7.0): 設定 pr (PR の形)。設定なし・feature・design-and-feature・未知・台帳の形の 5 通りと、書く側の受け付けと拒否 ---
+rm_cfg
+chk tkp-pr-none "feature" "$(fn "$P" -- harness_pr_form "$P")"
+J TKM_HARNESS_PR feature > "$P/.claude/settings.json"
+chk tkp-pr-feature "feature" "$(fn "$P" -- harness_pr_form "$P")"
+printf '{"env":{"TKM_HARNESS_PR":"design-and-feature","TKM_HARNESS_TASKS":"github-project"}}\n' > "$P/.claude/settings.json"
+chk tkp-pr-design "design-and-feature" "$(fn "$P" -- harness_pr_form "$P")"
+chk tkp-pr-hc "feature" "$(fn "$P" HC_PR=feature -- harness_pr_form "$P")"
+chk tkp-pr-env "feature" "$(fn "$P" TKM_HARNESS_PR=feature -- harness_pr_form "$P")"
+J TKM_HARNESS_PR weird > "$P/.claude/settings.json"
+chk tkp-pr-unknown "feature" "$(fn "$P" -- harness_pr_form "$P")"
+printf '{"env":{"TKM_HARNESS_PR":"design-and-feature"}}\n' > "$P/.claude/settings.json"
+chk tkp-pr-ledger "feature" "$(fn "$P" -- harness_pr_form "$P")"
+rm_cfg
+fn "$P" -- harness_settings_set pr design-and-feature "$P" >/dev/null 2>&1; rc1=$?
+chk tkp-set-pr "0/design-and-feature" "$rc1/$(fn "$P" -- harness_setting pr "$P")"
+fn "$P" -- harness_settings_set pr feature "$P" >/dev/null 2>&1
+chk tkp-set-pr-feature "feature" "$(fn "$P" -- harness_setting pr "$P")"
+chk tkp-set-pr-bad "2/2/feature" "$(fn "$P" -- harness_settings_set pr weird "$P" >/dev/null 2>&1; echo $?)/$(fn "$P" -- harness_settings_set pr "" "$P" >/dev/null 2>&1; echo $?)/$(fn "$P" -- harness_setting pr "$P")"
+rm_cfg
 rm_cfg
 # 移行: mode.yml の mode・auto_sync・load_*・nightly_ci を settings へ写す (mode は settings.local.json・ほかは settings.json)。写し先に値が在れば写さない。mode.yml の行は消さない
 printf 'mode: loop\nauto_sync: on\nload_deadline: 2026-12-15\nload_deadline_label: 期限\nload_mainline: 営業\nload_mainline_label: 本線\nnightly_ci: ci.yml\n' > "$P/.claude/mode.yml"

@@ -175,13 +175,14 @@ Claude Code で次の 2 行を順に実行します。
 | mode（進め方） | `TKM_HARNESS_MODE` | `normal` ／ `loop` | `normal` | `settings.local.json`（Claude Code が最初に読むもの。worktree の会話からは本体の checkout の） |
 | auto_sync（更新後の入れ替え） | `TKM_HARNESS_AUTO_SYNC` | `on` ／ `off` | `off` | `settings.json` |
 | tasks・worktree・notify | `TKM_HARNESS_TASKS`・`_WORKTREE`・`_NOTIFY` | 下の表 | `ledger`・`off`・`off` | `settings.json` |
+| pr（PR の形。4.7.0） | `TKM_HARNESS_PR` | `feature`（feature ごとに 1 本）／ `design-and-feature`（設計の PR と機能の PR の 2 本。`tasks: github-project` のときだけ） | `feature` | `settings.json`（`/tkm-harness:config pr <値>`）。設計の承認は PR の上で受け、merge は人がする（AI は打たない）。[設計メモ](docs/draft/tkm-harness-pr-form.md) |
 | project（GitHub Project の番号） | `TKM_HARNESS_PROJECT` | 正の整数 | 無し（リポに紐づいた Project を探す） | `settings.json` |
 | repo（owner/リポ） | `TKM_HARNESS_REPO` | `<owner>/<name>` | `git remote get-url origin` | `settings.json` |
 | 進みの表の期限と本線 | `TKM_HARNESS_LOAD_DEADLINE`・`_LOAD_DEADLINE_LABEL`・`_LOAD_MAINLINE`・`_LOAD_MAINLINE_LABEL` | 期限は `YYYY-MM-DD` | 空 | `settings.json`（手で書く） |
 | 進みの表の名前の対応表 | `TKM_HARNESS_PEOPLE` | `GitHub の名前=表示名,…`（例 `example-dev-a=佐藤,example-dev-b=鈴木`） | 空（GitHub の名前のまま） | `settings.json`（手で書く） |
 | 前夜の CI | `TKM_HARNESS_NIGHTLY_CI` | workflow のファイル名 | 空 | `settings.json`（手で書く） |
 
-**効く順（上が先）**: ① シェルの一時の上書き（`HC_MODE`・`HC_AUTO_SYNC`・`HC_TASKS`・`HC_WORKTREE`・`HC_NOTIFY`・`HIRAI_TASK_PROJECT`・`HIRAI_TASK_REPO`） → ② 環境変数 `TKM_HARNESS_<項目>`（Claude Code の中では `settings.local.json` > `settings.json` の `env` が重なって届きます） → ③ settings の file の `env`（本体の checkout の `settings.local.json` → toplevel の `settings.local.json` → toplevel の `settings.json` → `~/.claude/settings.json`。Claude Code の外の端末・CI と、②が空のときに読みます） → ④ `.claude/mode.yml` の `<項目>:`（移行用の予備） → ⑤ 既定。保存すると同じ会話の次の Bash・hook から新しい値が効きます（消したときだけ、開き直すまで古い値が残ります）。
+**効く順（上が先）**: ① シェルの一時の上書き（`HC_MODE`・`HC_AUTO_SYNC`・`HC_TASKS`・`HC_WORKTREE`・`HC_NOTIFY`・`HC_PR`・`HIRAI_TASK_PROJECT`・`HIRAI_TASK_REPO`） → ② 環境変数 `TKM_HARNESS_<項目>`（Claude Code の中では `settings.local.json` > `settings.json` の `env` が重なって届きます） → ③ settings の file の `env`（本体の checkout の `settings.local.json` → toplevel の `settings.local.json` → toplevel の `settings.json` → `~/.claude/settings.json`。Claude Code の外の端末・CI と、②が空のときに読みます） → ④ `.claude/mode.yml` の `<項目>:`（移行用の予備） → ⑤ 既定。保存すると同じ会話の次の Bash・hook から新しい値が効きます（消したときだけ、開き直すまで古い値が残ります）。
 
 **4 種だけ例外（project・repo・期限と本線の 4 つ・前夜の CI）**: 同じ会話から別のリポで打つと、②（会話のリポの値）が別のリポの Project を持ち込むため、①の次に③（**打ったリポ**の settings の file）を読み、②は使いません（file を読む python3 が無いときだけ②）。順は ①（`HIRAI_TASK_PROJECT`・`HIRAI_TASK_REPO`）→ ③ → ④（期限と本線・前夜の CI だけ） → ⑤。mode・auto_sync・tasks・worktree・notify は上の順のままです。
 

@@ -1,10 +1,10 @@
 ---
 description: 設定の確認と変更。mode（進め方）/ ultracode / 常時読まれる量 / 置き場所 / statusLine（画面下部の情報表示）/ 更新の確認 / 更新の自動化 を一覧し、選ばれた項目だけ書き換える。
-argument-hint: [mode normal|loop]
+argument-hint: [mode normal|loop | pr feature|design-and-feature]
 disable-model-invocation: true
 ---
 
-# /config [mode normal|loop]
+# /config [mode normal|loop | pr feature|design-and-feature]
 
 いまの設定を一覧で見せ、変えたいものだけ書き換える。**変える前に必ず「どのファイルが変わるか」を伝えてから実行する。** 出力は平易な日本語だけにし、内部の呼び名 (層 / frontmatter / scope / exit code など) は出さない。
 
@@ -73,6 +73,7 @@ echo "更新後の入れ替え: $as / 設定ファイル: $(harness_top "$PWD")/
 8. 形と Orca           やること管理 → 台帳（tasks: ledger）
                        Orca の worktree → 見張らない（worktree: off）／ 知らせ → 送らない（notify: off）
                        GitHub Project → 自動で探す（project）／ リポ → git remote（repo）
+                       PR の形 → feature（1 本）（pr）
 
 番号か項目名を言ってもらえれば変更します（例:「1 を loop に」）。
 ```
@@ -82,11 +83,11 @@ echo "更新後の入れ替え: $as / 設定ファイル: $(harness_top "$PWD")/
 - 4 は置き場が `~/.claude` なら `全プロジェクト共通（~/.claude/）`。台帳が無ければ `やること一覧 → まだありません`。`tasks: github-project` なら 2 行目を `やること管理 → GitHub Project（hirai-task: あり／なし）` に差し替える
 - 6 は一度も調べていなければ `有効（まだ一度も確認していません）`
 - 8 の project は番号（`TKM_HARNESS_PROJECT`）が入っていればその番号、無ければ `自動で探す`。repo は `<owner>/<name>`（`TKM_HARNESS_REPO`）が入っていればそれ、無ければ `git remote`
-- 8 は `tasks` が `github-project` なら `GitHub Project（タスク管理の機能）`、`worktree` が `warn` なら `Orca の worktree でない会話に警告を出す`、`block` なら `Orca の worktree でない会話の、Edit・Write・NotebookEdit と git commit を止める（MCP の書き込みの道具と Bash でのファイルの書き換えは止めない）`、`notify` が `orca` なら `Orca のコーディネーターへ知らせる`
+- 8 は `tasks` が `github-project` なら `GitHub Project（タスク管理の機能）`、`worktree` が `warn` なら `Orca の worktree でない会話に警告を出す`、`block` なら `Orca の worktree でない会話の、Edit・Write・NotebookEdit と git commit を止める（MCP の書き込みの道具と Bash でのファイルの書き換えは止めない）`、`notify` が `orca` なら `Orca のコーディネーターへ知らせる`、`pr` は `harness_pr_form "$PWD"` の値を `feature（1 本）` か `design-and-feature（設計の PR と機能の PR の 2 本）` で出す（`tasks: ledger` で `design-and-feature` のときは `feature（台帳の形では 2 本の形を使わない）`）
 - 7 はどちらか一方でも有効なら、その行を `有効` に差し替えて 2 行目を `プラグイン本体が新しくなると自動で入れ替わります` にする
 
 ## 変更する
-変えられるのは 1・2・5・6・7・8 の 6 つ（8 は tasks・worktree・notify・project・repo）。**3 と 4 は表示のみ**（3 は `/tkm-harness:add-rule`、4 は `/tkm-harness:init` の担当）。どれも「これから変わるファイル」を 1 行見せてから実行し、終わったら結果を 1 行で報告する。
+変えられるのは 1・2・5・6・7・8 の 6 つ（8 は tasks・worktree・notify・project・repo・pr）。**3 と 4 は表示のみ**（3 は `/tkm-harness:add-rule`、4 は `/tkm-harness:init` の担当）。どれも「これから変わるファイル」を 1 行見せてから実行し、終わったら結果を 1 行で報告する。
 
 ### 1. mode（進め方）
 `/tkm-harness:config mode loop` のように引数で直接指定してもよい（`進め方 確認あり` / `進め方 自動` のような日本語でも受け付ける）。mode は**各自の好み**なので、リポに入る `settings.json` には書かず、Claude Code が最初に読む **`.claude/settings.local.json`**（git に入らない）の `env.TKM_HARNESS_MODE` に 1 つだけ書く。git の worktree の会話からは**本体の checkout の** `.claude/settings.local.json` に書く（Claude Code は本体の settings.local.json も読むため、本体と全部の作業ツリーに効く）。`mode.yml` の `mode:` の行は消さない（移行用の予備。チームの mode.yml を消すと settings.local.json を持たない人が normal に戻るため）。
@@ -168,8 +169,8 @@ y="$(harness_yml_value "$PWD" auto_sync)"; [ -z "$y" ] || [ "$y" = "$a" ] || ech
 
 報告書式: `更新後の入れ替えを有効にしました → <パス>。プラグインが新しくなった回に、画面下部などのスクリプトを自動で最新にします（元の内容は .bak に残します）` ／ 無効にしたときは `更新後の入れ替えを無効にしました → <パス>。これまでどおり /tkm-harness:update で手動更新してください`。書き込み先は常にプロジェクトの `.claude/settings.json`（`env.TKM_HARNESS_AUTO_SYNC`）。保存すると同じ会話の次の Bash・hook から効く。`mode.yml` の `auto_sync:` の値が違って残っているときは、上の最後の行を 1 行で知らせる。
 
-### 8. 形と Orca（tasks / worktree / notify）と GitHub Project の番号・リポ（project / repo）
-5 つとも**プロジェクトの `.claude/settings.json` の `env`** の 1 つの名前で決まる: `TKM_HARNESS_TASKS`・`TKM_HARNESS_WORKTREE`・`TKM_HARNESS_NOTIFY`・`TKM_HARNESS_PROJECT`（GitHub Project の番号。正の整数。無ければ `hirai-task` がリポに紐づいた Project を探す）・`TKM_HARNESS_REPO`（`<owner>/<name>`。無ければ `git remote get-url origin`）。project・repo は `harness_settings_set project <番号>`・`harness_settings_set repo <owner/name>` で書く（正の整数・`<owner>/<name>` でなければ rc 2 で書かない）（プラグインがプロジェクトの settings から読めるのは `env` だけ。https://code.claude.com/docs/en/settings-reference.md#env）。`harness_settings_set <項目> <値>` が**その 1 つのキーだけ**を書く（python3 で JSON を読み、ほかのキーは触らず、indent 2・ensure_ascii False で書き戻す。JSON として読めない file は上書きせず rc 1）。書き込み先は**常にプロジェクト（git の toplevel）の `.claude/settings.json`**。ホームの `~/.claude/settings.json` には書かない（他のリポにも効いてしまうため）。書いたら、同じ項目の行がプロジェクトの `.claude/mode.yml` にあれば同じ関数が直す（`worktree` は行を消し、`tasks`・`notify` は値をそろえて行を残す。settings を読まない古い会話と、mode.yml だけを読む古い写しの予備と食い違わないため。`local` のときは触らない。4.x の間だけ mode.yml も読むが、settings が先）。**自分だけ変えたいときは `.claude/settings.local.json`（git に入らない）に書ける**: `harness_settings_set <項目> <値> "$PWD" local`。読む順は 環境変数 `HC_*`（一時の上書き。project・repo は `HIRAI_TASK_PROJECT`・`HIRAI_TASK_REPO`）→ `TKM_HARNESS_*`（Claude Code の中では settings.local.json > settings.json が重なって届く）→ Claude Code の外では settings の file を直に読む → mode.yml → 既定。**ただし project・repo（と期限と本線・前夜の CI）の 4 種だけは、`TKM_HARNESS_*` を使わず、打ったリポの settings の file を `HC_*` の次に読む**（同じ会話から別のリポで打つと、会話のリポの Project を持ち込むため。file を読む python3 が無いときだけ環境変数）。値は `tasks`: `ledger`（既定）／ `github-project`、`worktree`: `off`（既定）／ `warn` ／ `block`、`notify`: `off`（既定）／ `orca`。
+### 8. 形と Orca（tasks / worktree / notify）と GitHub Project の番号・リポ（project / repo）と PR の形（pr）
+6 つとも**プロジェクトの `.claude/settings.json` の `env`** の 1 つの名前で決まる: `TKM_HARNESS_TASKS`・`TKM_HARNESS_WORKTREE`・`TKM_HARNESS_NOTIFY`・`TKM_HARNESS_PROJECT`（GitHub Project の番号。正の整数。無ければ `hirai-task` がリポに紐づいた Project を探す）・`TKM_HARNESS_REPO`（`<owner>/<name>`。無ければ `git remote get-url origin`）・`TKM_HARNESS_PR`（PR の形。無ければ `feature`）。project・repo は `harness_settings_set project <番号>`・`harness_settings_set repo <owner/name>` で書く（正の整数・`<owner>/<name>` でなければ rc 2 で書かない）（プラグインがプロジェクトの settings から読めるのは `env` だけ。https://code.claude.com/docs/en/settings-reference.md#env）。`harness_settings_set <項目> <値>` が**その 1 つのキーだけ**を書く（python3 で JSON を読み、ほかのキーは触らず、indent 2・ensure_ascii False で書き戻す。JSON として読めない file は上書きせず rc 1）。書き込み先は**常にプロジェクト（git の toplevel）の `.claude/settings.json`**。ホームの `~/.claude/settings.json` には書かない（他のリポにも効いてしまうため）。書いたら、同じ項目の行がプロジェクトの `.claude/mode.yml` にあれば同じ関数が直す（`worktree` は行を消し、`tasks`・`notify` は値をそろえて行を残す。settings を読まない古い会話と、mode.yml だけを読む古い写しの予備と食い違わないため。`local` のときは触らない。4.x の間だけ mode.yml も読むが、settings が先）。**自分だけ変えたいときは `.claude/settings.local.json`（git に入らない）に書ける**: `harness_settings_set <項目> <値> "$PWD" local`。読む順は 環境変数 `HC_*`（一時の上書き。project・repo は `HIRAI_TASK_PROJECT`・`HIRAI_TASK_REPO`）→ `TKM_HARNESS_*`（Claude Code の中では settings.local.json > settings.json が重なって届く）→ Claude Code の外では settings の file を直に読む → mode.yml → 既定。**ただし project・repo（と期限と本線・前夜の CI）の 4 種だけは、`TKM_HARNESS_*` を使わず、打ったリポの settings の file を `HC_*` の次に読む**（同じ会話から別のリポで打つと、会話のリポの Project を持ち込むため。file を読む python3 が無いときだけ環境変数）。値は `tasks`: `ledger`（既定）／ `github-project`、`worktree`: `off`（既定）／ `warn` ／ `block`、`notify`: `off`（既定）／ `orca`、`pr`: `feature`（既定。feature ごとに PR 1 本）／ `design-and-feature`（設計の PR と機能の PR の 2 本）。`pr` は `harness_settings_set pr <値>` で書く（2 つの値のほかは rc 2 で書かない。値が不明なときは `feature` として読む）。`pr` は止める設定ではないので、切り替えに確認は要らない。`tasks: ledger` では `design-and-feature` を選んでも `feature` として扱う。
 `tasks: github-project` にするときは、追加で入れるものはない（タスク管理の機能は tkm-harness の中にある）。`/tkm-harness:start-task` などが `hirai-task` を呼ぶ形に変わる。
 `worktree: block` は、Orca の worktree でない会話からの、Edit・Write・NotebookEdit と `git commit` を止める（MCP の書き込みの道具と Bash でのファイルの書き換えは止めない。読み取り・リポの外・git に入らない場所への書き込み・`git switch` も止めない）。**止める設定なので、有効にする前に承認カードで確認を取る**（2 と同じ型。「しないと」は並行の会話が同じ作業ツリーを触る事故が残ること）。`warn` と `off`、`notify` の切り替えに確認は要らない。
 **保存すると、同じ会話の次の Bash・hook から新しい値が効く**（Claude Code は会話の途中で settings の file を保存すると、動いている会話の環境変数に入れる。設計メモ F4）。**消したときだけ**、開き直すまで古い値が会話に残る（変数を消しても動いている会話からは消えないため。値を戻したいときは消さず、既定の値を書く）。

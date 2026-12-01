@@ -4,6 +4,17 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.7.0
+導入先のテックリードが 2026-12-01 に決めた。PR は feature ごとに 1 本にし、1 本か 2 本かは設定で選ぶ。設計の承認は PR の上で受け、merge は取り込みで、承認とは別の行為にする。AI は merge を打たない。設計メモ: [docs/draft/tkm-harness-pr-form.md](docs/draft/tkm-harness-pr-form.md)（TKP-R1〜R3）。
+
+- **設定 `TKM_HARNESS_PR`**（`/tkm-harness:config pr <値>`）: `feature`（既定。feature ごとに 1 本。台帳の形は task ごとに 1 本）／ `design-and-feature`（設計の PR〔base は機能の branch〕と機能の PR〔base は既定の branch〕の 2 本）。空・未知の値は `feature`。`tasks: ledger` のリポでは `design-and-feature` を書いても `feature` として扱う。会話の開始時の 1 行目に `pr: <値>` が出る（行は増えない）。読む関数は `harness_pr_form`、書く側は `harness_settings_set pr`（2 つの値のほかは exit 2 で書かない）。一時の上書きは `HC_PR`
+- **設計の承認は PR の上**: 承認は PR の上の TL のコメント「承認」かラベル「TL 承認済み」（GitHub の Approve は数えない）。`approved_at` は `<日付>（PR #<n> の上の承認）`、設計メモの §12 は `- <日付> 承認（PR #<n> の上のコメント）`。merge は取り込みで、承認とは書かない（「merge を承認とみなす」「merge で承認」の文は消した）。`feature` の形では、Draft の PR に設計を積み、承認のあとに同じ PR へ実装を積む
+- **AI は merge を打たない**: `gh pr merge`・`gh pr ready`・`gh pr review --approve`・ラベル「TL 承認済み」の付与をしない。取り込みは PR のコメントで人に頼む。コメントの本文を「承認」で始めない。`rules/core.md` に「AI がしないこと」の 1 行を足し、承認が要る操作から PR merge を外した。**導入先への影響**: 今まで AI に取り込ませていた導入先は、人の手が 1 つ増える。何も書かないリポは PR の本数が変わらない
+- **`hirai-task`**: `today` の merged-designs が base を絞らずに設計の PR を拾う（2 本の形の設計の PR は base が機能の branch）。`no-issue` の merge の数えは、数える側で既定の branch 向けだけに絞る（今までと同じ数え方）。履歴の「承認（PR #<n> の上のコメント）」の行も承認の PR として読み、今の「merge で承認」も読み続ける
+- **手順の文**: `commands/commit.md`（PR を作る・AI が打たない操作）・`finish-task.md`・`start-task.md`・`new-draft.md`・`config.md`・`templates/draft.md`・`skills/github-project/SKILL.md`・`rules/code.md`・`docs/rules-reference/` を、上の形に合わせた
+- **試験**: `tests/smoke.sh` に、設定なし・`feature`・`design-and-feature`・未知・台帳の形の 5 通りの `harness_pr_form` と、書く側の受け付けと拒否、開始時の 1 行目の `pr:` を足した。`scripts/hirai_task_selftest.py` に、履歴の新しい形と、base を絞らない設計の PR の取得、no-issue の数えの base の絞りを足した
+- **しないこと**: GitHub の ruleset・ラベルの作成・CODEOWNERS・承認の検査は作らない（ラベル「TL 承認済み」は導入先が作ったときだけ読む）。2 本の形は動かした実績が無いので、最初に使う導入先で 1 本通してから既定を変えない
+
 ## 4.6.0
 heyapro-app のコーディネーターから（2026-12-01）。`/tkm-harness:state save` は `latest.md` を上書きするだけで、`resume` は前回の 1 本しか読まなかった。退避（`<日時>.md`）は任意で、heyapro-app には 170 本たまっていたが、だれも読んでいなかった。そのため「なぜ今こうなっているか」「もう決めたことか」「前にも詰まったか」「何が残ったか」が、2 回前より前の分は分からなかった。テックリードが 2026-12-01 に、経緯まで辿れる索引の形を決めた。**save のたびに索引 `.claude/state/index.md` へ 1 回分を足し、resume で末尾を読むようにした**。
 

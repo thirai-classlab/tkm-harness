@@ -169,7 +169,7 @@ has "$o" '"deny"' lib-guard
 ss() { env HOME="$T/home" PATH="${1:+$1:}$BASE_PATH" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$T/R" HARNESS_UPDATE_CHECK=off \
   bash "$ROOT/hooks/session-start.sh" 2>&1 </dev/null; }
 : > "$FAKE_LOG"
-cfg off orca; o="$(ss "$FN" | head -1)"; has "$o" 'notify: orca・Orca: 使える' line-notify
+cfg off orca; o="$(ss "$FN" | head -1)"; has "$o" 'notify: orca・pr: feature・Orca: 使える' line-notify
 cfg warn off; o="$(ss "$FN" | head -1)"; has "$o" 'Orca: 使える' line-warn
 cfg block off; o="$(ss "" | head -1)"
 has "$o" 'Orca: 見つからない（orca の CLI が無い。/tkm-harness:onboard）' line-missing

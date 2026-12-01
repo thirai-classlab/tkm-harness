@@ -48,19 +48,32 @@ git status --porcelain            # 出力が空、または意図的に残し�
 以下は user が承認するまで実行しない。**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。
 
 - 既定ブランチ（`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name` で引く）への push (`git push origin <既定ブランチ>`)
-- `gh pr merge`
 - `git push --force` と `git reset --hard`
 - `git commit --amend` で push 済 commit を書き換えること
 
 feature branch への `git push` と `gh pr create` は実行してよい。この 2 つは別々の Bash 呼び出しに分けて実行する。
 
+## AI が打たない操作（承認を取っても打たない）
+
+次は user が承認と言っても AI は打たない。取り込みと承認は人がする。AI は PR のコメントで頼む。
+
+- `gh pr merge`（取り込みは人に頼む。PR のコメントで「取り込みをお願いします」と書く）
+- `gh pr ready`（Draft を外すのは、確かめたエンジニア）
+- `gh pr review --approve`（GitHub の Approve を付けない）
+- ラベル「TL 承認済み」の付与
+- 本文が「承認」で始まるコメント（AI と TL が同じアカウントのとき、TL の承認と見分けられなくなる）
+
 ## PR を作る
 
-- 1 PR = 1 feature（台帳の形は 1 task）。差分が 500 行を超えるなら feature を割って、下の PR から積む。FE と BE を同時に進めるときだけ層で PR を分ける。
+- PR の形は設定 `pr` で決まる。`P` は上と同じ手順で解き、`. "$P/scripts/tasks-path.sh"; harness_pr_form "$PWD"` を打って読む（`feature`・`design-and-feature` のどちらか。無い・不明な値は `feature`。`tasks: ledger` では常に `feature`）。
+- どちらの形でも 1 PR = 1 feature（台帳の形は 1 task）。差分が 500 行を超えるなら feature を割って、下の PR から積む（目安は残す）。FE と BE を同時に進めるときだけ層で PR を分ける。
+- `feature`（既定）: 設計 draft を積んだ PR を `gh pr create --draft` で出す（base は既定のブランチ）。TL が PR の上で承認する（コメント「承認」かラベル「TL 承認済み」。GitHub の Approve は数えない）まで、実装は積まない。承認が付いたら `/tkm-harness:new-draft` 手順 6・7 のとおり draft に記録してから、**同じ PR** に実装を積む。承認が無いまま積もうとしたら、積まずに PR のコメントでエンジニア（AI を動かした人）に渡す。
+- `design-and-feature`: 機能の branch を既定のブランチから切り（`/tkm-harness:start-task` 手順 5）、設計の PR は **base を機能の branch** にして `gh pr create --draft --base <機能の branch>` で出す。機能の PR は base を既定のブランチにする。承認の受け方は `feature` と同じ。
+- 設計か実装を積み終えたら、PR のコメントでエンジニアに渡す。Draft は外さない（確かめて Draft を外し、TL に渡すのはエンジニア）。
 - 本文の型は導入先のものに従う。PR の雛形（`.github/`・`docs/`・直下の `pull_request_template.md` か、`PULL_REQUEST_TEMPLATE/` の種別ごとの file）か本文を見る検査があれば、その型で書く。雛形も検査も無いときだけ、プラグインの 4 種別の型（`templates/pull_request_template.md`。書き方は `docs/rules-reference/git-and-pr.md` §9）で書く。どちらも、雛形を作業用の file に写して埋め、`gh pr create --title <題> --body-file <file>` で出す（CLI は雛形を自動では読まない）。
-- 本文にその feature の task の `Closes #<n>` を 1 行ずつ全部入れる（台帳の形は `task-<id>`）。部分の PR は、残りの完了条件を別 task へ移してから `Closes` にする。
+- 本文にその feature の task の `Closes #<n>` を 1 行ずつ全部入れる（台帳の形は `task-<id>`）。`feature` の形では、Draft の PR を開いた時点では書かず、実装を積んでから足す（開いた時点で task がレビュー中に動くため）。部分の PR は、残りの完了条件を別 task へ移してから `Closes` にする。
 - 積み上げた PR の下が squash で入ったら `hirai-pr-retarget`（土台の `bin/`。Bash ツールでは PATH に入る）で付け替える。
-- merge を頼む前に `gh pr checks <n>` を見る手順は `rules/code.md` の「PR」にある。
+- 取り込み（merge）は人に頼む。頼む前に `gh pr checks <n>` を見る手順は `rules/code.md` の「PR」にある。
 
 ## 判定できる終了条件
 

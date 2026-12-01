@@ -8,7 +8,7 @@ description: GitHub Project でやること（wave・feature・task の issue �
 `rules/tasks.md`（T1）の `paths:` は `docs/` の書類にしか当たらず、`hirai-task` と `gh` だけで進む作業では読まれない。そのため GitHub Project の形の規範はこの skill に置く（v2.7.0 で `tasks.md` から移した）。
 
 - **正本は Project**: メインエージェントは、やることの正本を GitHub の issue と Project に置き、着手前に `gh issue view <n>` で本文と依存を読む ／ 例: `hirai-task ready` で着手できる issue を出す ／ 失効: 外部トラッカー（Asana / Jira）に正本を移したとき
-- **3 段**: メインエージェントは、仕事を wave → feature → task の 3 段（項目「種別」と sub-issue）で組み、PR は feature ごとに 1 本にしてその feature の task を全部閉じる ／ 例: feature #10 の PR の本文に `Closes #11`・`Closes #12` を書く ／ 失効: なし
+- **3 段**: メインエージェントは、仕事を wave → feature → task の 3 段（項目「種別」と sub-issue）で組み、PR の形は設定 `pr`（`TKM_HARNESS_PR`）で決める。既定の `feature` は feature ごとに 1 本でその feature の task を全部閉じ、`design-and-feature` は 1 つの feature に設計の PR（base は機能の branch）と機能の PR（base は既定の branch）の 2 本を出す ／ 例: `feature` の形なら feature #10 の PR の本文に `Closes #11`・`Closes #12` を書く ／ 失効: なし
 - **Status は 8 値**: メインエージェントは、Status を次の 8 値で扱う。承認待ち / 着手可 / 判断待ち / 依存待ち / 進行中 / レビュー中 / 完了 / 保留。レビュー中と完了は原則として組込の自動化が動かす（進行中・レビュー中・空 のまま閉じた task は `today` が 完了 にする）。自動化が動かない PR（既定の branch 以外向け）のときだけ `hirai-task review <n>` で レビュー中 にする ／ 例: 既定の branch 向けの PR は出せばレビュー中になる ／ 失効: なし
 - **feature の着手可は人だけ**: メインエージェントは、feature の着手を人がボードで「着手可」にするまで待ち、自分では動かさない ／ 例: feature が着手可で、未完了の blocked by が無ければ（先の wave が出ていなくても。着手可が wave の門を越えてよいの意思表示）、子の task はあとから足したものも `hirai-task start` で着手してよい（feature が承認待ちの間は呼ばない） ／ 失効: なし
 - **完了条件は検証可能に**: メインエージェントは、issue の完了条件を再現コマンドか観察可能な事実で書く ／ 例: 「ログイン E2E が green」「`GET /health` が 200 を返す」 ／ 失効: なし
@@ -18,6 +18,8 @@ description: GitHub Project でやること（wave・feature・task の issue �
 - **見回りが出す警告**: メインエージェントは、today の orphans が出す種別なしの行に「直す: `hirai-task set <n> 種別 task（feature・wave・設計メモならその値）`」を見たら、その行が feature・wave・設計メモなら種別をその値にして打つ。`set`・`start` は相手の種別が空だと同じ直し方つきの stderr に警告 1 行（止めない）。直近 7 日の `no-issue` ラベルの merge（既定の branch 向け。設計の PR もここに数える）は、issue を付け忘れた PR が混じっていないかを見る ／ 例: `no-issue の merge（7 日）3 件: #11・#12・#13` ／ 失効: 正本を GitHub 以外へ移したとき
 
 ## 承認の場所とカード（v2.8.0）
+
+承認は 3 つに分かれる。設計の承認は PR の上（TL のコメント「承認」かラベル「TL 承認済み」）、着手の承認は承認ビュー（人が「着手可」に動かす）、取り込み（merge）は人がする。取り込みは承認ではなく、AI は `gh pr merge` を打たない。
 
 - **着手の承認は承認ビューで受ける**: メインエージェントは、承認待ちの feature の本文の先頭に承認カードを置き、`hirai-task card <n> --sync` で項目「ひとこと」「推奨」に写す ／ 例: 会話では「承認ビューに 3 件あります（推奨: 承認する 2・承認しない 1）」と件数を伝える ／ 失効: 承認を別の場（会議・外部の道具）に移したとき
 - **承認ビューの答えを拾う**: メインエージェントは、会話の最初に `hirai-task comments` で承認ビューの答え（承認しない・直して出し直す・条件つき）を拾い、カードと本文の承認の記録を直す ／ 例: 「直して出し直す: 範囲を画面 1 つに」→ カードを直して `--sync` ／ 失効: なし

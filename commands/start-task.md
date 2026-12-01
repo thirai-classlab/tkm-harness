@@ -62,6 +62,8 @@ git status --porcelain                           # 出力が空でなければ 6
 git switch -c <type>/<slug> 2>/dev/null || git switch <type>/<slug>
 ```
 
+`harness_pr_form "$PWD"` が `design-and-feature` のときだけ、この feature の機能の branch を既定ブランチから作る（`git switch -c <type>/<slug> origin/<既定ブランチ>`。設計の PR の base になる）。設計用の branch はそこから切る。`feature`（既定・設定なし）では、上のとおり 1 本の branch で進める。
+
 `<type>` はタスクの性質で `feat` / `fix` / `refactor` / `docs` / `test` / `chore` から選ぶ。`<slug>` は task ファイル名の slug をそのまま使う。
 
 6. `git status --porcelain` の出力が空でない場合は、未コミット変更のファイル名を列挙し「commit するか stash するか」を user に聞いてから 5 をやり直す。

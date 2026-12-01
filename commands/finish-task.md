@@ -24,7 +24,7 @@ exit code が 2 (プラグイン本体が見つからない) なら、その場�
 引数が空なら `hirai-task today` の結果から 進行中 の id を選び、どの id を完了させるか聞き返して停止する。
 
 1. issue `<task-id>` の本文の「完了条件」の節から検証コマンドを取り出す（`gh issue view <task-id> --json body --jq .body` などで読む）。1 つずつ実行し、1 つでも exit code が 0 以外なら、その出力の末尾 20 行を提示して停止する。完了条件が書かれていなければ `/tkm-harness:verify` を実行し、build / test / lint が全部 exit 0 になることを確認する。
-2. PR の `Closes` と base を確かめる。`gh pr view --json baseRefName,closingIssuesReferences` を実行する。`baseRefName` が既定ブランチ（`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name` で引く）でない、または `closingIssuesReferences` が空なら、base を既定ブランチに直すか `Closes #<task-id>` を足すよう案内して停止する。
+2. PR の `Closes` と base を確かめる。`gh pr view --json baseRefName,closingIssuesReferences` を実行する。`baseRefName` が既定ブランチ（`gh repo view --json defaultBranchRef --jq .defaultBranchRef.name` で引く）でない、または `closingIssuesReferences` が空なら、base を既定ブランチに直すか `Closes #<task-id>` を足すよう案内して停止する。ただし `harness_pr_form "$PWD"` が `design-and-feature` のときの設計の PR（`Closes` を持たない）は、`baseRefName` が機能の branch であることを通す（機能の branch は `hirai-task` の branch と同じ名前で、既定ブランチでないこと）。機能の PR は今までどおり base が既定ブランチで `Closes` が要る。
 3. `hirai-task review <task-id>` を呼ぶ（Status を レビュー中 に書くだけの補助。2 の確認はこのコマンドの役目ではない）。進行中の task にだけ使える（承認待ち・着手可などからは exit 2）。`$HT` が `なし` なら「hirai-task が見つからない（プラグインが壊れている。`/plugin install tkm-harness@tkm-harness` で入れ直す）」と 1 行で報告して終了する（台帳の手順にもフォールバックしない）。
 4. 台帳は読まない・書かない（GitHub Project の形は台帳を持たない）。実装の commit は通常の作業中（`/tkm-harness:commit` 等）に作られている前提とし、ここでは新たに commit を作らない。
 
@@ -85,7 +85,7 @@ git show --stat --name-only HEAD | grep 'docs/tasks/list.md'
 
 ## merge を頼む前の確かめ（どちらの形も）
 
-PR が GitHub に出ているときだけ。user に merge を頼む前に、次の 3 つを 1 行ずつ報告する（`rules/code.md`「PR」と同じ内容）。
+PR が GitHub に出ているときだけ。取り込み（merge）は人がする。AI は打たず、PR のコメントで頼む。頼む前に、次の 3 つを 1 行ずつ報告する（`rules/code.md`「PR」と同じ内容）。
 
 1. 必須の検査が全て pass: `gh pr checks <PR 番号>` の全行が pass（pending・fail が 1 行でもあれば頼まない）
 2. AI レビューが CRITICAL・HIGH 0 件で終わっている（巡数と残った指摘は PR 本文に書く）
@@ -95,4 +95,4 @@ PR が GitHub に出ているときだけ。user に merge を頼む前に、次
 
 ## push は別扱い
 
-feature branch への `git push` と `gh pr create` はここでは実行しない。user が push を指示した時点で実行する。既定ブランチへの push と `gh pr merge` は user 承認を取る。元に戻せない操作なので、**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。
+feature branch への `git push` と `gh pr create` はここでは実行しない。user が push を指示した時点で実行する。既定ブランチへの push は user 承認を取る。`gh pr merge`・`gh pr ready`・`gh pr review --approve`・ラベル「TL 承認済み」の付与は、承認を取っても AI は打たない（取り込みは人に頼む。PR のコメントで頼み、本文は「承認」で始めない）。元に戻せない操作なので、**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。
