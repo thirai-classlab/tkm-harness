@@ -130,8 +130,8 @@ merged_into:
 - GHP-R7.5 Given 控えを読んで出す所のうち、時刻を出していない所（`hooks/coordinator-load.sh`・`board --cached`） When 出す Then 取得の時刻を添える（`scripts/statusline.sh` は 10 分より古いときだけ「(N 分前)」）
 
 ### 要件 GHP-R8: システムは、`tasks` の設定が無いとき台帳の形に落ちず、決まっていないと言って止まる
-- GHP-R8.1 Given `TKM_HARNESS_TASKS` も mode.yml の `tasks:` も無い（空・未知の値も） When 会話を開く Then 1 行目に「tasks: 未設定（/tkm-harness:config tasks ledger か github-project を選ぶ）」と出し、台帳の件数は出さない
-- GHP-R8.2 Given 未設定 When `/tkm-harness:new-task`・`start-task`・`finish-task`・`state` Then 台帳の手順に進まず、形を聞いて止まる
+- GHP-R8.1 Given `TKM_HARNESS_TASKS` も mode.yml の `tasks:` も無い（空・未知の値も） When 会話を開く Then 1 行目の設定の行に `tasks: 未設定`、やることの行（2 行目）に「tasks: 未設定（/tkm-harness:config tasks ledger か github-project を選ぶ）」と出し、台帳の件数は出さない
+- GHP-R8.2 Given 未設定 When `/tkm-harness:new-task`・`start-task`・`finish-task` Then 台帳の手順に進まず、形を聞いて止まる。`state save` は止めずに保存を続け、進行中のタスクの欄に「tasks 未設定のため控えない」と書く（止めると経緯の保存まで止まるため）
 - GHP-R8.3 Given `TKM_HARNESS_TASKS=ledger` When どこでも Then 今までどおり台帳の形
 - GHP-R8.4 Given 未設定 When 画面下（statusline） Then やることの件数を出さず「tasks 未設定」と出す
 - GHP-R8.5 Given When `/tkm-harness:init` が台帳を作る Then `TKM_HARNESS_TASKS=ledger` も書く。`/tkm-harness:update` は、2.x の控えがあれば今までどおり `harness_tasks_migrate`（`scripts/tasks-path.sh:686-`。前の設定を写すだけで、見分けではない）で書き、控えも設定も無いリポでは 1 回だけ形を聞いて書く（ほかに自動では見分けない）
@@ -331,3 +331,4 @@ merged_into:
 - 2026-12-02 起案（利用者の決定 D1〜D5 と、洗い出しの PR-E・PR-F・案内の直しを範囲に入れた）
 - 2026-12-02 レビュー 2 本（コードとの突き合わせ・設計の穴）を受けて直した: 承認と draft を時刻でなく中身で比べる（R2）・前の形の承認を通す（R2.10。rmp-app の 37 件）・会話の承認を承認待ちから・TL の会話だけに限る（R3.9・R3.10）・着手可の `[操作]` を `ready` から外す（R3.11）・要判断は止めたうえで判断待ちを書く（R5。守りを緩めない）・重ねは残して読み直した値を入れる（R7）・`assign` は置き換えが既定（R1.4）・board と `board --progress` と `has_worker` を範囲に足した・PR を 3 本に分けた・§10 の grep を直した（`LOAD_ASSIGN` は `-w`、bin を対象に）
 - 2026-12-02 承認（PR #15。会話の承認の記録。head 787ba942。仮置き 7 点を含む）
+- 2026-12-02 実装に合わせて直した: R8.1（未設定の全文はやることの行に出す）・R8.2（`state save` は止めずに保存を続ける）。2 本目で仮置きした点: 自分の担当の行は Assignees に自分が居る開いた task のうち 進行中・レビュー中か着手順のあるもの・担当は 1 人 1 行・`assign` の前に GitHub へ当てられるかを確かめる。R7.5 のうち画面下の「(N 分前)」は 3 本目へ回した（`tests/smoke-tasks.sh` case 5 が行の末尾を完全一致で見ているため）。`board --cached` は今の版に無いので、board の出どころの行に取得の時刻を足した
