@@ -7,7 +7,8 @@
 # パイプ先の早期終了で呼び出し元ごと落ちる事故を防ぐため (関数内で局所化する)。
 #
 # 呼び出し元: bin/hirai-task（refresh_board_counts が harness_ghp_refresh now、`hirai-task line` が
-# harness_ghp_line と harness_ghp_refresh_async background）。土台の session-start・statusline は
+# harness_ghp_line。`line --refresh` が起こす背景の子 `line --refresh-worker` が harness_ghp_refresh background と
+# harness_ghp_turn_stale・harness_ghp_write_turns を呼び、番の数えは子の中の Python が行う）。土台の session-start・statusline は
 # この関数を直接呼ばず、installed_plugins.json から引いた絶対 path で `hirai-task line` を呼ぶ（hook の PATH に
 # プラグインの bin は無い）。
 
@@ -19,8 +20,8 @@
 # どれを使うか決め打ちせず "ambiguous" にして件数を出さない。
 #
 # 通信する (gh を叩く) のは、次の 2 か所だけにする。
-#   ・背景の取り直し (harness_ghp_refresh background。`hirai-task line` が detach して呼ぶ。
-#     土台の hooks/session-start.sh と scripts/statusline.sh が `line` を呼ぶ)
+#   ・背景の取り直し (harness_ghp_refresh background。`hirai-task line --refresh` が切り離して起こす子
+#     (`line --refresh-worker`、Python) が呼ぶ。土台の hooks/session-start.sh と scripts/statusline.sh が `line` を呼ぶ)
 #   ・書き込み用の道具 (bin/hirai-task。refresh_board_counts) が書き込んだ直後
 #     (harness_ghp_refresh now)
 # `line` の 1 行は、ここの「読む側」(harness_ghp_line) だけで作る (gh は呼ばない)。
@@ -43,6 +44,7 @@ HARNESS_GHP_PROBE_INTERVAL_DEFAULT=86400
 # 削る (前回の枯渇は 1 時間に 2 回)。書き込み用の道具の直後 (now) は、その場の最新値が
 # 要るので間隔を空けずに毎回取る。
 HARNESS_GHP_COUNTS_STALE_DEFAULT=120
+HARNESS_GHP_TURN_SLACK_DEFAULT=60   # 件数の取得より番の数えがこの秒数を超えて古いとき、行に「（番は HH:MM 時点）」を添える
 
 # この file の置き場所（土台の scripts/tasks-path.sh を探す所）。source した時点で決める。
 HARNESS_GHP_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]:-}")" 2>/dev/null && pwd)"
@@ -113,6 +115,11 @@ harness_ghp_form() {
 
 # harness_ghp_line [root] -> あなたの番 の行に埋め込む件数の中身 (見出し語は付けない)。
 # 形式: "N（承認 a・裁定 b・取り込み c）／進行中 d／待ち解け e（HH:MM 時点）"
+# 控えに TL の番の件数 (review・turn_ingest) があれば "N（承認 a・レビュー s・裁定 b・取り込み c）／…" にし、取り込みは
+# turn_ingest を使う (PR の状態から scripts/hirai_load.py の pr_turns が数えて `hirai-task line --refresh` が書く。ここでは数えない)。
+# 番の数えが件数の取得より HARNESS_GHP_TURN_SLACK 秒（既定 60）を超えて古いとき（書き込みのあとの now の取り直しは件数だけ新しくする）は末尾に「（番は HH:MM 時点）」を添える。
+# 番の時刻 (turn_hm) の無い古い控えは、番を出さず前の形に戻す。
+# 数が無い (TL 未設定・まだ数えていない) ときは "N（承認 a・裁定 b・取り込み c）／…" で、c は Project の開いている PR の項目の数。
 # form が ghp でない・控えが無い・件数 (a-d) が欠けている場合は空 + rc 1 を返す
 # (呼び出し側は台帳の形にフォールバックする)。gh は呼ばない (控えを読むだけ)。
 #
@@ -123,7 +130,7 @@ harness_ghp_form() {
 # fetched_hm に書き込み時点の**手元のローカル時刻**をそのまま文字列で持つ
 # (UTC の値を表示直前に切り出すと、日本時間の利用者には 9 時間ずれて見えるため)。
 harness_ghp_line() {
-  local root="${1:-}" f a b c d e hm n
+  local root="${1:-}" f a b c d e hm n s
   f="$(harness_ghp_cache_file "$root")"
   [ "$(harness_ghp_cache_get "$f" form)" = "ghp" ] || return 1
   a="$(harness_ghp_cache_get "$f" approve)" || return 1
@@ -132,9 +139,26 @@ harness_ghp_line() {
   d="$(harness_ghp_cache_get "$f" in_progress)" || return 1
   e="$(harness_ghp_cache_get "$f" unblocked)" || e="—"
   hm="$(harness_ghp_cache_get "$f" fetched_hm)" || hm="—"
-  n=$(( ${a:-0} + ${b:-0} + ${c:-0} )) 2>/dev/null || n="$a"
-  printf '%s（承認 %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）' \
-    "$n" "$a" "$b" "$c" "$d" "$e" "$hm"
+  s="$(harness_ghp_cache_get "$f" review)" || s=""
+  local tn=""   # 番が古いときの添え書き。番の数えは自分の時刻 (turn_epoch) を持ち、件数 (fetched_epoch) より先に古くなる
+  if [ -n "$s" ]; then
+    c="$(harness_ghp_cache_get "$f" turn_ingest)" || c=0
+    local fe te th
+    fe="$(harness_ghp_cache_get "$f" fetched_epoch)" || fe=0
+    te="$(harness_ghp_cache_get "$f" turn_epoch)" || te=0
+    th="$(harness_ghp_cache_get "$f" turn_hm)" || th=""
+    if [ "$(( ${fe:-0} - ${te:-0} ))" -gt "${HARNESS_GHP_TURN_SLACK:-$HARNESS_GHP_TURN_SLACK_DEFAULT}" ] 2>/dev/null; then
+      if [ -n "$th" ]; then tn="（番は ${th} 時点）"; else s=""; c="$(harness_ghp_cache_get "$f" ingest)" || c=0; fi   # 時刻が無い古い控えは前の形に戻す
+    fi
+  fi
+  n=$(( ${a:-0} + ${s:-0} + ${b:-0} + ${c:-0} )) 2>/dev/null || n="$a"
+  if [ -n "$s" ]; then
+    printf '%s（承認 %s・レビュー %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）%s' \
+      "$n" "$a" "$s" "$b" "$c" "$d" "$e" "$hm" "$tn"
+  else
+    printf '%s（承認 %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）' \
+      "$n" "$a" "$b" "$c" "$d" "$e" "$hm"
+  fi
 }
 
 # harness_ghp_write_probe <file> <form> [project_id] [project_number] -> 見分けの結果を
@@ -145,7 +169,7 @@ harness_ghp_line() {
 harness_ghp_write_probe() (
   set -uo pipefail
   local f="${1:?}" form="${2:?}" pid="${3:-}" pn="${4:-}"
-  local o_a o_b o_c o_d o_fe o_hm
+  local o_a o_b o_c o_d o_fe o_hm o_s o_i o_e o_th
   mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
   o_a="$(harness_ghp_cache_get "$f" approve 2>/dev/null || true)"
   o_b="$(harness_ghp_cache_get "$f" arbitrate 2>/dev/null || true)"
@@ -153,10 +177,14 @@ harness_ghp_write_probe() (
   o_d="$(harness_ghp_cache_get "$f" in_progress 2>/dev/null || true)"
   o_fe="$(harness_ghp_cache_get "$f" fetched_epoch 2>/dev/null || true)"
   o_hm="$(harness_ghp_cache_get "$f" fetched_hm 2>/dev/null || true)"
+  o_s="$(harness_ghp_cache_get "$f" review 2>/dev/null || true)"
+  o_i="$(harness_ghp_cache_get "$f" turn_ingest 2>/dev/null || true)"
+  o_e="$(harness_ghp_cache_get "$f" turn_epoch 2>/dev/null || true)"
+  o_th="$(harness_ghp_cache_get "$f" turn_hm 2>/dev/null || true)"
   [ -n "$pid" ] || pid="$(harness_ghp_cache_get "$f" project_id 2>/dev/null || true)"
   [ -n "$pn" ] || pn="$(harness_ghp_cache_get "$f" project_number 2>/dev/null || true)"
   harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$o_a" "$o_b" "$o_c" "$o_d" "$o_fe" "$o_hm" \
-    "$(date -u +%s 2>/dev/null || echo 0)"
+    "$(date -u +%s 2>/dev/null || echo 0)" "$o_s" "$o_i" "$o_e" "$o_th"
 )
 
 # harness_ghp_write_counts <file> <approve> <arbitrate> <ingest> <in_progress> [now_epoch] ->
@@ -165,19 +193,56 @@ harness_ghp_write_probe() (
 harness_ghp_write_counts() (
   set -uo pipefail
   local f="${1:?}" a="${2:-0}" b="${3:-0}" c="${4:-0}" d="${5:-0}" now_epoch="${6:-}"
-  local form pid pn o_pe hm
+  local form pid pn o_pe hm s i e th
   form="$(harness_ghp_cache_get "$f" form 2>/dev/null || echo ghp)"
   pid="$(harness_ghp_cache_get "$f" project_id 2>/dev/null || true)"
   pn="$(harness_ghp_cache_get "$f" project_number 2>/dev/null || true)"
   o_pe="$(harness_ghp_cache_get "$f" probed_epoch 2>/dev/null || echo 0)"
   [ -n "$now_epoch" ] || now_epoch="$(date -u +%s 2>/dev/null || echo 0)"
   hm="$(date +%H:%M 2>/dev/null)"
+  s="$(harness_ghp_cache_get "$f" review 2>/dev/null || true)"
+  i="$(harness_ghp_cache_get "$f" turn_ingest 2>/dev/null || true)"
+  e="$(harness_ghp_cache_get "$f" turn_epoch 2>/dev/null || true)"
+  th="$(harness_ghp_cache_get "$f" turn_hm 2>/dev/null || true)"
   mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
-  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$now_epoch" "$hm" "$o_pe"
+  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$now_epoch" "$hm" "$o_pe" "$s" "$i" "$e" "$th"
+)
+
+# harness_ghp_write_turns <root> <review> <turn_ingest> -> 番の数え (TL の番) を控えに書く。ほかの値は残す。
+# 空の値はその key を消す (TL 未設定のとき。harness_ghp_line が前の形の 1 行に戻る)。数えるのは Python (scripts/hirai_load.py の pr_turns)。
+harness_ghp_write_turns() (
+  set -uo pipefail
+  local root="${1:-}" s="${2:-}" i="${3:-}" f form pid pn a b c d fe hm pe e
+  f="$(harness_ghp_cache_file "$root")"
+  [ -f "$f" ] || return 0
+  form="$(harness_ghp_cache_get "$f" form 2>/dev/null || echo ghp)"
+  pid="$(harness_ghp_cache_get "$f" project_id 2>/dev/null || true)"
+  pn="$(harness_ghp_cache_get "$f" project_number 2>/dev/null || true)"
+  a="$(harness_ghp_cache_get "$f" approve 2>/dev/null || true)"
+  b="$(harness_ghp_cache_get "$f" arbitrate 2>/dev/null || true)"
+  c="$(harness_ghp_cache_get "$f" ingest 2>/dev/null || true)"
+  d="$(harness_ghp_cache_get "$f" in_progress 2>/dev/null || true)"
+  fe="$(harness_ghp_cache_get "$f" fetched_epoch 2>/dev/null || true)"
+  hm="$(harness_ghp_cache_get "$f" fetched_hm 2>/dev/null || true)"
+  pe="$(harness_ghp_cache_get "$f" probed_epoch 2>/dev/null || echo 0)"
+  e="$(date -u +%s 2>/dev/null || echo 0)"
+  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$fe" "$hm" "$pe" "$s" "$i" "$e" "$(date +%H:%M 2>/dev/null)"
+)
+
+# harness_ghp_turn_stale [root] -> 番の数えを取り直す時期なら rc 0 (form が ghp で、turn_epoch が無いか HARNESS_GHP_COUNTS_STALE 秒より古い)。
+harness_ghp_turn_stale() (
+  set -uo pipefail
+  local f e now
+  f="$(harness_ghp_cache_file "${1:-}")"
+  [ "$(harness_ghp_cache_get "$f" form 2>/dev/null)" = "ghp" ] || return 1
+  e="$(harness_ghp_cache_get "$f" turn_epoch 2>/dev/null || echo 0)"
+  now="$(date -u +%s 2>/dev/null || echo 0)"
+  [ "$e" -gt 0 ] 2>/dev/null || return 0
+  [ "$(( now - e ))" -ge "${HARNESS_GHP_COUNTS_STALE:-$HARNESS_GHP_COUNTS_STALE_DEFAULT}" ] 2>/dev/null
 )
 
 # harness_ghp_write_raw <file> <form> <pid> <pn> <a> <b> <c> <d> <fetched_epoch> <fetched_hm>
-#   <probed_epoch> -> 上の 2 つが共有する実際の書き込み。空の値はその key を書かない
+#   <probed_epoch> [review] [turn_ingest] [turn_epoch] -> 上の 3 つが共有する実際の書き込み。空の値はその key を書かない
 # (呼び出し側が「まだ無い」と「0」を区別できるようにする)。*_epoch は UNIX 時刻の整数
 # (間隔の計算専用。日時の文字列を逆算しない — GNU date の -d と BSD date の -jf は書式が
 # 違い、両対応は事故のもとになるため)。fetched_hm は書き込み時点の**手元のローカル時刻**を
@@ -185,7 +250,7 @@ harness_ghp_write_counts() (
 harness_ghp_write_raw() (
   set -uo pipefail
   local f="${1:?}" form="${2:?}" pid="${3:-}" pn="${4:-}" \
-        a="${5:-}" b="${6:-}" c="${7:-}" d="${8:-}" fe="${9:-}" hm="${10:-}" pe="${11:-0}" tmp
+        a="${5:-}" b="${6:-}" c="${7:-}" d="${8:-}" fe="${9:-}" hm="${10:-}" pe="${11:-0}" rv="${12:-}" ti="${13:-}" te="${14:-}" th="${15:-}" tmp
   tmp="$f.tmp.$$"
   {
     printf '{\n  "form": "%s",\n' "$form"
@@ -195,6 +260,10 @@ harness_ghp_write_raw() (
     [ -n "$b" ] && printf '  "arbitrate": %s,\n' "$b"
     [ -n "$c" ] && printf '  "ingest": %s,\n' "$c"
     [ -n "$d" ] && printf '  "in_progress": %s,\n' "$d"
+    [ -n "$rv" ] && printf '  "review": %s,\n' "$rv"
+    [ -n "$ti" ] && printf '  "turn_ingest": %s,\n' "$ti"
+    [ -n "$te" ] && printf '  "turn_epoch": %s,\n' "$te"
+    [ -n "$th" ] && printf '  "turn_hm": "%s",\n' "$th"
     [ -n "$fe" ] && printf '  "fetched_epoch": %s,\n' "$fe"
     [ -n "$hm" ] && printf '  "fetched_hm": "%s",\n' "$hm"
     printf '  "probed_epoch": %s\n}\n' "${pe:-0}"
@@ -323,6 +392,7 @@ harness_ghp_refresh() (
       case "$c" in ''|*[!0-9]*) c="" ;; esac
       case "$d" in ''|*[!0-9]*) d="" ;; esac
       if [ -n "$a" ] && [ -n "$b" ] && [ -n "$c" ] && [ -n "$d" ]; then
+        # TL の番 (レビュー・取り込み) はここで数えない。`hirai-task line --refresh` が Python の pr_turns で数え、harness_ghp_write_turns で控えに足す
         harness_ghp_write_counts "$f" "$a" "$b" "$c" "$d" "$now"
       fi
     fi
@@ -332,7 +402,8 @@ harness_ghp_refresh() (
   return 0
 )
 
-# harness_ghp_refresh_async <mode> [root] -> harness_ghp_refresh を detach して呼ぶ。
+# harness_ghp_refresh_async <mode> [root] -> harness_ghp_refresh を detach して呼ぶ (今の `hirai-task line` は使わない。
+# 背景の子は `line --refresh-worker` が Python で起こし、番の数えまで続けて行う。ここは単独で detach したいときの道具)。
 # SessionStart の hook の制限 (土台 3.0.1 から 30 秒) を、gh の通信で使い切らないようにする
 # (scripts/update-check.sh の harness_update_fetch_async と同じ detach の仕方 — fd を
 # 全部閉じ、hook 本体の exit を待たずに動かす)。

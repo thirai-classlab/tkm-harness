@@ -4,6 +4,25 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.7.0
+導入先のテックリード（TL）が 2026-12-01・2026-12-02 に決めた。PR は feature ごとに 1 本にし、1 本か 2 本かは設定で選ぶ。承認は **PR の Approve** で受け、merge は TL がする別の行為にする。AI は承認・Draft を外す・取り込む・検査を緩める・戻せない操作・秘密の値を出す、をしない。設計メモ: [docs/draft/tkm-harness-pr-form.md](docs/draft/tkm-harness-pr-form.md)（TKP-R1〜R4）。
+
+- **流れ**: 設計 draft を積んだ **Draft の PR** → AI が `gh pr edit <n> --add-reviewer <TL>` で TL にレビューを頼む → TL が GitHub の Approve を押す（設計の承認。AI が `approved_at` を書く）→ 同じ PR に実装を積む → AI が同じ TL にもう一度頼む（再依頼）→ TL が Approve → TL が Ready for review にして squash で取り込む。「エンジニア OK」の段は無い。ラベルは使わない。「設計を TL に渡す」で始まるコメントと、コメント「承認」で承認する決まりは消した
+- **設定 `TKM_HARNESS_PR`**（`/tkm-harness:config pr <値>`）: `feature`（既定。feature ごとに 1 本。台帳の形は task ごとに 1 本）／ `design-and-feature`（設計の PR〔base は機能の branch〕と機能の PR〔base は既定の branch〕の 2 本）。空・未知の値は `feature`。`tasks: ledger` のリポでは `design-and-feature` を書いても `feature` として扱う。会話の開始時の 1 行目に `pr: <値>` が出る（行は増えない）。読む関数は `harness_pr_form`、書く側は `harness_settings_set pr`（2 つの値のほかは exit 2 で書かない）。一時の上書きは `HC_PR`
+- **設定 `TKM_HARNESS_TL`（新しい項目）**: TL の GitHub の login。`/tkm-harness:config tl <login>`（`harness_settings_set tl`。英数字とハイフンでなければ exit 2）。読む関数は `harness_tl`、読み順・一時の上書き（`HC_TL`）は既存の項目と同じ。未設定のときは、番の数えで TL を見分けない（レビュー・取り込みを数えない）
+- **作者が TL の PR**: GitHub は作者へのレビュー依頼（API が 422「Review cannot be requested from pull request author.」を返す）と自分の Approve を受け付けない。この PR では依頼を出さず、TL が会話で承認し、AI が PR に「記録: …」で始まるコメント（承認の記録）を残す。`approved_at` は `<日付>（PR #<n>。会話の承認の記録）`
+- **`approved_at`・§12**: 設計メモの `approved_at` は `<日付>（PR #<n> の Approve）`、§12 は `- <日付> 承認（PR #<n> の Approve）`（`templates/draft.md`）。`hirai-task coverage` は新しい形も、今の「merge で承認」も承認の PR と読む
+- **AI は merge を打たない**: `gh pr merge`・`gh pr ready`・`gh pr review --approve` を打たない。`rules/core.md` に「AI がしないこと」の 1 行を足し、承認が要る操作から PR merge を外した。**導入先への影響**: 今まで AI に取り込ませていた導入先は、人の手が 1 つ増える。何も書かないリポは PR の本数が変わらない
+- **番の数え（TKP-R4。作り直し）**: 判定は Python の 1 か所（`scripts/hirai_load.py` の `pr_turns`）。`hirai-task load`・`board`（全体像）・会話の開始時の 1 行（承認・レビュー・裁定・取り込み）が同じ結果を使う。開始時の 1 行の jq の判定は消した。`hirai-task line --refresh` が背景の子（`line --refresh-worker`）で件数の取り直しのあと `pr_turns` で数え、控え（`review`・`turn_ingest`）に書く（2 分に 1 回まで。TL 未設定は数を空で書き、前の形の 1 行に戻る）。
+  - TL の番「レビュー」: レビュー依頼に TL がいる PR（Draft でも）。TL の番「取り込み」: TL の最新のレビューが Approve で、そのあとに TL への依頼が無く、本文に `Closes` がある PR（作者は問わない。TL の会話にだけ数える）。作者が TL の PR は「作業中（TL 自身）」で TL の番に入れない（ただし最後のコメントが「記録:」で `Closes` があれば取り込み）。そのほかの Draft の PR はエンジニア（作者ごと）の番。base が既定の branch でない PR を設計の PR と見るのは `pr` が `design-and-feature` のときだけ（`feature` の形で積み上げた PR は普通の PR）。全体像の「レビュー中（PR の merge）」は取り込みに当たる PR が付いた task だけ
+  - PR の読みに `reviewRequests`・`latestReviews` を足し、コメントの読みは「記録:」の判定に要る分（直近 3 本の頭 20 字）に減らした。古い控え（欄が無い）は落ちず、TL の番に入れない。**数える元の変更**: 開始時の「取り込み」は、Project の「開いている PR の項目」の数から、TL が Approve した PR の数（TL 設定あり）に変わる。TL 未設定のリポは今までの数（Project の項目）のまま
+- **`hooks/coordinator-load.sh`（ab363aa）**: 振り出し・完了のあとに出す表が、全体の 1 行から全体のサマリー（全体の 1 行・残りの内訳・セクションの表〔wave の表〕・あなたの番）に戻った。人の画面に wave の表が出るのはこのため（README・`skills/github-project/SKILL.md`・`tests/smoke-tasks.sh` の文もそろえた）
+- **手順の文**: `commands/commit.md`（PR を作る・AI が打たない操作）・`finish-task.md`・`start-task.md`・`new-draft.md`・`config.md`・`templates/draft.md`・`skills/github-project/SKILL.md`・`rules/code.md`・`rules/core.md`・`docs/rules-reference/` を、上の形に合わせた
+- **`hirai-task`**: `today` の merged-designs が base を絞らずに設計の PR を拾う（2 本の形の設計の PR は base が機能の branch）。`no-issue` の merge の数えは、数える側で既定の branch 向けだけに絞る（今までと同じ数え方）。PR の GraphQL の `pullRequests` は `orderBy CREATED_AT DESC`（開いている PR が 50 本を超えても新しいものから読む）
+- **試験**: `tests/smoke.sh` に、設定なし・`feature`・`design-and-feature`・未知・台帳の形の 5 通りの `harness_pr_form` と、`harness_tl` の読み書き、開始時の 1 行目の `pr:` を足した。`scripts/hirai_task_selftest.py` に、番の数えの場合（レビュー依頼中・Approve 後の新しい依頼・Approve 済みで `Closes` あり・作者が TL・TL 未設定・積み上げた PR・古い控え）、`line --refresh` の子の書き込み、board のレビュー行（board_view から render_summary_md まで）、履歴の新しい形を足した。`tests/smoke-tasks.sh` case 5 に、偽の gh で `line --refresh` の子が控えに書き、内訳が「承認・レビュー・裁定・取り込み」になることと、見分け直しが番の数えを消さないことを足した。壊した複製で FAIL を見てから採用した
+- **T0 の残り**: `rules/core.md` の「承認が要る操作」から取り込みの文を削り、「AI がしないこと」の 1 行と重ならないようにした
+- **しないこと**: GitHub の ruleset・ラベルの作成・CODEOWNERS・承認の検査は作らない（承認の印にラベルは使わない）。2 本の形は動かした実績が無いので、最初に使う導入先で 1 本通してから既定を変えない
+
 ## 4.6.0
 heyapro-app のコーディネーターから（2026-12-01）。`/tkm-harness:state save` は `latest.md` を上書きするだけで、`resume` は前回の 1 本しか読まなかった。退避（`<日時>.md`）は任意で、heyapro-app には 170 本たまっていたが、だれも読んでいなかった。そのため「なぜ今こうなっているか」「もう決めたことか」「前にも詰まったか」「何が残ったか」が、2 回前より前の分は分からなかった。テックリードが 2026-12-01 に、経緯まで辿れる索引の形を決めた。**save のたびに索引 `.claude/state/index.md` へ 1 回分を足し、resume で末尾を読むようにした**。
 

@@ -28,6 +28,8 @@ import html
 import re
 from collections import Counter
 
+REVIEW_TURN = 'レビュー'  # hirai_load.TURN_REVIEW と同じ語（bin/hirai-task の pr_turn が入れる）
+INGEST_TURN = '取り込み'  # hirai_load.TURN_INGEST と同じ語
 STATUS_ORDER = ('完了', 'レビュー中', '進行中', '着手可', '依存待ち', '判断待ち', '承認待ち', '保留')
 NO_STATUS = '(未設定)'
 STUCK_STATUSES = ('承認待ち', '判断待ち', '依存待ち', '保留', '')
@@ -491,12 +493,21 @@ def your_turn(model: dict, open_tasks: list) -> list:
     def pr_of(t: dict) -> str:
         prs = data['open_prs'].get(t['number']) or []
         return f' → PR #{prs[0]}' if prs else '（PR なし）'
+    turns = data.get('pr_turn') or {}
+    review = [{'number': n} for n, kind in sorted(turns.items()) if kind == REVIEW_TURN]
+    # 取り込み: TL 設定ありで番の数えがあるときは PR の番号で出す（review の行と同じ形）。未設定か番の数えが空（load の控えが無い）ときは、レビュー中の task 全部
+    # 控えがあって番が 0 件なら取り込みも 0 件（控えが無いときだけ前の形）
+    by_pr = bool(data.get('tl')) and bool(data.get('pr_cache', bool(turns)))
+    note = data.get('pr_note') or ''
+    ingest = [{'number': n} for n, kind in sorted(turns.items()) if kind == INGEST_TURN]
+    merge_rows, merge_suffix = (ingest, 'pr') if by_pr else ([t for t in open_tasks if t.get('status') == 'レビュー中'], pr_of)
     return [
         ('承認待ちの feature（ボードで着手可に）', feats, 'card'),
+        ('レビュー（PR の Approve 待ち）' + note, review, 'pr'),
         ('判断待ち（裁定する）', [t for t in open_tasks if t.get('status') == '判断待ち'], 'card'),
         ('[User] の作業', [t for t in open_tasks if USER_MARK in (t.get('title') or '')], 'card'),
         ('操作の承認', [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and t.get('status') == '承認待ち'], 'card'),
-        ('レビュー中（PR の merge）', [t for t in open_tasks if t.get('status') == 'レビュー中'], pr_of),
+        ('レビュー中（PR の merge）' + (note if by_pr else ''), merge_rows, merge_suffix),
     ]
 
 
@@ -514,7 +525,9 @@ def render_summary_md(data: dict) -> str:
              '### あなたの番']
     turn = [(label, rows, suffix) for label, rows, suffix in your_turn(model, open_tasks) if rows]
     for label, rows, suffix in turn:
-        lines += [f'{label} {len(rows)}', *(card_list(model, rows) if suffix == 'card' else md_list(rows, suffix))]
+        body = card_list(model, rows) if suffix == 'card' else [f"- PR #{r['number']}" for r in rows[:MD_TOP]] + ([f'- ほか {len(rows) - MD_TOP} 件'] if len(rows) > MD_TOP else []) if suffix == 'pr' \
+            else md_list(rows, suffix)
+        lines += [f'{label} {len(rows)}', *body]
     if not turn:
         lines.append('なし')
     groups = [('承認待ちの task', [t for t in stuck if t.get('status') == '承認待ち'], True),

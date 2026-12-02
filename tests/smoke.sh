@@ -15,7 +15,7 @@ FAILED=0
 # (CLAUDECODE=1 だと settings の file を読まない。必要な検査は env で付け直す)
 unset CLAUDE_PLUGIN_ROOT CLAUDECODE HC_TASKS HC_WORKTREE HC_NOTIFY TKM_HARNESS_TASKS TKM_HARNESS_WORKTREE TKM_HARNESS_NOTIFY \
   HC_MODE HC_AUTO_SYNC TKM_HARNESS_MODE TKM_HARNESS_AUTO_SYNC TKM_HARNESS_PROJECT TKM_HARNESS_REPO TKM_HARNESS_LOAD_DEADLINE TKM_HARNESS_LOAD_DEADLINE_LABEL \
-  TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI HIRAI_TASK_PROJECT HIRAI_TASK_REPO
+  TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI HIRAI_TASK_PROJECT HIRAI_TASK_REPO HC_PR TKM_HARNESS_PR HC_TL TKM_HARNESS_TL
 R6_SKIP_FILE="$(mktemp)"   # HARNESS_SMOKE_QUICK=1 で飛ばした壊した複製の本数（r6_suite は $( ) の中で動くのでファイルに足す）
 
 # mkt -> 実体の path (pwd -P) にした使い捨ての dir。macOS の /var → /private/var の違いで、実体を返す script の出力と期待値が食い違わない
@@ -226,6 +226,32 @@ r6_update_checks() {
   o="$(cd "$M/apps/api" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M/apps/api" HARNESS_UPDATE_CHECK=off \
         bash "$s/hooks/session-start.sh" 2>&1 </dev/null | head -1)"
   case "$o" in *'tasks: github-project'*'worktree: block'*) : ;; *) echo "FAIL E-subdir-tasks-line1 サブディレクトリで開いた開始時の 1 行目に tasks:・worktree: が出ない: [$o]" ;; esac
+  # TKP-2: 開始時の 1 行目に pr: (設定なしは feature・台帳の形の 2 本は断り付き)。行は増えない
+  case "$o" in *'worktree: block'*'pr: feature'*) : ;; *) echo "FAIL E-pr-line1 開始時の 1 行目に pr: feature が出ない: [$o]" ;; esac
+  printf '{"env":{"TKM_HARNESS_PR":"design-and-feature"}}\n' > "$M/.claude/settings.json"
+  o="$(cd "$M" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M" HARNESS_UPDATE_CHECK=off \
+        bash "$s/hooks/session-start.sh" 2>&1 </dev/null)"
+  case "$(printf '%s\n' "$o" | head -1)" in *'pr: design-and-feature'*) : ;; *) echo "FAIL E-pr-design github-project で design-and-feature が 1 行目に出ない: [$o]" ;; esac
+  [ "$(printf '%s\n' "$o" | grep -c . || true)" -le 5 ] || echo "FAIL E-pr-five-lines pr を足して 5 行を超えた: $o"
+  printf 'worktree: block\n' > "$M/.claude/mode.yml"
+  o="$(cd "$M" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M" HARNESS_UPDATE_CHECK=off \
+        bash "$s/hooks/session-start.sh" 2>&1 </dev/null | head -1)"
+  case "$o" in *'pr: feature（台帳の形では 2 本の形を使わない）'*) : ;; *) echo "FAIL E-pr-ledger 台帳の形の design-and-feature の断りが 1 行目に出ない: [$o]" ;; esac
+  # 開始時の 1 行目: pr が feature と未知の値のときは、どちらも「pr: feature」(断りも元の値も付かない)
+  for pv in feature weird; do
+    printf '{"env":{"TKM_HARNESS_PR":"%s"}}\n' "$pv" > "$M/.claude/settings.json"
+    o="$(cd "$M" && env -i HOME="$h" PATH=/usr/bin:/bin TMPDIR="$td" CLAUDE_PLUGIN_ROOT="$s" CLAUDE_PROJECT_DIR="$M" HARNESS_UPDATE_CHECK=off \
+          bash "$s/hooks/session-start.sh" 2>&1 </dev/null | head -1)"
+    case "$o" in *'pr: feature'*) : ;; *) echo "FAIL E-pr-line1-$pv pr=$pv の開始時の 1 行目に pr: feature が出ない: [$o]" ;; esac
+    case "$o" in *'pr: feature（'*|*'design-and-feature'*|*weird*) echo "FAIL E-pr-line1-$pv-clean pr=$pv の 1 行目に断りや元の値が出た: [$o]" ;; esac
+  done
+  # 「merge で承認」の文が、手順・雛形・規範に残っていない (TKP-12)
+  o="$(cd "$s" && grep -rnE 'merge を承認とみなす|merge で承認|merge で受け' commands templates skills rules docs/rules-reference 2>/dev/null || true)"
+  [ -z "$o" ] || echo "FAIL E-no-merge-approval 「merge で承認」の文が残っている: $o"
+  # コメント「承認」で承認する決まりと「設計を TL に渡す」の書き出しが、手順・雛形・規範・番の数えに残っていない (2026-12-02。承認は PR の Approve)
+  o="$(cd "$s" && grep -rnE '設計を TL に渡す|コメント「承認」|「承認」で始め' commands templates skills rules docs/rules-reference scripts/hirai_load.py scripts/hirai_board.py scripts/ghp-path.sh bin/hirai-task 2>/dev/null || true)"
+  [ -z "$o" ] || echo "FAIL E-no-comment-approval コメントで承認する決まりが残っている: $o"
+  rm -f "$M/.claude/settings.json"; printf 'tasks: github-project\nworktree: block\n' > "$M/.claude/mode.yml"
   # E2 root の解き方 (fix8): 自分の .claude を持つパッケージはそこ・持たないサブディレクトリは toplevel・HOME が git のときは dir のまま
   #     worktree: は toplevel の mode.yml だけ・台帳と state もそこの root を見る
   mkdir -p "$M/packages/app/.claude/rules" "$M/packages/app/.claude/state" "$M/packages/app/src" "$M/apps/api/src"
@@ -1213,8 +1239,8 @@ printf '{"env":{"TKM_HARNESS_PROJECT":7.0}}\n' > "$P/.claude/settings.json"
 be="$(fn "$P" -- harness_setting project "$P" 2>&1 >/dev/null)"; bo="$(fn "$P" -- harness_setting project "$P" 2>/dev/null)"
 chk tks-badtype-warn "1/" "$(printf '%s\n' "$be" | grep -c '文字列か整数')/$bo"
 rm -f "$P/.claude/settings.json"
-# 4 種の一覧は tasks-path.sh と bin/hirai-task の 2 か所にある: 同じ 7 項目であること
-chk tks-4-lists-same "load_deadline load_deadline_label load_mainline load_mainline_label nightly_ci project repo/same" "$(python3 -I - "$S/bin/hirai-task" "$S/scripts/tasks-path.sh" <<'PYL'
+# 一覧は tasks-path.sh と bin/hirai-task の 2 か所にある: 同じ 8 項目（tl を含む）であること
+chk tks-4-lists-same "load_deadline load_deadline_label load_mainline load_mainline_label nightly_ci project repo tl/same" "$(python3 -I - "$S/bin/hirai-task" "$S/scripts/tasks-path.sh" <<'PYL'
 import re, sys
 b = open(sys.argv[1], encoding="utf-8").read(); t = open(sys.argv[2], encoding="utf-8").read()
 pk = set(re.findall(r"'([a-z_]+)'", re.search(r"_FILE_FIRST_KEYS = \(([^)]*)\)", b).group(1)))
@@ -1274,6 +1300,42 @@ for kv in "mode weird" "mode " "auto_sync yes" "project 0" "project 07" "project
 done
 chk tks-set-bad "" "$bad"
 chk tks-set-bad-nowrite "7/o/r.x-y_z" "$(fn "$P" -- harness_setting project "$P")/$(fn "$P" -- harness_setting repo "$P")"
+# --- TKP (4.7.0): 設定 pr (PR の形)。設定なし・feature・design-and-feature・未知・台帳の形の 5 通りと、書く側の受け付けと拒否 ---
+rm_cfg
+chk tkp-pr-none "feature" "$(fn "$P" -- harness_pr_form "$P")"
+J TKM_HARNESS_PR feature > "$P/.claude/settings.json"
+chk tkp-pr-feature "feature" "$(fn "$P" -- harness_pr_form "$P")"
+printf '{"env":{"TKM_HARNESS_PR":"design-and-feature","TKM_HARNESS_TASKS":"github-project"}}\n' > "$P/.claude/settings.json"
+chk tkp-pr-design "design-and-feature" "$(fn "$P" -- harness_pr_form "$P")"
+chk tkp-pr-hc "feature" "$(fn "$P" HC_PR=feature -- harness_pr_form "$P")"
+chk tkp-pr-env "feature" "$(fn "$P" TKM_HARNESS_PR=feature -- harness_pr_form "$P")"
+J TKM_HARNESS_PR weird > "$P/.claude/settings.json"
+chk tkp-pr-unknown "feature" "$(fn "$P" -- harness_pr_form "$P")"
+printf '{"env":{"TKM_HARNESS_PR":"design-and-feature"}}\n' > "$P/.claude/settings.json"
+chk tkp-pr-ledger "feature" "$(fn "$P" -- harness_pr_form "$P")"
+rm_cfg
+fn "$P" -- harness_settings_set pr design-and-feature "$P" >/dev/null 2>&1; rc1=$?
+chk tkp-set-pr "0/design-and-feature" "$rc1/$(fn "$P" -- harness_setting pr "$P")"
+fn "$P" -- harness_settings_set pr feature "$P" >/dev/null 2>&1
+chk tkp-set-pr-feature "feature" "$(fn "$P" -- harness_setting pr "$P")"
+chk tkp-set-pr-bad "2/2/feature" "$(fn "$P" -- harness_settings_set pr weird "$P" >/dev/null 2>&1; echo $?)/$(fn "$P" -- harness_settings_set pr "" "$P" >/dev/null 2>&1; echo $?)/$(fn "$P" -- harness_setting pr "$P")"
+# --- TKP (4.7.0): 設定 tl (TL の GitHub の login)。設定なし・settings の file・一時の上書き・環境変数と、書く側の受け付けと拒否 ---
+rm_cfg
+chk tkp-tl-none "" "$(fn "$P" -- harness_tl "$P")"
+J TKM_HARNESS_TL tech-lead > "$P/.claude/settings.json"
+chk tkp-tl-file "tech-lead" "$(fn "$P" -- harness_tl "$P")"
+chk tkp-tl-hc "other-tl" "$(fn "$P" HC_TL=other-tl -- harness_tl "$P")"
+chk tkp-tl-env "tech-lead" "$(fn "$P" TKM_HARNESS_TL=env-tl -- harness_tl "$P")"   # tl は project・repo と同じく file が先（会話のリポの環境変数を持ち込まない）
+rm_cfg
+fn "$P" -- harness_settings_set tl Tech-Lead-1 "$P" >/dev/null 2>&1; rc1=$?
+chk tkp-set-tl "0/Tech-Lead-1" "$rc1/$(fn "$P" -- harness_tl "$P")"
+bad=""
+for v in "" "a b" "-lead" "lead_x" "a/b" "$(printf 'a%.0s' $(seq 1 40))"; do
+  fn "$P" -- harness_settings_set tl "$v" "$P" >/dev/null 2>&1; [ "$?" -eq 2 ] || bad="$bad [$v]"
+done
+chk tkp-set-tl-bad "" "$bad"
+chk tkp-set-tl-nowrite "Tech-Lead-1" "$(fn "$P" -- harness_tl "$P")"
+rm_cfg
 rm_cfg
 # 移行: mode.yml の mode・auto_sync・load_*・nightly_ci を settings へ写す (mode は settings.local.json・ほかは settings.json)。写し先に値が在れば写さない。mode.yml の行は消さない
 printf 'mode: loop\nauto_sync: on\nload_deadline: 2026-12-15\nload_deadline_label: 期限\nload_mainline: 営業\nload_mainline_label: 本線\nnightly_ci: ci.yml\n' > "$P/.claude/mode.yml"
@@ -1623,8 +1685,9 @@ tks-load-nohome|scripts/tasks-path.sh|s/^  case "\${2:-}" in load_\*) _HY_HOME="
 tks-migrate-existing|scripts/tasks-path.sh|s/^  if \[ -n "\$cur" \]; then$/  if false; then/
 tks-notice|hooks/session-start.sh|s/\$(harness_setting_from_yml_only "\$root" 2>\/dev\/null | sed .s\/ \/・\/g.)/zzz/
 tks-4-other-repo|scripts/tasks-path.sh|s/_harness_item_file_first "\$item" || first=0/first=0/
-tks-4-all-env-ignored|scripts/tasks-path.sh|s/project|repo|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0/project|repo|load_deadline|load_deadline_label|load_mainline|nightly_ci) return 0/
-tks-4-lists-same|bin/hirai-task|s/^_FILE_FIRST_KEYS = ('project', 'repo', 'load_deadline', /_FILE_FIRST_KEYS = ('project', 'repo', /
+tks-4-all-env-ignored|scripts/tasks-path.sh|s/project|repo|tl|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0/project|repo|tl|load_deadline|load_deadline_label|load_mainline|nightly_ci) return 0/
+tks-4-lists-same|bin/hirai-task|s/^_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'load_deadline', /_FILE_FIRST_KEYS = ('project', 'repo', 'tl', /
+tkp-tl-env|scripts/tasks-path.sh|s/project|repo|tl|load_deadline|load_deadline_label/project|repo|load_deadline|load_deadline_label/
 tks-badtype-warn|scripts/tasks-path.sh|s/^        print("tkm-harness: " + n + .*$/        pass/
 tks-yml-only-4env|scripts/tasks-path.sh|s/if _harness_item_file_first "\$item" \&\& command -v python3 >\/dev\/null 2>\&1; then :; else/if false; then :; else/
 tks-mode-env-over-file|scripts/tasks-path.sh|s/_harness_item_file_first "\$item" || first=0/first=1/

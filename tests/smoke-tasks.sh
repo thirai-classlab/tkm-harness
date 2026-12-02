@@ -13,7 +13,7 @@ export HARNESS_UPDATE_CHECK=off
 # 設定の読み（TKS-R1）に効く環境変数を外す。Claude Code の中で回しても外と同じ結果にする（会話の env には TKM_HARNESS_TASKS などが入っている）。
 unset HC_MODE HC_AUTO_SYNC TKM_HARNESS_MODE TKM_HARNESS_AUTO_SYNC TKM_HARNESS_PROJECT TKM_HARNESS_REPO \
   TKM_HARNESS_LOAD_DEADLINE TKM_HARNESS_LOAD_DEADLINE_LABEL TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI \
-  HIRAI_TASK_PROJECT HIRAI_TASK_REPO
+  HIRAI_TASK_PROJECT HIRAI_TASK_REPO HC_PR TKM_HARNESS_PR HC_TL TKM_HARNESS_TL
 
 pass() { echo "PASS  case $1: $2"; }
 fail() { echo "FAIL  case $1: $2 — ${3:-}"; FAILED=1; }
@@ -123,6 +123,53 @@ check5c() {
   done
   printf '%s' "$bad"
 }
+# check5d <プラグインの根> <scripts のある dir>: `line --refresh` の背景の子が、PR の読み（レビュー依頼・最新のレビュー）を Python の pr_turns で数えて控えに書き、
+# 次の `line` の内訳（承認・レビュー・裁定・取り込み）に出る。TL 未設定の会話では数を書かず、前の形のまま。
+check5d() {
+  local root="$1" sd="$2" h r bin i out want
+  h="$(mk)"; r="$(mk)"; bin="$(mk)"
+  git -C "$r" init -q && git -C "$r" remote add origin https://github.com/acme/widgets.git
+  mkdir -p "$r/.claude"
+  printf '%s\n' '{"env":{"TKM_HARNESS_PROJECT":"7","TKM_HARNESS_TASKS":"github-project","TKM_HARNESS_TL":"tl"}}' > "$r/.claude/settings.json"
+  cat > "$bin/gh" <<'GH'
+#!/usr/bin/env bash
+case "$*" in
+  *reviewRequests*) echo call >> "${GH_CALL_LOG:-/dev/null}"; printf '%s\n' '{"data":{"viewer":{"login":"tl"},"repository":{"defaultBranchRef":{"name":"main"},"open":{"totalCount":3,"nodes":[
+    {"number":5,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"a","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[]},"baseRefName":"main","reviewRequests":{"nodes":[{"requestedReviewer":{"login":"tl"}}]},"latestOpinionatedReviews":{"nodes":[]},"comments":{"nodes":[]},"commits":{"nodes":[]}},
+    {"number":6,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"b","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[{"number":9,"repository":{"nameWithOwner":"acme/widgets"}}]},"baseRefName":"main","reviewRequests":{"nodes":[]},"latestOpinionatedReviews":{"nodes":[{"author":{"login":"tl"},"state":"APPROVED","submittedAt":"2026-12-02T00:00:00Z"}]},"comments":{"nodes":[]},"commits":{"nodes":[]}},
+    {"number":7,"isDraft":true,"mergeable":"MERGEABLE","headRefName":"c","author":{"login":"eng"},"closingIssuesReferences":{"nodes":[]},"baseRefName":"main","reviewRequests":{"nodes":[]},"latestOpinionatedReviews":{"nodes":[]},"comments":{"nodes":[]},"commits":{"nodes":[]}}]},"merged":{"nodes":[]}}}}' ;;
+  *"projectV2(number"*) echo PVT_abc ;;
+  *"items(first:1"*) printf '0\t0\t0\t0\n' ;;
+esac
+exit 0
+GH
+  chmod +x "$bin/gh"
+  HOME="$h" PATH="$bin:$PATH" HIRAI_TASK_ROOT="$r" HIRAI_TASK_REPO=acme/widgets "$root/bin/hirai-task" line --refresh >/dev/null
+  want="2（承認 0・レビュー 1・裁定 0・取り込み 1）／"
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    out="$(HOME="$h" PATH="$bin:$PATH" HIRAI_TASK_ROOT="$r" HIRAI_TASK_REPO=acme/widgets "$root/bin/hirai-task" line)"
+    case "$out" in "$want"*) break ;; esac
+    sleep 0.5
+  done
+  case "$out" in "$want"*) ;; *) printf '%s' "子が番を数えて控えに書かない（レビュー 1・取り込み 1 の期待。out=${out}）"; return ;; esac
+  f="$(HOME="$h" bash -c ". \"$sd/ghp-path.sh\"; harness_ghp_cache_file \"$r\"")"
+  grep -Eq '"turn_epoch": *[1-9][0-9]+' "$f" 2>/dev/null || { printf '%s' "番の数えの時刻（turn_epoch）を書かない（毎回 GitHub を叩く）"; return; }
+  # turn_epoch が新しい控えで、もう一度 line --refresh を打っても、PR の問い合わせ（偽の gh）は呼ばれない
+  local glog; glog="$h/gh-pr-calls"; : > "$glog"
+  GH_CALL_LOG="$glog" HOME="$h" PATH="$bin:$PATH" HIRAI_TASK_ROOT="$r" HIRAI_TASK_REPO=acme/widgets "$root/bin/hirai-task" line --refresh >/dev/null
+  sleep 3
+  [ ! -s "$glog" ] || { printf '%s' "新しい控えで --refresh が PR を読みに行った（turn_epoch の間隔を守らない）"; return; }
+  # TL を外すと数を書かない（番の数えで TL を見分けない）。控えの時刻を戻して取り直させる
+  printf '%s\n' '{"env":{"TKM_HARNESS_PROJECT":"7","TKM_HARNESS_TASKS":"github-project"}}' > "$r/.claude/settings.json"
+  HOME="$h" bash -c ". \"$sd/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; sed -i.bak 's/\"turn_epoch\": .*/\"turn_epoch\": 1,/' \"\$f\""
+  HOME="$h" PATH="$bin:$PATH" HIRAI_TASK_ROOT="$r" HIRAI_TASK_REPO=acme/widgets "$root/bin/hirai-task" line --refresh >/dev/null
+  for i in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
+    out="$(HOME="$h" PATH="$bin:$PATH" HIRAI_TASK_ROOT="$r" HIRAI_TASK_REPO=acme/widgets "$root/bin/hirai-task" line)"
+    case "$out" in "0（承認 0・裁定 0・取り込み 0）／"*) break ;; esac
+    sleep 0.5
+  done
+  case "$out" in "0（承認 0・裁定 0・取り込み 0）／"*) ;; *) printf '%s' "TL 未設定で番の数が残った（out=${out}）" ;; esac
+}
 case_5() {
   local h r bin calls out i d
   h="$(mk)"; r="$(mk)"; bin="$(mk)"; calls="$h/gh-calls"
@@ -136,6 +183,41 @@ case_5() {
   out="$(run_line)"
   case "$out" in "3（承認 2・裁定 1・取り込み 0）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "控えがあれば 1 行を出す" "out=$out"; return ;; esac
   [ ! -e "$calls" ] || { fail 5 "引数なしの line は gh を呼ばない (控えあり)" "呼んだ"; return; }
+  # TL の番の数（レビュー・取り込み）が控えにあれば内訳に足し、取り込みはその数を使う（古い控え・TL 未設定は上の形のまま）
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_turns \"$r\" 4 5"
+  out="$(run_line)"
+  case "$out" in "12（承認 2・レビュー 4・裁定 1・取り込み 5）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "レビュー・取り込みの数があれば内訳に足し、取り込みは番の数えの値を使う" "out=$out"; return ;; esac
+  # 見分け直し・件数の取り直しの書き込みは、番の数えを消さない（壊すと内訳が前の形に戻る）
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_probe \"\$f\" ghp PVT_x 7; harness_ghp_write_counts \"\$f\" 2 1 0 3"
+  out="$(run_line)"
+  case "$out" in "12（承認 2・レビュー 4・裁定 1・取り込み 5）／"*) ;; *) fail 5 "見分け直しと件数の書き込みが番の数えを残す" "out=$out"; return ;; esac
+  # 書き込みのあとの now は件数の時刻だけ新しくする: 番の数えが件数より古ければ「（番は HH:MM 時点）」を添える（新しい番には添えない）
+  case "$out" in *"（番は "*) fail 5 "新しい番に「（番は HH:MM 時点）」を添えた" "out=$out"; return ;; esac
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_counts \"\$f\" 2 1 0 3 \$(( \$(date -u +%s) + 300 ))"
+  out="$(run_line)"
+  case "$out" in "12（承認 2・レビュー 4・裁定 1・取り込み 5）／進行中 3／待ち解け —（"??:??" 時点）（番は "??:??" 時点）") ;; *) fail 5 "番が件数より古いとき「（番は HH:MM 時点）」を添える" "out=$out"; return ;; esac
+  # 番の時刻（turn_hm）の無い古い控えは、古い番を出さず前の形に戻す
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; sed -i.bak '/\"turn_hm\"/d' \"\$f\""
+  out="$(run_line)"
+  case "$out" in "3（承認 2・裁定 1・取り込み 0）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "番の時刻の無い古い番は出さず前の形に戻す" "out=$out"; return ;; esac
+  # tl は project・repo と同じく、打ったリポの settings の file が先（会話のリポの環境変数 TKM_HARNESS_TL を持ち込まない）
+  d="$(mk)"; mkdir -p "$d/.claude"; printf '%s\n' '{"env":{"TKM_HARNESS_TL":"filetl"}}' > "$d/.claude/settings.json"
+  out="$(HOME="$h" TKM_HARNESS_TL=envtl bash -c ". \"$ROOT/scripts/tasks-path.sh\"; harness_tl \"$d\"")"
+  [ "$out" = "filetl" ] || { fail 5 "tl が環境変数を先に読んだ（file を先に読まない）" "out=$out"; return; }
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; harness_ghp_write_turns \"$r\" \"\" \"\""
+  out="$(run_line)"
+  case "$out" in "3（承認 2・裁定 1・取り込み 0）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "番の数えを空で書けば前の形の 1 行に戻る（TL 未設定）" "out=$out"; return ;; esac
+  out="$(check5d "$ROOT" "$ROOT/scripts")"; [ -z "$out" ] || { fail 5 "line --refresh の背景の子が、Python で番を数えて控えに書く" "$out"; return; }
+  # 壊した写し（取り込みを番の数えに替えない）で check5d が FAIL する
+  d="$(mk)"; cp -R "$ROOT/bin" "$ROOT/scripts" "$d/"
+  sed 's/^    c="\$(harness_ghp_cache_get "\$f" turn_ingest)" || c=0$/    c=0/' "$ROOT/scripts/ghp-path.sh" > "$d/scripts/ghp-path.sh"
+  cmp -s "$ROOT/scripts/ghp-path.sh" "$d/scripts/ghp-path.sh" && { fail 5 "壊した写し（取り込みを番の数えに替えない）を作れた" "当たらず元と同じ"; return; }
+  [ -n "$(check5d "$d" "$d/scripts")" ] || { fail 5 "壊した写しで check5d が FAIL する" "壊したのに通った"; return; }
+  # 壊した写し（番の数えを毎回取り直す。間隔の判定を外す）でも check5d が FAIL する
+  d="$(mk)"; cp -R "$ROOT/bin" "$ROOT/scripts" "$d/"
+  sed 's/^  \[ "\$(( now - e ))" -ge .*$/  return 0/' "$ROOT/scripts/ghp-path.sh" > "$d/scripts/ghp-path.sh"
+  cmp -s "$ROOT/scripts/ghp-path.sh" "$d/scripts/ghp-path.sh" && { fail 5 "壊した写し（番の数えの間隔を外す）を作れた" "当たらず元と同じ"; return; }
+  [ -n "$(check5d "$d" "$d/scripts")" ] || { fail 5 "壊した写し（間隔を外す）で check5d が FAIL する" "壊したのに通った"; return; }
   # 書いた直後は見分けも件数も間隔内で飛ばされるので、見分け (probed_epoch) を 0 に戻してから gh が呼ばれることを見る
   HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; sed -i.bak 's/\"probed_epoch\": .*/\"probed_epoch\": 0/' \"\$f\""
   run_line --refresh >/dev/null
@@ -159,9 +241,9 @@ case_5() {
       3) sed 's/0\*|\*\[!0-9\]\*) harness_ghp_write_probe "\$f" invalid_project; return 0 ;;/0*|*[!0-9]*) set_proj="" ;;/' "$ROOT/scripts/ghp-path.sh" > "$d/scripts/ghp-path.sh" ;;
     esac
     cmp -s "$ROOT/scripts/ghp-path.sh" "$d/scripts/ghp-path.sh" && { fail 5 "壊した写し $i を作れた" "当たらず元と同じ"; return; }
-    [ -n "$(check5c "$d/scripts")" ] || { fail 5 "壊した写し $i（check5c）で検査が FAIL する" "壊したのに通った"; return; }
+    [ -n "$(check5c "$d/scripts")" ] || { fail 5 "壊した写し ${i}（check5c）で検査が FAIL する" "壊したのに通った"; return; }
   done
-  pass 5 "line: 控え無し=空・控えあり=1 行・引数なしは gh 不使用・--refresh は背景で gh・form none=空・設定の Project の番号なら projectsV2 を打たない・設定の repo を読む・origin の .git/ を外す・番号が不正なら探さず行を出さない（壊した写しで FAIL）"
+  pass 5 "line: 控え無し=空・控えあり=1 行（承認・レビュー・裁定・取り込み。見分け直しと件数の書き込みは番の数えを消さない）・引数なしは gh 不使用・--refresh は背景の子が Python の pr_turns で番を数えて控えに書く（TL 未設定は書かない）・--refresh は背景で gh・form none=空・設定の Project の番号なら projectsV2 を打たない・設定の repo を読む・origin の .git/ を外す・番号が不正なら探さず行を出さない（壊した写しで FAIL）"
 }
 
 # case 6: 土台との境目 (土台の smoke が見る範囲の逆側) — 土台の source を要らず、ghp-path.sh が bash 3.2 の書き方 (連想配列なし)
@@ -576,10 +658,10 @@ case "$1" in
   is-coordinator) exit "${FAKE_COORD:-0}" ;;
   load)
     case "${FAKE_LOAD:-ok}" in
-      ok) printf '%s\n' '全体 40% (2/5)' '| 担当 | 進捗 |' '| a | 60% |' ;;
+      ok) case "$*" in *--summary*) printf '%s\n' '全体 40% (2/5)' 'セクション W1 1/2' ;; *) printf '%s\n' '全体 40% (2/5)' '| 担当 | 進捗 |' '| a | 60% |' ;; esac ;;
       fail) printf '%s\n' '全体 40% (2/5)' '| a | 60% |'; echo 'エラー' >&2; exit 1 ;;
       empty) : ;;
-      unchanged) case "$*" in *--summary*) echo '全体 40% (2/5)'; exit 0 ;; *) exit 3 ;; esac ;;
+      unchanged) case "$*" in *--summary*) printf '%s\n' '全体 40% (2/5)' 'セクション W1 1/2'; exit 0 ;; *) exit 3 ;; esac ;;
       sleep) exec python3 -c 'import time; time.sleep(15); print("全体 40% (2/5)"); print("| a | 60% |")' ;;
       big) python3 -c 'print("あ" * 12000)' ;;
     esac ;;
@@ -636,6 +718,7 @@ import json,sys
 d=json.load(sys.stdin)
 assert set(d)=={"systemMessage","hookSpecificOutput"}, list(d)
 h=d["hookSpecificOutput"]; assert h["hookEventName"]=="PostToolUse" and set(h)=={"hookEventName","additionalContext"}, h
+assert "セクション W1 1/2" in d["systemMessage"] and "セクション W1 1/2" in h["additionalContext"], "wave の表（サマリー）が出ない"
 assert "| a | 60% |" in d["systemMessage"] and "| a | 60% |" in h["additionalContext"] and "人の画面にも出ています" in h["additionalContext"] and "人の画面にも出ています" not in d["systemMessage"]
 ' 2>/dev/null; } || bad="$bad [$c] で表が両方に出ない(rc=$rc);"
     grep -qx 'load --cached --changed --detail --hook' "$s/log" && grep -qx 'load --cached --summary' "$s/log" && ! grep -q 'GH\|--refresh' "$s/log" || bad="$bad [$c] で load --cached --changed --detail と --summary だけを呼んでいない($(tr '\n' ' ' < "$s/log"));"
@@ -650,7 +733,7 @@ assert "| a | 60% |" in d["systemMessage"] and "| a | 60% |" in h["additionalCon
   run13 "$s" 1 ok "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ] && ! grep -q '^load' "$s/log"; } || bad="$bad 担当の会話（is-coordinator=1）で出たか load を呼んだ;"
   run13 "$s" 3 ok "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad 判定できない（3）で出た;"
   run13 "$s" 0 unchanged "hirai-task start 1"
-  { [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["systemMessage"]=="全体 40% (2/5)" and d["hookSpecificOutput"]["additionalContext"].endswith("全体 40% (2/5)"), d' 2>/dev/null; } || bad="$bad 動いていないとき全体の 1 行だけが両方に出ない(out=$out);"
+  { [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["systemMessage"]=="全体 40% (2/5)\nセクション W1 1/2" and d["hookSpecificOutput"]["additionalContext"].endswith("全体 40% (2/5)\nセクション W1 1/2"), d' 2>/dev/null; } || bad="$bad 動いていないとき全体のサマリー（wave の表）が両方に出ない(out=$out);"
   for c in fail empty; do run13 "$s" 0 "$c" "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad load が $c なのに出たか exit が 0 でない;"; done
   t0="$(python3 -c 'import time;print(time.time())')"
   run13 "$s" 0 sleep "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad load が時間切れなのに出たか exit が 0 でない;"
@@ -697,7 +780,7 @@ case_13() {
   done
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["hooks"]; assert len(d["PostToolUse"])==1 and d["PostToolUse"][0]["hooks"][0]["timeout"]==10' "$ROOT/hooks/hooks.json" 2>/dev/null \
     || { fail 13 "hooks.json の PostToolUse は 1 本・timeout 10 秒（load の 8 秒より長い）" "形が違う"; return; }
-  pass 13 "振り出し・完了の 31 通り（bash -c・for・while・if・{ }・( )・!・env・timeout・time・nice・command・exec・sudo・heredoc を含む）で表が systemMessage と additionalContext の両方に出る（load --cached --changed --detail と --summary の 1 行だけ。動いていなければ全体の 1 行だけ）。対象外（引用の中の文・閉じない引用を含む）・担当・判定不能・load 失敗（表を出して exit 1 も）/空/時間切れでは出ず、時間切れは 8 秒で切り、10,000 字で切る。知らせは動いていれば表・いなければ案内の 1 行（壊した写し 10 個で FAIL）"
+  pass 13 "振り出し・完了の 31 通り（bash -c・for・while・if・{ }・( )・!・env・timeout・time・nice・command・exec・sudo・heredoc を含む）で表が systemMessage と additionalContext の両方に出る（load --cached --changed --detail と --summary だけ。サマリー〔wave の表〕も出す。動いていなければ全体のサマリー（wave の表を含む）だけ）。対象外（引用の中の文・閉じない引用を含む）・担当・判定不能・load 失敗（表を出して exit 1 も）/空/時間切れでは出ず、時間切れは 8 秒で切り、10,000 字で切る。知らせは動いていれば表・いなければ案内の 1 行（壊した写し 10 個で FAIL）"
 }
 
 # case 14: コマンドが表を出したあとでも、hook は人の画面と context に出す（本物の bin/hirai-task と hook・偽の gh と orca・使い捨ての git リポと HOME）
@@ -738,7 +821,7 @@ hook14() { # hook14 <土台> <プラグイン> <command> [stdout] → out
   out="$(python3 -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"tool_response":{"stdout":sys.argv[3]},"cwd":sys.argv[2]}))' "$3" "$1/repo" "${4:-ok}" \
     | env14 "$1" "$2" bash "$2/hooks/coordinator-load.sh" 2>"$1/err")"
 }
-has14() { # has14 <table|line>: out の systemMessage と additionalContext の両方に、表（作業中の詳細つき）か全体の 1 行だけが入る
+has14() { # has14 <table|line>: out の systemMessage と additionalContext の両方に、表（作業中の詳細つき）か全体のサマリー（wave の表を含む）だけが入る
   printf '%s' "$out" | python3 -I -c '
 import json,sys
 d=json.load(sys.stdin)
@@ -755,7 +838,7 @@ check14() { # check14 <プラグイン> → 壊れている所を文字で返す
   printf '%s' '{"assign":{"12":{"owner":"sess-a","order":1},"13":{"owner":"sess-b","order":2}}}' > "$s/repo/.git/hirai-task/load-assign.json"
   task14 "$s" "$plug" assign 12 --clear >"$s/assign.out" 2>&1 && grep -q '全体 ' "$s/assign.out" || bad="$bad assign が表を出さない($(cat "$s/assign.out"));"
   hook14 "$s" "$plug" "hirai-task assign 12 --clear"; has14 table || bad="$bad assign のあとの hook に表が無い(out=$out);"
-  hook14 "$s" "$plug" "hirai-task start 13"; has14 line || bad="$bad 動いていないとき全体の 1 行が出ない(out=$out);"
+  hook14 "$s" "$plug" "hirai-task start 13"; has14 line || bad="$bad 動いていないとき全体のサマリーが出ない(out=$out);"
   task14 "$s" "$plug" assign 13 --clear >/dev/null 2>&1; task14 "$s" "$plug" load >/dev/null 2>&1
   hook14 "$s" "$plug" "orca orchestration check --wait > .tmp/c.json" ""
   has14 table && printf '%s' "$out" | grep -q '担当からの知らせ' || bad="$bad 出力に id の無い知らせで表が出ない(out=$out);"
@@ -774,7 +857,7 @@ case_14() {
   sed 's/"--detail", "--hook"/"--detail"/' "$ROOT/hooks/coordinator-load.sh" > "$d/hooks/coordinator-load.sh"
   cmp -s "$ROOT/hooks/coordinator-load.sh" "$d/hooks/coordinator-load.sh" && { fail 14 "壊した写しを作れた" "sed が当たらない"; return; }
   [ -n "$(check14 "$d")" ] || { fail 14 "壊した写しで検査が FAIL する" "壊したのに通った"; return; }
-  pass 14 "assign が表を出したあとも hook は表を出し、動いていなければ全体の 1 行、知らせはコマンドで当てる（0 件は黙る。印をコマンドと共有すると FAIL）"
+  pass 14 "assign が表を出したあとも hook は表を出し、動いていなければ全体のサマリー、知らせはコマンドで当てる（0 件は黙る。印をコマンドと共有すると FAIL）"
 }
 
 for n in ${SMOKE_CASES:-1 2 3 4 5 6 7 8 9 10 11 12 13 14}; do "case_$n"; done

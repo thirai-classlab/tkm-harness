@@ -25,7 +25,7 @@ exit code が 2 (プラグイン本体が見つからない) なら、その場�
 
 台帳は読まない・作らない・書かない。`$HT` が `なし` なら「hirai-task が見つからない（プラグインが壊れている。`/plugin install tkm-harness@tkm-harness` で入れ直す）」と 1 行で報告して終了する（台帳の手順にもフォールバックしない）。題名が無ければ聞き返して停止する。
 
-`hirai-task new` は issue を作るだけで、親の決め方や依存の張り方は決めない。決めてから `new` を呼ぶ。判定はここで、書き込みは `hirai-task` で行う。
+`hirai-task new` は issue を作るだけで、親の決め方や依存の張り方は決めない。決めてから `new` を呼ぶ。判定はここで、書き込みは `hirai-task` で行う。設計の PR が PR の上で承認されたら（`status: 承認`・`approvals:`・`approved_at:` が書かれたら）、merge を待たずに起票してよい。feature を着手可にするのは人（承認ビュー）。
 
 ### 書式
 

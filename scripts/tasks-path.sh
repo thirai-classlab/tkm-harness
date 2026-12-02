@@ -242,7 +242,7 @@ harness_auto_sync() {
 # プラグインがプロジェクトの settings.json から読めるのは env だけ (https://code.claude.com/docs/en/settings-reference.md#env)。
 # tasks は Project の有無・remote・gh の成否からは見分けない (見分けに失敗して尋ねて止まる道を無くすため。GraphQL を打つのは github-project のときだけ)。
 # 優先は上から (TKS-R1.1):
-#   1. シェルの一時の上書き: HC_MODE・HC_AUTO_SYNC・HC_TASKS・HC_WORKTREE・HC_NOTIFY・HC_LOAD_ON_START、project・repo は HIRAI_TASK_PROJECT・HIRAI_TASK_REPO
+#   1. シェルの一時の上書き: HC_MODE・HC_AUTO_SYNC・HC_TASKS・HC_WORKTREE・HC_NOTIFY・HC_LOAD_ON_START・HC_PR・HC_TL、project・repo は HIRAI_TASK_PROJECT・HIRAI_TASK_REPO
 #      (コーディネーターは HC_NOTIFY=off claude で開く)。load_*・nightly_ci には無い
 #   2. 環境変数 TKM_HARNESS_<項目> (Claude Code の中では settings.local.json > settings.json の env が重なって届く。
 #      実測 2.1.312: 同じ名前ならシェルの値より settings の値が勝つ。だから 1 は別の名前にしてある)
@@ -250,12 +250,12 @@ harness_auto_sync() {
 #      → toplevel の settings.json → ~/.claude/settings.json の env.TKM_HARNESS_<項目> (python3 が無ければ飛ばす)。
 #      Claude Code の中でも 2 が空なら読む (開いたあとに書いた値と、移す前に開いた会話で既定に戻らないため)
 #   4. .claude/mode.yml の <項目>: (移行用の予備。4.x の間だけ読む。project・repo は無い)
-#   5. 既定 (mode=normal・auto_sync=off・tasks=ledger・worktree=off・notify=off・ほかは空)。未知の値は読む側が既定に倒す
+#   5. 既定 (mode=normal・auto_sync=off・tasks=ledger・worktree=off・notify=off・pr=feature・ほかは空)。未知の値は読む側が既定に倒す
 
 # _harness_item_up <項目> -> env の名前の後ろ (TKM_HARNESS_ の次) を stdout。知らない項目は何も出さず rc 1。名前の組み立てはここだけ。
 _harness_item_up() {
   case "${1:-}" in
-    mode|auto_sync|tasks|worktree|notify|load_on_start|project|repo|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci)
+    mode|auto_sync|tasks|worktree|notify|load_on_start|pr|tl|project|repo|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci)
       printf '%s' "$1" | tr '[:lower:]' '[:upper:]' ;;
     *) return 1 ;;
   esac
@@ -266,7 +266,7 @@ _harness_item_hc() {
   case "${1:-}" in
     project) printf 'HIRAI_TASK_PROJECT' ;;
     repo) printf 'HIRAI_TASK_REPO' ;;
-    mode|auto_sync|tasks|worktree|notify|load_on_start) printf 'HC_%s' "$(_harness_item_up "$1")" ;;
+    mode|auto_sync|tasks|worktree|notify|load_on_start|pr|tl) printf 'HC_%s' "$(_harness_item_up "$1")" ;;
   esac
   return 0
 }
@@ -280,10 +280,10 @@ _harness_getenv() {
   eval "printf '%s' \"\${$1:-}\""
 }
 
-# _harness_item_file_first <項目> -> project・repo・load_*・nightly_ci (TKS-R1.3) なら rc 0。この 4 種は環境変数 TKM_HARNESS_* を使わず、打ったリポの settings の file を先に読む。
+# _harness_item_file_first <項目> -> project・repo・tl・load_*・nightly_ci (TKS-R1.3) なら rc 0。これらは環境変数 TKM_HARNESS_* を使わず、打ったリポの settings の file を先に読む。
 _harness_item_file_first() {
   case "${1:-}" in
-    project|repo|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0 ;;
+    project|repo|tl|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0 ;;
   esac
   return 1
 }
@@ -379,7 +379,7 @@ EOF_F
 }
 
 # harness_setting <項目> [root] [files] -> 上の優先 1〜4 で決めた値をそのまま stdout (無ければ空。既定と未知の値の扱いは呼ぶ側)。常に rc 0。
-# 項目は mode・auto_sync・tasks・worktree・notify・load_on_start・project・repo・load_deadline・load_deadline_label・load_mainline・load_mainline_label・nightly_ci。
+# 項目は mode・auto_sync・tasks・worktree・notify・load_on_start・pr・tl・project・repo・load_deadline・load_deadline_label・load_mainline・load_mainline_label・nightly_ci。
 # 3 つ目の引数 files は「この root は会話のリポでない」の印 (worktree-guard が別のリポの対象を決めるとき): 2 を使わず 3 を読む。
 harness_setting() {
   local item="${1:-}" root="${2:-${CLAUDE_PROJECT_DIR:-$PWD}}" up hc env v="" first=1
@@ -436,6 +436,22 @@ harness_tasks_form() {
     github-project) printf 'github-project' ;;
     *) printf 'ledger' ;;
   esac
+  return 0
+}
+
+# harness_pr_form [root] [files] -> feature / design-and-feature を stdout。空・未知の値は feature。tasks の形が ledger なら design-and-feature でも feature (台帳の形では 2 本の形を使わない)。常に rc 0。
+harness_pr_form() {
+  local root="${1:-${CLAUDE_PROJECT_DIR:-$PWD}}"
+  case "$(harness_setting pr "$root" "${2:-}")" in
+    design-and-feature) [ "$(harness_tasks_form "$root")" = github-project ] && { printf 'design-and-feature'; return 0; } ;;
+  esac
+  printf 'feature'
+  return 0
+}
+
+# harness_tl [root] [files] -> TL (テックリード) の GitHub の login を stdout。無ければ空 (番の数えで TL を見分けない)。常に rc 0。
+harness_tl() {
+  harness_setting tl "${1:-${CLAUDE_PROJECT_DIR:-$PWD}}" "${2:-}"
   return 0
 }
 
@@ -545,16 +561,16 @@ with open(tmp, "w", encoding="utf-8") as fh:
 os.replace(tmp, p)' "$1" "$2" "$3" 2>/dev/null
 }
 
-# harness_settings_set <mode|auto_sync|tasks|worktree|notify|project|repo> <値> [root] [local] -> env.TKM_HARNESS_<項目> に 1 つだけ書く。
+# harness_settings_set <mode|auto_sync|tasks|worktree|notify|pr|tl|project|repo> <値> [root] [local] -> env.TKM_HARNESS_<項目> に 1 つだけ書く。
 #   mode              : harness_mode_write_file の settings.local.json (worktree なら本体の checkout の。TKS-R2.4・F5)。4 つ目の引数は見ない
 #   ほかの項目        : プロジェクト (toplevel) の .claude/settings.json (4 つ目の引数 local なら toplevel の settings.local.json。自分だけ変えたいとき)
 # ほかのキーは触らない。JSON が読めない file は上書きしない (rc 1)。書いた path を stdout に 1 行。値は項目ごとの許す値だけ (rc 2):
-#   mode=normal|loop・auto_sync=on|off・tasks=ledger|github-project・worktree=off|warn|block・notify=off|orca・project=正の整数・repo=<owner>/<name>
+#   mode=normal|loop・auto_sync=on|off・tasks=ledger|github-project・worktree=off|warn|block・notify=off|orca・pr=feature|design-and-feature・tl=GitHub の login（英数字とハイフン。39 字まで）・project=正の整数・repo=<owner>/<name>
 # 書けたら (local でないとき)、tasks・worktree・notify だけ、同じ項目の行がプロジェクトの mode.yml (パッケージと toplevel) にあれば、worktree は消し、
 # tasks・notify は値をそろえる (settings を読まない古い会話・写しの予備として消さない)。mode・auto_sync・project・repo では mode.yml の行に触らない (TKS-R2.4)。
 harness_settings_set() {
   local item="${1:-}" val="${2:-}" root top up f
-  local repo_re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' num_re='^[1-9][0-9]*$'
+  local repo_re='^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' num_re='^[1-9][0-9]*$' login_re='^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$'
   root="${3:-${CLAUDE_PROJECT_DIR:-$PWD}}"
   case "$item" in
     mode) up=MODE; case "$val" in normal|loop) ;; *) return 2 ;; esac ;;
@@ -562,6 +578,8 @@ harness_settings_set() {
     tasks) up=TASKS; case "$val" in ledger|github-project) ;; *) return 2 ;; esac ;;
     worktree) up=WORKTREE; case "$val" in off|warn|block) ;; *) return 2 ;; esac ;;
     notify) up=NOTIFY; case "$val" in off|orca) ;; *) return 2 ;; esac ;;
+    pr) up=PR; case "$val" in feature|design-and-feature) ;; *) return 2 ;; esac ;;
+    tl) up=TL; [[ "$val" =~ $login_re ]] || return 2 ;;
     project) up=PROJECT; [[ "$val" =~ $num_re ]] || return 2 ;;
     repo) up=REPO; [[ "$val" =~ $repo_re ]] || return 2 ;;
     *) return 2 ;;
