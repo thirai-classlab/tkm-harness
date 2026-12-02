@@ -1006,7 +1006,7 @@ rm_cfg() { rm -f "$P/.claude/mode.yml" "$P/.claude/settings.json" "$P/.claude/se
 
 # --- 優先 5 段 (tasks で見る。worktree・notify も同じ関数を通る) ---
 rm_cfg
-chk hm-default "ledger/off/off" "$(fn "$P" -- harness_tasks_form "$P")/$(fn "$P" -- harness_worktree "$P")/$(fn "$P" -- harness_notify "$P")"
+chk hm-default "unset/off/off" "$(fn "$P" -- harness_tasks_form "$P")/$(fn "$P" -- harness_worktree "$P")/$(fn "$P" -- harness_notify "$P")"
 printf 'tasks: github-project\nworktree: block\nnotify: orca\n' > "$P/.claude/mode.yml"
 chk hm-yml "github-project/block/orca" "$(fn "$P" -- harness_tasks_form "$P")/$(fn "$P" -- harness_worktree "$P")/$(fn "$P" -- harness_notify "$P")"
 printf '{"env":{"TKM_HARNESS_TASKS":"ledger","TKM_HARNESS_WORKTREE":"warn","TKM_HARNESS_NOTIFY":"off"}}\n' > "$P/.claude/settings.json"
@@ -1030,10 +1030,11 @@ chk hm-env-space "github-project/block" "$(fn "$P" "TKM_HARNESS_TASKS= github-pr
 # Claude Code の中 (CLAUDECODE=1) でも環境変数が空なら file を読む (移す前に開いた会話が既定に戻らない)。環境変数があればそれが先
 J TKM_HARNESS_TASKS github-project > "$P/.claude/settings.json"
 chk hm-claudecode "github-project/ledger" "$(fn "$P" CLAUDECODE=1 -- harness_tasks_form "$P")/$(fn "$P" CLAUDECODE=1 TKM_HARNESS_TASKS=ledger -- harness_tasks_form "$P")"
+chk hm-ledger-env "ledger" "$(fn "$P" TKM_HARNESS_TASKS=ledger -- harness_tasks_form "$P")"
 chk hm-claudecode-off "github-project" "$(fn "$P" -- harness_tasks_form "$P")"
-# 未知の値は既定に倒す
+# 未知の値は既定に倒す（tasks は台帳でなく unset。R8）
 printf '{"env":{"TKM_HARNESS_TASKS":"zzz","TKM_HARNESS_WORKTREE":"zzz","TKM_HARNESS_NOTIFY":"zzz"}}\n' > "$P/.claude/settings.json"; rm -f "$P/.claude/mode.yml"
-chk hm-unknown "ledger/off/off" "$(fn "$P" -- harness_tasks_form "$P")/$(fn "$P" -- harness_worktree "$P")/$(fn "$P" -- harness_notify "$P")"
+chk hm-unknown "unset/off/off" "$(fn "$P" -- harness_tasks_form "$P")/$(fn "$P" -- harness_worktree "$P")/$(fn "$P" -- harness_notify "$P")"
 # python3 が無いとき (file 読みを飛ばす): 落ちず、mode.yml の値を使う
 for c in git sed head awk grep tr cat dirname basename uname mkdir; do ln -sf "$(command -v $c)" "$T/nopy/$c"; done
 J TKM_HARNESS_TASKS ledger > "$P/.claude/settings.json"; printf 'tasks: github-project\n' > "$P/.claude/mode.yml"
@@ -2039,6 +2040,7 @@ EOF
   : > "$mg/proj/.claude/draft/.gitkeep"
   printf '# 事故記録\n\n- 2026-08-28 台帳を消した / 対処: git restore\n' > "$mg/proj/.claude/rules-reference/incidents.md"
   printf 'docs 側に先からあった中身\n' > "$mg/proj/docs/draft/foo.md"   # わざと同名衝突を作る
+  printf '{"env":{"TKM_HARNESS_TASKS":"ledger"}}\n' > "$mg/proj/.claude/settings.json"   # 台帳の形は ledger を書いたリポだけ（R8）
   cp -R "$mg/proj/.claude" "$mg/orig"
   out2="$(cd "$mg/proj" && HOME="$mg/home" CLAUDE_PLUGIN_ROOT="$ROOT" bash -c "$blk" 2>&1)"; rc2=$?
   [ "$rc2" -eq 0 ] || bad2="exit=$rc2"
@@ -2168,19 +2170,33 @@ EOF
     fi
     [ "$sc" = no-hirai-task ] || why="$(sl_shape "$sc_sl")" || bad5="$bad5 [${sc}] statusline 2 行 + 設定リンク: $why"
   done <<'EOF5'
-no-remote      -                                        fail  -
-not-github     git@gitlab.com:acme/widgets.git          fail  -
-gh-fails       https://github.com/acme/widgets.git      fail  -
-project-zero   https://github.com/acme/widgets.git      empty -
+no-remote      -                                        fail  ledger
+not-github     git@gitlab.com:acme/widgets.git          fail  ledger
+gh-fails       https://github.com/acme/widgets.git      fail  ledger
+project-zero   https://github.com/acme/widgets.git      empty ledger
 no-hirai-task  https://github.com/acme/widgets.git      ok    github-project
 EOF5
-  # tasks: が無い・未知の値でも尋ねて止まらず台帳の形 (typo は設定行に値が出る)
-  local trepo="$gw/typo" tout
+  # tasks: が無い・未知の値は台帳の形に落ちず「tasks: 未設定」と出す（R8.1・R8.4。尋ねて止まらない）
+  local trepo="$gw/typo" tout tsl
   mkdir -p "$trepo/.claude"; git -C "$trepo" init -q 2>/dev/null
   printf 'tasks: gh\n' > "$trepo/.claude/mode.yml"
   tout="$(PATH="$gwbin:/usr/bin:/bin" HOME="$gwhome" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$trepo" \
           bash "$HOOKS/session-start.sh" 2>&1 </dev/null)"
-  printf '%s' "$tout" | grep -qF 'やること一覧はまだありません' || bad5="$bad5 [typo] 未知の tasks: が台帳の形にならない: $tout"
+  printf '%s' "$tout" | grep -qF 'tasks: 未設定（/tkm-harness:config tasks ledger か github-project を選ぶ）' || bad5="$bad5 [typo] 未知の tasks: が「tasks: 未設定」にならない: $tout"
+  printf '%s' "$tout" | grep -qF 'やること一覧はまだありません' && bad5="$bad5 [typo] 未知の tasks: が台帳の形へ落ちた: $tout"
+  tsl="$(printf '{"context_window":{"used_percentage":12}}' | PATH="$gwbin:/usr/bin:/bin" HOME="$gwhome" TMPDIR="$gw" NO_COLOR=1 CLAUDE_PROJECT_DIR="$trepo" bash "$ROOT/scripts/statusline.sh" 2>&1)"
+  printf '%s' "$tsl" | grep -qF 'tasks 未設定' || bad5="$bad5 [typo] statusline が「tasks 未設定」を出さない: $tsl"
+  printf '%s' "$tsl" | grep -qF 'やること' && bad5="$bad5 [typo] statusline がやることの件数を出した: $tsl"
+  rm -f "$trepo/.claude/mode.yml"
+  tout="$(PATH="$gwbin:/usr/bin:/bin" HOME="$gwhome" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$trepo" \
+          bash "$HOOKS/session-start.sh" 2>&1 </dev/null)"
+  printf '%s' "$tout" | grep -qF 'tasks: 未設定（/tkm-harness:config tasks ledger か github-project を選ぶ）' || bad5="$bad5 [設定なし] 「tasks: 未設定」が出ない: $tout"
+  # ledger を書けば今までどおり台帳の形（R8.3）
+  printf '{"env":{"TKM_HARNESS_TASKS":"ledger"}}\n' > "$trepo/.claude/settings.json"
+  tout="$(PATH="$gwbin:/usr/bin:/bin" HOME="$gwhome" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$trepo" \
+          bash "$HOOKS/session-start.sh" 2>&1 </dev/null)"
+  printf '%s' "$tout" | grep -qF 'やること一覧はまだありません' || bad5="$bad5 [ledger] 台帳の形に戻らない: $tout"
+  printf '%s' "$tout" | grep -qF '未設定' && bad5="$bad5 [ledger] 未設定と出た: $tout"
 
   # tasks: github-project + 偽の hirai-task: line を読み、取り直し (--refresh) を待たない。
   # statusline は --refresh を付けない (gh を打たない)。
@@ -2351,6 +2367,9 @@ EOF6
       || bad6="$bad6 ${ghpcmd}:hirai-task が無いときの入れ方が無い"
     printf '%s' "$sec" | grep -qE 'list\.md|\$LIST|docs/tasks|harness_tasks_file' \
       && bad6="$bad6 ${ghpcmd}:GitHub Project の形の節が台帳 (list.md 系) を参照する行を持つ"
+    grep -qF 'TKM_HARNESS_TASKS=ledger' "$ROOT/commands/$ghpcmd" && grep -qF '未設定' "$ROOT/commands/$ghpcmd" \
+      || bad6="$bad6 ${ghpcmd}:台帳の節が「TKM_HARNESS_TASKS=ledger のときだけ」・未設定で止まる、になっていない"
+    grep -qF '項目が無ければ `ledger`' "$ROOT/commands/$ghpcmd" && bad6="$bad6 ${ghpcmd}:「項目が無ければ ledger」が残っている"
     fseesec="$(awk '/^## 形の見分け/ {f=1; next} f && /^## / {exit} f' "$ROOT/commands/$ghpcmd")"
     printf '%s' "$fseesec" | grep -qF 'harness_tasks_form' \
       || bad6="$bad6 ${ghpcmd}:形の見分けの節が harness_tasks_form を呼ばない"
@@ -2360,6 +2379,11 @@ EOF6
       bad6="$bad6 ${ghpcmd}:harness_tasks_form の呼び出しが harness_tasks_file より後"
     fi
   done
+  local udoc
+  for udoc in state.md config.md rules-audit.md init.md update.md; do
+    grep -qF '未設定' "$ROOT/commands/$udoc" || bad6="$bad6 ${udoc}:tasks の未設定の扱いが書かれていない"
+  done
+  grep -qF '項目が無ければ `ledger`' "$ROOT/rules/tasks.md" && bad6="$bad6 rules/tasks.md:「項目が無ければ ledger」が残っている"
   # (ghp-path.sh 自身と hirai-task の部品 hirai_*.py は、その関数を持つ・使う側なので数えない)
   if grep -rqE 'harness_ghp_' --exclude=ghp-path.sh --exclude='hirai_*.py' "$ROOT/commands" "$ROOT/hooks" "$ROOT/scripts" 2>/dev/null; then
     bad6="$bad6 hook・command・共通ライブラリが GitHub Project の関数 (harness_ghp_*) を直接呼んでいる: $(grep -rlE 'harness_ghp_' --exclude=ghp-path.sh --exclude='hirai_*.py' "$ROOT/commands" "$ROOT/hooks" "$ROOT/scripts" | head -3 | tr '\n' ' ')"
