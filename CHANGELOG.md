@@ -4,6 +4,19 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.8.1
+やることの正本を GitHub Project に一本化する設計（[docs/draft/tkm-harness-ghp-source.md](docs/draft/tkm-harness-ghp-source.md)）の 2 本目。担当を GitHub の Assignees だけで決め、古い板の控えを取り直し、書いた直後は GitHub を読み直す。
+
+- **担当は Assignees だけ**（GHP-R1）: `load`・`board --progress` の担当は Assignees だけで決める。手元の控え `load-assign.json` は読まず、書かない（`.git/hirai-task/load-assign.json` は消してよい。残っていても無視する）。Orca の作業ツリーの名前は「いま動いている」の行の注（作業ツリー: …）にだけ出す。Assignees が空の 進行中 は、作業ツリーに番号があっても「担当の居ないもの」に出る。Assignees の入った feature は担当の表に出る。担当の行は 1 人 1 行（以前の作業ツリーごとの行は無くなった。`board --progress` の rows も人 × セクションで 1 行）
+- **`hirai-task assign <n> <GitHub の名前> [順] [--add]`**: Assignees をその名前だけに置き換える（既定）。足すときは `--add`。順は Project の「着手順」へ書き、書いた直後に読み直した Assignees と着手順を出す。書く前に、その名前を当てられるかを GitHub に確かめる。名前の形が違う・GitHub が当てられないと返す・「着手順」の項目が無いのに順を渡した、のときは何も書かずに exit 2。`assign --clear` は無くなり、exit 2 で `gh issue edit <n> --remove-assignee <login>` を案内する
+- **起票と表示**: `new --assignee <login>`（くり返せる）と `new --from-table` の「担当」の列で、起票した issue の Assignees に入れる。`show` に Assignees の行を足した。自分を含む 2 人以上が担当の task は、`ready`・`start` が外すコマンドつきの 1 行を出す
+- **控えの取り直し**（GHP-R7）: 会話の始まりで板の控えが 10 分より古ければ、背景で取り直しを 1 回だけ起こし、古さの行に「背景で取り直しています」が付く。鍵と 10 分の間引きつきで、同時に何本開いても 1 回（内部のコマンド `load --cached --refetch`・`load-repair --stale`）。板の時刻は取得の始めの時刻になり、控えの file は鍵を取ってから置き換える。控えを読んで出す表と board は取得の時刻を添える
+- **書いた直後の読み直し**: `start`・`done`・`set Status`・`review`・`reopen`・`after-merge`・`assign` は、書いた直後にその item を GitHub から 1 件読み直した値を手元の重ねに入れる。反映が遅れていれば 2 秒おきに 3 回まで読み直す（書き込みが最大 6 秒遅くなる）。それでも書いた値が返らなければ書いた値を重ね、「GitHub の反映を確かめられなかった: #n（次の load で入る）」を 1 行出す。exit は変わらない
+- **手順書**: `skills/github-project/SKILL.md`・`commands/board.md`・`state.md`（進行中の issue は、Status が 進行中 で自分が Assignees に入っているものから取る。commit の件名の `(#n)` から取らない）・`onboard.md`・README を、担当は Assignees・順は着手順・書いた直後は読み直した値、に合わせた
+- **導入先への影響**: `assign` の意味が変わる（手元の控え → GitHub の Assignees と着手順。既定は置き換え）。担当の列は機械や会話によらず同じになる。書き込みが最大 6 秒遅くなることがある。`/tkm-harness:update` で導入先の写しも入れ替える
+- **まだ入れていないもの**: 画面下（`scripts/statusline.sh`）の「10 分より古いときだけ (N 分前)」（GHP-R7.5 の一部）。`tests/smoke-tasks.sh` case 5 が行の末尾を完全一致で見ているので、3 本目で検査と一緒に直す
+- **試験**: `scripts/hirai_task_selftest.py` に担当（12 件）と取り直し・読み直し（10 件）の検査、`tests/smoke-tasks.sh` case 14 に偽の gh での Assignees の置き換えと着手順の書き込み・板の控えを 70 分前にして会話を 2 本同時に開いても取り直しが 1 回、`tests/smoke.sh` case 9 に手順書・規則・README に手元の控えと `assign --clear` の案内が無いこと、を足した。どれも直す前の版で FAIL を見てから直した
+
 ## 4.8.0
 やることの正本を GitHub Project に一本化する設計（[docs/draft/tkm-harness-ghp-source.md](docs/draft/tkm-harness-ghp-source.md)）の 1 本目。設定の無いリポが台帳に落ちる穴をふさぎ、別のリポの作業の案内を Orca の作業ツリーに替える。
 
