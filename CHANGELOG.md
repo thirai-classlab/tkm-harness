@@ -4,6 +4,14 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.8.0
+やることの正本を GitHub Project に一本化する設計（[docs/draft/tkm-harness-ghp-source.md](docs/draft/tkm-harness-ghp-source.md)）の 1 本目。設定の無いリポが台帳に落ちる穴をふさぎ、別のリポの作業の案内を Orca の作業ツリーに替える。
+
+- **設定の無いリポは台帳の形に落ちず、決まっていないと言って止まる**（GHP-R8）: `harness_tasks_form` は `ledger`・`github-project` のほか、項目が無い・空・未知の値で `unset` を返す。会話の始まりは「tasks: 未設定（/tkm-harness:config tasks ledger か github-project を選ぶ）」と出し、台帳の件数は出さない。画面下は件数でなく「tasks 未設定」。`/tkm-harness:new-task`・`start-task`・`finish-task`・`state` は台帳の手順に進まず、形を聞いて止まる。`/tkm-harness:config`・`rules-audit` も台帳の枝へ進まない。`TKM_HARNESS_TASKS=ledger` のリポは今までどおり動く。`/tkm-harness:init` は台帳を作るときに `TKM_HARNESS_TASKS=ledger` も書く。`/tkm-harness:update` は 2.x の控えがあれば今までどおり `harness_tasks_migrate` で書き（控えが ledger なら、設定の無いリポにも書く）、控えも設定も無いリポでは 1 回だけ形を聞いて書く
+- **別のリポの作業も Orca の作業ツリーで**（GHP-R10）: `worktree: block` の拒否の文と、`block`・`warn` の会話の始まりの文（`scripts/orca-worktree.sh` の `orca_howto` の 1 か所）に「別のリポも Orca の作業ツリーで（`orca worktree create --repo path:<登録の path> --name <名前>`。登録の path は `orca repo list`）」を足した。「別のリポへの commit は `git -C <dir> commit` で」の案内は消した。README の限界の節も同じ文にした
+- **導入先への影響**: **`TKM_HARNESS_TASKS` も mode.yml の `tasks:` も無いリポは、更新すると、会話の始まりに「tasks: 未設定」と出て、台帳の手順に進まなくなる**（今までは台帳として動いた）。`/tkm-harness:config tasks ledger` を 1 回打てば元どおり（GitHub Project にするなら `github-project`）。`.claude/statusline.sh`・`tasks-path.sh` を写しで使うリポは、`/tkm-harness:update` で写しも入れ替えるまで画面下が古いまま。別のリポで作業する会話は、そのリポの Orca の作業ツリーで行う
+- **試験**: `tests/smoke.sh` case 2 に、拒否の文と会話の始まりの文に `--repo path:` が入り `git -C <dir> commit` が入らない検査を、case 1 に、設定が無い・未知の値で「tasks: 未設定」が出て台帳の文が出ない・画面下が「tasks 未設定」・`ledger` を書けば台帳の形に戻る検査を足した。`hm-default`・`hm-unknown` の期待は `ledger` から `unset` に変えた。台帳の形を前提にしていた検査の足場には `TKM_HARNESS_TASKS=ledger` を書くようにした
+
 ## 4.7.1
 テックリードが 2026-12-01 に、索引の置き場を決め直した。4.6.0・4.7.0 では作業ツリー（Orca の担当）で save すると、索引が作業ツリーの `.claude/state/index.md` に置かれ、作業ツリーを消すと経緯ごと消えた（`.claude/state/` は .gitignore に入るので git にも残らない）。**索引は本体の作業ツリーの 1 本に足し、見出しに作業ツリーの名前を付けるようにした**。latest.md と退避の控えは今のまま作業ツリーに置く。
 

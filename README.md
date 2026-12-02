@@ -216,7 +216,7 @@ Claude Code で次の 2 行を順に実行します。
 
 追加で入れるものはありません。タスク管理の機能（`hirai-task`・`/tkm-harness:board`・`/tkm-harness:project-setup`・skill `github-project`・コーディネーターの会話だけで働く hook 1 本）は tkm-harness の中に入っています。
 
-- 使うリポは、`.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=github-project` を書きます（`/tkm-harness:config` の項目 8）。書かなければ「tasks: 未設定」で、台帳にも GitHub にも進みません（台帳で回すなら `TKM_HARNESS_TASKS=ledger`）
+- 使うリポは、`.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=github-project` を書きます（`/tkm-harness:config` の項目 8）。書かなければ「tasks: 未設定」で、台帳にも GitHub にも進みません（4.8.0 から。台帳で回すなら `TKM_HARNESS_TASKS=ledger`）
 - `hirai-task` は、プラグインの `bin/` から呼ばれます（hook と画面下には `bin/` が PATH に入らないので、`CLAUDE_PLUGIN_ROOT` → `installed_plugins.json` の `tkm-harness` の行 → キャッシュ `~/.claude/plugins/cache/*/tkm-harness/` の最大版の順に絶対 path で探します。配布元の名前は決め打ちしません）
 
 ### タスク管理の機能に入っているもの
