@@ -9,9 +9,9 @@ upstream: docs/draft/tkm-harness-pr-form.md（TKP。承認を PR の Approve に
 downstream: 導入先 ai-trainer-x の .claude/rules/tasks.md の直し（導入先の issue。§9）
 supersedes: —
 wave: —
-status: 起案
-approvals:
-approved_at:
+status: 承認
+approvals: 設計=PR #15
+approved_at: 2026-12-02（PR #15。会話の承認の記録）
 merged_into:
 
 起案: 2026-12-02。材料: 導入先 ai-trainer-x での洗い出し（2026-12-02。確かめた 11 か所・情報ごとの表・直す順 PR-A〜F）。行番号は 4.7.1（1d60646）。4.7.0 と 4.7.1 の違いは commands/state.md・scripts/state-index.sh・tests/smoke.sh・README.md と版の表記だけ。ここで引く行は、どれも 4.7.1 の file で確かめた。
@@ -330,3 +330,4 @@ merged_into:
 
 - 2026-12-02 起案（利用者の決定 D1〜D5 と、洗い出しの PR-E・PR-F・案内の直しを範囲に入れた）
 - 2026-12-02 レビュー 2 本（コードとの突き合わせ・設計の穴）を受けて直した: 承認と draft を時刻でなく中身で比べる（R2）・前の形の承認を通す（R2.10。rmp-app の 37 件）・会話の承認を承認待ちから・TL の会話だけに限る（R3.9・R3.10）・着手可の `[操作]` を `ready` から外す（R3.11）・要判断は止めたうえで判断待ちを書く（R5。守りを緩めない）・重ねは残して読み直した値を入れる（R7）・`assign` は置き換えが既定（R1.4）・board と `board --progress` と `has_worker` を範囲に足した・PR を 3 本に分けた・§10 の grep を直した（`LOAD_ASSIGN` は `-w`、bin を対象に）
+- 2026-12-02 承認（PR #15。会話の承認の記録。head 787ba942。仮置き 7 点を含む）
