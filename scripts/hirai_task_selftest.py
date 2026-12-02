@@ -38,6 +38,8 @@ import os
 import re
 import shlex
 import shutil
+import signal
+import subprocess
 import sys
 
 # 利用者の手元にも、プラグインの置き場所にも .pyc（__pycache__）を作らない。
@@ -46,7 +48,7 @@ sys.dont_write_bytecode = True
 import tempfile
 import time
 import urllib.parse
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from importlib import machinery, util
 
 
@@ -67,7 +69,19 @@ def _load_tool():
     spec = util.spec_from_loader('gh_task', loader)
     module = util.module_from_spec(spec)
     sys.modules['gh_task'] = module
-    loader.exec_module(module)
+    # 読み込みの時に決まる控えの置き場（共有の .git/hirai-task など）を、使い捨ての git リポの下に向ける。
+    # 前の版が読んでいた場所に控えを植える検査が、回した機械の本物の控えに左右されず、本物にも書かない。
+    sandbox = tempfile.mkdtemp(prefix='hirai-selftest-root-')
+    subprocess.run(['git', 'init', '-q', sandbox], check=True, capture_output=True)
+    saved_root = os.environ.get('HIRAI_TASK_ROOT')
+    os.environ['HIRAI_TASK_ROOT'] = sandbox
+    try:
+        loader.exec_module(module)
+    finally:
+        if saved_root is None:
+            os.environ.pop('HIRAI_TASK_ROOT', None)
+        else:
+            os.environ['HIRAI_TASK_ROOT'] = saved_root
     # 検査は呼び出し元のリポに依らない（git remote が無くても、別のリポでも同じ結果）。
     module.REPO = 'example-org/example-repo'
     module.OWNER, _, module.REPO_NAME = module.REPO.partition('/')
@@ -76,6 +90,7 @@ def _load_tool():
 
 
 gh_task = _load_tool()
+_IMPORT_TIME_SHARED_DIR = os.path.dirname(gh_task.BOARD_CACHE)  # 読み込みの時の共有の置き場（使い捨ての git リポの下）
 _REAL_SETTINGS_FILES = gh_task._settings_files  # _isolate_settings が差し替える前の、本物の settings の file の並べ方
 
 
@@ -1556,7 +1571,8 @@ def _load_checks(t, tmp_dir: str) -> None:
             rows = _load_rows()
             next(r for r in rows if r['number'] == 41)['assignees'] = ['other-dev']  # Assignees はほかの人だけ
             # 残っていた手元の控え（前の版が書いた）は読まない
-            gh_task._save_shared_json(os.path.join(os.path.dirname(gh_task.BOARD_CACHE), 'load-assign.json'), {'assign': {'41': {'owner': '甲', 'order': 1}, '40': {'owner': '乙', 'order': 2}}})
+            # 前の版が読んでいた場所（読み込みの時に決まる共有の置き場）に植える。ここに植えて読まれていれば名前が出る
+            gh_task._save_shared_json(os.path.join(_IMPORT_TIME_SHARED_DIR, 'load-assign.json'), {'assign': {'41': {'owner': '甲', 'order': 1}, '40': {'owner': '乙', 'order': 2}}})
             m = model_of(rows=rows)
             owners = {t_['number']: p['owner'] for p in m['people'] for t_ in p['tasks']}
             assert owners.get(41) == 'other-dev', f'手元の控えの名前が担当に出た: {owners}'
@@ -3199,6 +3215,90 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert rc == 0 and any('items(first:' in c for c in calls), calls
             assert '控えに担当者が無い' not in out and '人ごと（開いている task）' in out, out
         t('load: 担当者の鍵が無い古い控えでも --cached は落ちず「—」と取り直しの 1 行を出す（普通の load は取り直す）・GitHub を叩かない', _stale_cache_has_no_assignees)
+
+        # ── 2 本目のレビューの直し（P2-4・P2-7・P2-9・P2-13） ──
+        def _age_one(path: str, minutes: int) -> None:
+            with open(path, encoding='utf-8') as f:
+                data = json.load(f)
+            data['fetched_epoch'] -= minutes * 60
+            with open(path, 'w', encoding='utf-8') as f:
+                json.dump(data, f)
+
+        def _child_refetches_when_only_prs_are_stale() -> None:
+            fresh()
+            _run_main(['load'])
+            _age_one(gh_task.LOAD_PR_CACHE, 70)  # 板は新しく、PR の控えだけ古い
+            calls.clear()
+            rc, out = _run_main(['load-repair', '--stale'])
+            assert rc == 0 and any('pullRequests(states: OPEN' in c for c in calls), f'PR の控えだけ古いのに取り直さない: {calls}'
+            assert not any('items(first:' in c for c in calls), f'板は新しいのに板まで取り直した: {calls}'
+            with open(gh_task.LOAD_PR_CACHE, encoding='utf-8') as f:
+                assert time.time() - json.load(f)['fetched_epoch'] < 120, 'PR の控えの時刻が新しくならない'
+            calls.clear()
+            _run_main(['load-repair', '--stale'])
+            assert not calls, f'どちらも新しいのに取り直した: {calls}'
+        t('P2-4 load-repair --stale: 板が新しく PR の控えだけ古いときも、PR だけ取り直す（どちらも新しければ何もしない）', _child_refetches_when_only_prs_are_stale)
+
+        def _stale_clock_is_the_older_cache() -> None:
+            fresh()
+            _run_main(['load'])
+            _age_one(gh_task.LOAD_PR_CACHE, 70)
+            with open(gh_task.LOAD_PR_CACHE, encoding='utf-8') as f:
+                clock = time.strftime('%H:%M', time.localtime(json.load(f)['fetched_epoch']))
+            rc, out = _run_main(['load', '--cached', '--summary'])
+            first = out.splitlines()[0]
+            assert '70 分前' in first and f'（取得 {clock}）' in first, f'古い PR の控えの時刻を出していない（期待 {clock}）: {first!r}'
+        t('P2-4 load --cached: 控えは古い方の控え（板か PR）の分と時刻を出す', _stale_clock_is_the_older_cache)
+
+        def _overlay_beats_the_pr_cache() -> None:
+            fresh()
+            _run_main(['load'])
+            with open(gh_task.LOAD_PR_CACHE, encoding='utf-8') as f:
+                prs_cache = json.load(f)
+            assert '41' in prs_cache['assignees'], prs_cache['assignees']
+            prs_cache['assignees']['41'] = ['example-old']  # PR の控えは前の担当のまま
+            with open(gh_task.LOAD_PR_CACHE, 'w', encoding='utf-8') as f:
+                json.dump(prs_cache, f)
+            gh_task._write_overlay(41, assignees=['example-new'])
+            rc, js = _run_main(['load', '--cached', '--json'])
+            owners = {t_['number']: p['owner'] for p in json.loads(js)['people'] for t_ in p['tasks']}
+            assert owners.get(41) == 'example-new', f'重ねの Assignees より PR の控えの Assignees が先に出た: {owners}'
+        t('P2-7 load --cached: 重ねに Assignees がある番号は、PR の控えの Assignees より重ねの値を出す', _overlay_beats_the_pr_cache)
+
+        def _overlay_assignees_and_order_reach_the_table() -> None:
+            fresh()
+            _run_main(['load'])
+            rc, js = _run_main(['load', '--cached', '--json'])
+            before = {t_['number']: (p['owner'], t_['order']) for p in json.loads(js)['people'] for t_ in p['tasks']}
+            assert before[40] == ('me', 1.0) and before[41] == ('me', 2.0), before
+            gh_task._write_overlay(40, assignees=['me'], order=9.0)  # 着手可の task に順をつけ直した
+            gh_task._write_overlay(49, assignees=['me'], order=4.5)  # 担当の無かった着手可の task を自分に振った
+            rc, js = _run_main(['load', '--cached', '--json'])
+            after = {t_['number']: (p['owner'], t_['order']) for p in json.loads(js)['people'] for t_ in p['tasks']}
+            assert after[40] == ('me', 9.0), f'重ねの着手順が表に入らない: {after[40]}'
+            assert after.get(49) == ('me', 4.5), f'重ねの Assignees と着手順が表に入らない: {after.get(49)}'
+        t('P2-9 load --cached: 着手可の task に重ねた Assignees と着手順が、担当の表（人と順）に出る', _overlay_assignees_and_order_reach_the_table)
+
+        def _child_has_a_deadline() -> None:
+            fresh()
+            _run_main(['load'])
+            _age_caches(70)
+
+            def hang(args, input_text=None):
+                time.sleep(5)
+                return 0, '{}', ''
+            gh_task.run_gh = hang
+            saved_deadline = gh_task.LOAD_STALE_DEADLINE_SECONDS
+            gh_task.LOAD_STALE_DEADLINE_SECONDS = 1
+            started = time.monotonic()
+            try:
+                rc, out = _run_main(['load-repair', '--stale'])
+            finally:
+                gh_task.LOAD_STALE_DEADLINE_SECONDS = saved_deadline
+                signal.alarm(0)
+            assert rc == 0 and time.monotonic() - started < 3, f'止まった gh を待ち続けた: {time.monotonic() - started:.1f} 秒'
+            assert '時間切れ' in out, out
+        t('P2-13 load-repair --stale: 背景の子に全体の締め切りがあり、gh が止まっても締め切りで諦めて exit 0', _child_has_a_deadline)
     finally:
         for n, v in orig.items():
             setattr(gh_task, n, v)
@@ -3322,6 +3422,24 @@ def _assignee_checks(t, tmp_dir: str) -> None:
             rc, out = _run_main(['start', '40', '--take', '--take'])
             assert rc == 2 and '--take' in out, (rc, out)
         t('start: ほかの人だけが担当の task は「#n は <名前> が担当。取るなら --take」と断って exit 2（何も書かない）・--take でだけ通る・自分が入る/担当なしは通る', _start_refuses_others)
+
+        def _start_notes_two_assignees() -> None:
+            def rest_handler(method, path, body):
+                if (method, path) == ('GET', 'user'):
+                    return {'login': 'me'}
+                if (method, path) == ('GET', f'repos/{gh_task.REPO}/issues/40'):
+                    return {'assignees': [{'login': 'me'}, {'login': 'example-dev'}]}
+                return {}
+            gh_task.run_gh = make_write_gh({40: dict(title='task', status=gh_task.READY_STATUS, kind='task', assignees=['me', 'example-dev'])},
+                                           rest_handler=rest_handler)
+            gh_task.ensure_assignee = gh_task._real_ensure_assignee
+            try:
+                rc, out = _run_main(['start', '40'])
+            finally:
+                gh_task.ensure_assignee = lambda number: False
+            assert rc == 0, (rc, out)
+            assert '#40 は 2 人（me・example-dev）が担当。外すなら gh issue edit 40 --remove-assignee <login>' in out, f'start に 2 人が担当の注が無い: {out}'
+        t('GHP-R1.11 start: 2 人以上が担当で自分が入っている task を start したら「#n は 2 人（a・b）が担当」と外すコマンドを 1 行出す', _start_notes_two_assignees)
     finally:
         gh_task.run_gh, gh_task.is_coordinator, gh_task.ensure_assignee, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE = saved
 
@@ -3343,6 +3461,8 @@ def _assign_write_checks(t, tmp_dir: str) -> None:
         order_rest_id = 9000 + len(field_defs) - 1
 
         def handler(method, path, body):
+            if (method, path) == ('GET', 'user'):
+                return {'login': 'me'}
             if method == 'GET' and path.startswith(f'repos/{gh_task.REPO}/assignees/'):
                 return {} if path.rsplit('/', 1)[1] in assignable else None
             if method == 'PATCH' and path == f'repos/{gh_task.REPO}/issues/40':
@@ -3381,7 +3501,8 @@ def _assign_write_checks(t, tmp_dir: str) -> None:
             assert [w[2] for w in issue_writes(writes)] == [{'assignees': ['example-dev']}], f'Assignees の置き換えが 1 回でない: {writes}'
             assert [w[1] for w in issue_writes(writes)] == [f'repos/{gh_task.REPO}/issues/40'] and writes[0][0] == 'PATCH', writes
             assert len(order_writes(writes)) == 1 and order_writes(writes)[0][2]['fields'][0]['value'] == 3, f'着手順の書き込みが 1 回でない: {writes}'
-            assert 'Assignees=example-dev' in out and '着手順=3' in out and 'example-old' not in out, f'読み直した値を出していない: {out}'
+            result_line = next(x for x in out.splitlines() if x.startswith('#40 Assignees='))
+            assert 'Assignees=example-dev' in result_line and '着手順=3' in result_line and 'example-old' not in result_line, f'読み直した値を出していない: {out}'
             entry = next((e for e in gh_task._overlay_entries() if e['number'] == 40), {})
             assert entry.get('assignees') == ['example-dev'] and entry.get('order') == 3.0, f'読み直した Assignees と着手順を重ねに入れていない: {entry}'
             _, writes = setup()
@@ -3460,6 +3581,83 @@ def _assign_write_checks(t, tmp_dir: str) -> None:
             rc, out = _run_main(['ready'])
             assert rc == 0 and '#40 は 2 人（me・example-dev）が担当' in out and 'gh issue edit 40 --remove-assignee' in out, out
         t('GHP-R1.11 ready: 2 人以上が担当で自分が入っている task は候補に残し、「#n は 2 人（a・b）が担当」と外すコマンドを 1 行出す', _two_assignees_note)
+
+        # ── 2 本目のレビューの直し（P2-3・P2-6・P2-8・P2-9） ──
+        def _assign_names_who_was_removed() -> None:
+            spec, writes = setup()  # 前の担当は example-old
+            rc, out = _run_main(['assign', '40', 'example-dev'])
+            assert rc == 0 and len(issue_writes(writes)) == 1, (rc, out, writes)
+            notes = [x for x in out.splitlines() if 'example-old' in x and 'Assignees=' not in x]
+            assert len(notes) == 1 and 'gh issue edit 40 --add-assignee example-old' in notes[0], f'外した人と戻すコマンドを 1 行出していない: {out}'
+            spec['assignees'] = ['example-dev', 'me']  # 外れるのが自分だけなら出さない
+            rc, out = _run_main(['assign', '40', 'example-dev'])
+            assert rc == 0 and '--add-assignee' not in out, out
+            spec['assignees'] = ['example-old']  # --add は外さないので出さない
+            rc, out = _run_main(['assign', '40', 'example-dev', '--add'])
+            assert rc == 0 and '--add-assignee' not in out, out
+        t('P2-6 assign: 置き換えで自分以外の人が外れるときは、外した人の名前と戻すコマンド（gh issue edit <n> --add-assignee <login>）を 1 行出す（exit は 0 のまま）', _assign_names_who_was_removed)
+
+        def _assign_prints_the_reread_values() -> None:
+            spec, writes = setup()
+            inner = gh_task.run_gh
+
+            def fake(args, input_text=None):
+                rc_, out_, err_ = inner(args, input_text)
+                if args[:3] == ['api', '-X', 'POST'] and args[3].endswith('/issues/40/assignees'):
+                    spec['assignees'] = spec['assignees'] + ['example-b']  # 書いた応答のあとに、ほかの人が足した
+                return rc_, out_, err_
+            gh_task.run_gh = fake
+            err = io.StringIO()
+            with redirect_stderr(err):
+                rc, out = _run_main(['assign', '40', 'example-dev', '--add'])
+            result_line = next(x for x in out.splitlines() if x.startswith('#40 Assignees='))
+            assert rc == 0 and 'example-b' in result_line, f'書いた応答でなく読み直した値を出す: {out}'
+            assert '確かめられなかった' not in err.getvalue() + out, err.getvalue() + out
+            entry = next((e for e in gh_task._overlay_entries() if e['number'] == 40), {})
+            assert 'example-b' in (entry.get('assignees') or []), f'読み直した Assignees を重ねに入れていない: {entry}'
+        t('P2-9 assign: 書いた応答と読み直しで Assignees が違えば、読み直した値を出して重ねに入れる（「確かめられなかった」は出ない）', _assign_prints_the_reread_values)
+
+        def _assign_does_not_inherit_the_old_overlay() -> None:
+            spec, _ = setup()
+            gh_task._write_overlay(40, status='完了', state='CLOSED', assignees=['example-old'], order=9.0)
+            rc, out = _run_main(['assign', '40', 'example-dev'])
+            assert rc == 0, out
+            entry = next(e for e in gh_task._overlay_entries() if e['number'] == 40)
+            assert entry.get('status') == '着手可' and entry.get('state') == 'OPEN', f'前の行の Status・state を引き継いで新しい板を上書きする: {entry}'
+            assert entry.get('assignees') == ['example-dev'] and 'order' not in entry, f'前の行の着手順を引き継いだ: {entry}'
+        t('P2-3 assign: 重ねに 1 行足すとき前の行の Status・state・着手順を引き継がず、読み直した item の値を入れる（保留・開け直した task が戻らない）', _assign_does_not_inherit_the_old_overlay)
+
+        def _assign_checks_before_it_replaces() -> None:
+            spec, writes = setup()
+            real = gh_task.rest_item_id
+
+            def missing(project_number, number, **kw):
+                gh_task.die(f'#{number} は REST の検索に出ない', 1)
+            gh_task.rest_item_id = missing
+            try:
+                rc, out = _run_main(['assign', '40', 'example-dev', '3'])
+            finally:
+                gh_task.rest_item_id = real
+            assert rc == 1 and not issue_writes(writes), f'着手順の item id を引けないのに Assignees を置き換えた: {writes}'
+            assert spec['assignees'] == ['example-old'], spec
+        t('P2-8 assign: 着手順の書き先（item id）を引けなければ、Assignees を置き換える前に exit 1（何も書かない）', _assign_checks_before_it_replaces)
+
+        def _assign_reports_when_the_order_write_fails() -> None:
+            spec, writes = setup()
+            real = gh_task.write_project_item_fields_rest
+
+            def boom(project_number, item_id, fields):
+                raise gh_task.GhError('PATCH が 422', 1)
+            gh_task.write_project_item_fields_rest = boom
+            try:
+                rc, out = _run_main(['assign', '40', 'example-dev', '3'])
+            finally:
+                gh_task.write_project_item_fields_rest = real
+            assert rc == 1, (rc, out)
+            assert '置き換え済み' in out and 'example-old' in out and 'gh issue edit 40 --add-assignee example-old' in out, f'置き換え済みと前の担当を出していない: {out}'
+            entry = next((e for e in gh_task._overlay_entries() if e['number'] == 40), {})
+            assert entry.get('assignees') == ['example-dev'], f'置き換えた Assignees を重ねに残していない: {entry}'
+        t('P2-8 assign: Assignees を置き換えたあとで着手順の書き込みが落ちたら、置き換え済みであることと前の担当・戻すコマンドを出し（exit 1）、置き換えた Assignees を重ねに残す', _assign_reports_when_the_order_write_fails)
     finally:
         gh_task.run_gh, gh_task.is_coordinator, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE = saved
 
@@ -3474,12 +3672,14 @@ def _overlay_reread_checks(t, tmp_dir: str) -> None:
     sleeps: list = []
     gh_task.sleep_fn = sleeps.append
 
-    def start_with(reflect_at):
-        """reflect_at 回目の読み直しから、書いた Status が返る（None なら返らない）。戻り: (rc, 読み直しの回数, 標準エラー)。"""
+    def start_with(reflect_at, *, assignees=('me',), adopt=False):
+        """reflect_at 回目の読み直しから、書いた Status が返る（None なら返らない）。戻り: (rc, 読み直しの回数, 標準エラー)。
+        adopt なら、ensure_assignee（が自分を Assignees に入れる）を偽物で再現する。"""
         sleeps.clear()
         if os.path.exists(gh_task.LOAD_OVERLAY):
             os.remove(gh_task.LOAD_OVERLAY)
-        spec = dict(title='task', status='着手可', kind='task', assignees=['me'], parent_number=20)
+        spec = dict(title='task', status='着手可', kind='task', assignees=list(assignees), parent_number=20)
+        gh_task.ensure_assignee = (lambda number: (spec['assignees'].append('me'), False)[1]) if adopt else (lambda number: False)
         inner = make_write_gh({40: spec}, rest_handler=lambda m, p, b: {'login': 'me'} if (m, p) == ('GET', 'user') else None)
         state = {'written': False, 'reads': 0}
 
@@ -3518,6 +3718,70 @@ def _overlay_reread_checks(t, tmp_dir: str) -> None:
             assert overlay_status() == [(40, '進行中')], f'書いた値を重ねに入れていない: {overlay_status()}'
             assert err.count('GitHub の反映を確かめられなかった: #40（次の load で入る）') == 1, err
         t('GHP-R7.4 start: 3 回読み直しても書く前の値なら、書いた値を重ねに入れ、「GitHub の反映を確かめられなかった: #n（次の load で入る）」を 1 行出す（exit は 0 のまま）', _reread_gives_up_with_one_line)
+
+        # ── 2 本目のレビューの直し（P2-2・P2-18・P2-19） ──
+        def _start_overlay_has_the_adopted_assignee() -> None:
+            rc, reads, err = start_with(1, assignees=(), adopt=True)
+            entry = next((e for e in gh_task._overlay_entries() if e['number'] == 40), {})
+            assert rc == 0 and entry.get('assignees') == ['me'], f'start が入れた Assignees を重ねに入れていない（担当の居ないものに出る）: {entry}'
+            assert entry.get('status') == '進行中' and entry.get('state') == 'OPEN', entry
+        t('P2-2 start: Assignees を入れてから読み直し、読み直した Assignees・Status・state を重ねに 1 行で入れる', _start_overlay_has_the_adopted_assignee)
+
+        def _reread_has_one_deadline_and_one_project_lookup() -> None:
+            clock = {'now': 0.0}
+            saved_clock, saved_sleep = gh_task._reread_clock, gh_task.sleep_fn
+            gh_task._reread_clock = lambda: clock['now']
+            gh_task.sleep_fn = lambda seconds: clock.__setitem__('now', clock['now'] + 20)  # gh が遅く、1 回の待ちで締め切りを越える
+            lookups: list = []
+            inner_box: dict = {}
+            try:
+                spec = dict(title='task', status='着手可', kind='task', assignees=['me'], parent_number=20)
+                inner = make_write_gh({40: spec, 41: dict(spec)}, rest_handler=lambda m, p, b: {'login': 'me'} if (m, p) == ('GET', 'user') else None)
+
+                def fake(args, input_text=None):
+                    if 'projectsV2(first' in ' '.join(args):
+                        lookups.append(1)
+                    if 'issue(number:$number) {' in ' '.join(args):
+                        inner_box['reads'] = inner_box.get('reads', 0) + 1
+                    return inner(args, input_text)
+                gh_task.run_gh = fake
+                budget = gh_task._RereadBudget()
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    gh_task._record_overlay(40, '進行中', budget=budget)  # 書いていないので Status は返らない（反映の遅れ）
+                    gh_task._record_overlay(41, '進行中', budget=budget)
+                assert len(lookups) == 1, f'Project の番号を {len(lookups)} 回引いた（全体で 1 回のはず）'
+                assert inner_box.get('reads', 0) <= 2, f'締め切りを越えても読み直し続けた（{inner_box.get("reads")} 回）'
+                assert err.getvalue().count('GitHub の反映を確かめられなかった') == 2, err.getvalue()
+            finally:
+                gh_task._reread_clock, gh_task.sleep_fn = saved_clock, saved_sleep
+        t('P2-18 書いた直後の読み直し: 全体に締め切りがあり（gh が遅くても読み直しが続かない）、Project の番号は全体で 1 回だけ引く', _reread_has_one_deadline_and_one_project_lookup)
+
+        def _overlay_write_takes_the_lock() -> None:
+            import threading
+            held: list = []
+            real_lock = gh_task._file_lock
+
+            @contextmanager
+            def watching(path, **kw):
+                held.append(path)
+                with real_lock(path, **kw) as got:
+                    yield got
+            gh_task._file_lock = watching
+            try:
+                gh_task._write_overlay(40, status='進行中')
+            finally:
+                gh_task._file_lock = real_lock
+            assert held == [gh_task.LOAD_OVERLAY + '.lock'], f'重ねの書き込みが鍵を取っていない: {held}'
+            if os.path.exists(gh_task.LOAD_OVERLAY):
+                os.remove(gh_task.LOAD_OVERLAY)
+            threads = [threading.Thread(target=gh_task._write_overlay, args=(100 + i,), kwargs={'status': '進行中'}) for i in range(24)]
+            for th in threads:
+                th.start()
+            for th in threads:
+                th.join()
+            assert sorted(e['number'] for e in gh_task._overlay_entries()) == list(range(100, 124)), '同時に書いた行が消えた'
+        t('P2-19 重ね（load-overlay.json）: 読んで書き戻す間は鍵を取り、同時に書いても行が消えない', _overlay_write_takes_the_lock)
     finally:
         gh_task.run_gh, gh_task.is_coordinator, gh_task.ensure_assignee, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE, gh_task.sleep_fn = saved
 
@@ -3980,6 +4244,19 @@ def _progress_checks(t, tmp_dir: str) -> None:
         line = next(x for x in out.splitlines() if x.startswith('これから立てる'))
         assert '#206' in line and '#208' not in line, line
     t('progress: 着手可で作業ツリーも割り当ても無い task を「これから立てる」に出す', _upcoming)
+
+    def _upcoming_skips_assigned() -> None:
+        # Assignees が決まっている着手可の task は、担当の表に出なくても「割り当ても無いもの」には出さない
+        for field in ('view', 'prs'):
+            v, p = json.loads(json.dumps(view)), json.loads(json.dumps(prs))
+            if field == 'view':
+                next(i for i in v['issues'] if i['number'] == 207)['assignees'] = ['alice']
+            else:
+                p['assignees']['207'] = ['alice']
+            orca = hp.collect('o/r', runner, git, tz)
+            m = hp.build(load, v, p, dict(settings), orca)
+            assert [u['number'] for u in m['upcoming']] == [206], f'{field} に Assignees がある task を「これから立てる」に出した: {m["upcoming"]}'
+    t('P2-15 progress: Assignees が決まっている着手可の task（板の控えでも PR の問い合わせでも）は「これから立てる（割り当ても無いもの）」に出さない', _upcoming_skips_assigned)
 
     def _render_shape() -> None:
         out = hp.render(load, model())
@@ -5108,6 +5385,7 @@ def main() -> int:
     only = os.environ.get('HIRAI_SELFTEST_ONLY')
     if only in ('progress', 'load', 'assignees'):  # 手早く回すための絞り込み（smoke は絞らない）。load は load・progress・assignees の 3 組
         restore_paths = _isolate_state_paths(tempfile.mkdtemp())
+        gh_task._real_is_coordinator, gh_task._real_ensure_assignee = gh_task.is_coordinator, gh_task.ensure_assignee
         gh_task.sleep_fn = lambda _seconds: None
         if only == 'load':
             _load_checks(t, tempfile.mkdtemp())
