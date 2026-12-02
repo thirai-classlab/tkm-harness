@@ -229,7 +229,7 @@ Claude Code で次の 2 行を順に実行します。
 | `commands/onboard.md` | `/tkm-harness:onboard` このリポを GitHub Project の形で使いはじめる手順の案内（範囲・2.x からの移行・env・Project・画面の設定・worktree: block・2.x の uninstall・画面下の表示・Orca を実際に使えるか・プラグインが入っていない人への見張りを調べて 済 / 残り で出し、残りを上から進める。何度打っても済は飛ばす） |
 | `bin/hirai-task onboarding` | 自動化の On/Off が目標（On 5 本・Off 6 本）と合うか・階層表示が済んだかを 済 / 残り で出す。控えは 24 時間。`--refresh` で取り直し、`--confirm hierarchy` で階層表示を済と控える。`ready` は食い違いがあるとき末尾に 1 行足す（読めなければ黙って飛ばす。`HIRAI_TASK_ONBOARD_CHECK=off` で止める）。画面下の「導入 残り」もこの控えを読む |
 | `bin/hirai-task load`・`assign` | 全体の %・担当ごとの順番と進捗率の表と、担当（Assignees）を決める `assign <n> <GitHub の名前> [順]`・Assignees の決まり（「進捗を見せて」などで出る。決まりは `skills/github-project/` の「進みと割り振りの表」） |
-| `bin/hirai-task board --progress`・`scripts/hirai_progress.py` | `load` と同じ計算に、担当と「いまやっていること」（`orca worktree list` の表示名・linkedIssue・linkedPR・comment が第一。Orca が無いときは PR の branch 名と Assignees）と「これから立てる」を足した表。`--json` で同じ中身を機械の形で出す。期限・本線の設定は環境変数 `TKM_HARNESS_LOAD_DEADLINE`・`_DEADLINE_LABEL`・`_MAINLINE`・`_MAINLINE_LABEL`（導入先の `.claude/settings.json` の `env`）が先、無ければ `mode.yml` の `load_*` |
+| `bin/hirai-task board --progress`・`scripts/hirai_progress.py` | `load` と同じ計算に、担当（Assignees）と「いまやっていること」（`orca worktree list` の表示名・linkedIssue・linkedPR・comment が第一。Orca が無いときは PR の branch 名と Assignees）と「これから立てる」を足した表。`--json` で同じ中身を機械の形で出す。期限・本線の設定は環境変数 `TKM_HARNESS_LOAD_DEADLINE`・`_DEADLINE_LABEL`・`_MAINLINE`・`_MAINLINE_LABEL`（導入先の `.claude/settings.json` の `env`）が先、無ければ `mode.yml` の `load_*` |
 | `hooks/coordinator-load.sh` | コーディネーターの会話だけの PostToolUse（止めない・gh は叩かない。振り出し〔`orca orchestration worker-start`・`orca worktree set --issue`・`hirai-task` / `gh-task.sh` の `assign`・`start`〕と完了〔`done`・`after-merge`。人が取り込んだあとは `hirai-task after-merge`〕のあと、平文の表を systemMessage〔人の画面〕と additionalContext〔AI〕の両方に必ず 1 回出す（段・担当・順番が hook の前回から動いていれば全体のサマリー（wave の表を含む）と作業中の詳細〔`hirai-task load --cached --changed --detail`。8 秒で切る〕、動いていなければ全体のサマリー（wave の表を含む）だけ。コマンドが自分の出力に表を出したあとでも出る）。各欄 10,000 字まで・超えたら末尾に「（続きは hirai-task load）」。控えが無い・load が失敗・空・時間切れなら出さない。振り出し・完了と知らせが重なれば前者だけ。知らせを受けたとき（前景の `orca orchestration check`。出力に `"messages":[]` が読めて id が無ければ黙る）は、動いていれば表を、いなければ「`hirai-task load --changed` を打つ」の 1 行を足す。コーディネーターか（親〔立てたコーディネーター〕がいない会話で、tasks が `github-project`）の判定は `hirai-task is-coordinator` が持つ。担当の会話・判定できない会話・台帳のリポでは出ない） |
 | `skills/github-project/` | GitHub Project の形の規範（正本は Project・3 段・Status 8 値・書き込みはメイン専任・承認カード） |
 | `docs/rules-reference/project-setup.md`・`glossary.md` | 立ち上げの手順と、wave・feature・8 状態の用語 |
@@ -337,7 +337,7 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 | 手元に残るもの | 版を上げたあと |
 |---|---|
 | 進みの表の控え（`<git の共通 dir>/hirai-task/`） | 同じ Project なら設定の違い（番号の有無）を問わず読む。読めない形は、コーディネーターの会話の始まりが背景で取り直す（`hirai-task load-repair`。同じ指定では 1 時間に 1 回まで） |
-| 割り振り・順番・役割・前回の表の控え | そのまま読む（役割の控えは期限で取り直す） |
+| 役割・前回の表の控え | そのまま読む（役割の控えは期限で取り直す。割り振りと順番は GitHub の Assignees と着手順で、手元の控えは無い） |
 | 自動化・階層表示の控え | 読めなければ「まだ調べていない」として取り直す（階層表示は機械ごとに `--confirm hierarchy`） |
 | 画面下の「更新あり」の印 | 次の会話の始まりに作り直すか消す |
 | `.claude/` の写し（`statusline.sh`・`tasks-path.sh`・`context-usage.sh`・見張り） | 自動では替わらない。違えば会話の始まりに 1 行（`/tkm-harness:update`） |

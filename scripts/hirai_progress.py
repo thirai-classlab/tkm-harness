@@ -385,7 +385,9 @@ def build(load, view: dict, prs: dict, settings: dict, orca: dict | None) -> dic
                 {'numbers': g['numbers'], 'pr': g['pr'], 'pct': g['pct']} for g in run], 'now': NOW_SEPARATOR.join(nows),
                 'trees': trees})
     taken = {e['number'] for person in model['people'] for e in person['tasks']} | {
-        n for pr in prs.get('open', []) for n in pr.get('closes') or []}
+        n for pr in prs.get('open', []) for n in pr.get('closes') or []} | {
+        i['number'] for i in view['issues'] if i.get('assignees')} | {
+        int(n) for n, logins in (prs.get('assignees') or {}).items() if logins}  # Assignees が決まっていれば、割り当ては有る
     model['rows'] = rows
     model['running'] = load.running_rows(model)  # now を足したあとで組み直す
     model['upcoming'] = upcoming_rows(view, prs, taken, tree_numbers)

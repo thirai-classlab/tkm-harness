@@ -5516,9 +5516,10 @@ def cmd_after_merge(pr_number: int) -> int:
             print(f"  #{c['number']:<4}（{c['kind']}・子 {c['children_total']} 件）")
     items = _done_closed_features(project_number, items, closing_numbers, write_allowed)
     cmd_unblocked(items=items)
+    budget = _RereadBudget()  # 閉じた issue の件数ぶん読み直しても、締め切りと Project の番号は全体で 1 つ
     for i in items:
         if i.get('number') in closing_numbers and i.get('state') == 'CLOSED':
-            _record_overlay(i['number'], DONE_STATUS, 'CLOSED')  # 直後の load（板の控えが 10 分古い）で完了が戻らないように残す
+            _record_overlay(i['number'], DONE_STATUS, 'CLOSED', budget)  # 直後の load（板の控えが 10 分古い）で完了が戻らないように残す
     print_load_after(items=items)
     return 0
 
@@ -5539,7 +5540,7 @@ _BOARD_USAGE = (
     '        hirai-task board --summary [--refresh | --from <json>]       （スマホで読む要約）\n'
     '        hirai-task board --text [--wave N | --feature N | --task N] [--refresh | --from <json>]\n'
     '        hirai-task board [--summary] --publish <issue>               （要約を issue の目印の間に書く。いつも取り直す）\n'
-    '        hirai-task board --progress [--json] [--refresh | --from <json>]   （進みの表。担当と「いまやっていること」は Orca から）'
+    '        hirai-task board --progress [--json] [--refresh | --from <json>]   （進みの表。担当は Assignees、「いまやっていること」は Orca から）'
 )
 _BOARD_VALUE_FLAGS = ('--out', '--from', '--wave', '--feature', '--task', '--publish')
 _BOARD_NUMBER_FLAGS = ('--wave', '--feature', '--task', '--publish')
@@ -5976,6 +5977,8 @@ LOAD_PR_REVIEWS = 20  # PR のレビュー依頼・各人の最新のレビュ�
 LOAD_FETCH_SECONDS = 120  # 板の時刻は取得の始め。取得中（1 分前後）の変更も重ねるための余裕
 LOAD_REREAD_TRIES = 3  # 書いた直後の読み直しで、書いた値が返らないときの読み直しの回数（最初の 1 回のあと）
 LOAD_REREAD_SECONDS = 2.0  # その読み直しの間隔
+LOAD_REREAD_DEADLINE_SECONDS = 15.0  # 読み直し全体の締め切り（過ぎたら続きを読み直さない。1 回の gh の待ちは LOAD_POST_STEP_SECONDS まで）
+LOAD_STALE_DEADLINE_SECONDS = 120  # 背景の取り直しの子の全体の締め切り（過ぎたら諦めて終わる。鍵を持ち続けない）
 LOAD_POST_STEP_SECONDS = 25  # 書いたあとの表・Assignees の確かめで、gh 1 回を待つ上限（何度か呼ぶので、合計はこれより長くなりうる）
 LOAD_EXIT_UNCHANGED = 3  # --changed で動いた所が無い（表を 1 行も出さない）
 _LOAD_USAGE = '使い方: hirai-task load [--summary | --detail] [--json] [--changed] [--cached [--refetch] | --refresh] [--if-coordinator]'
@@ -6368,34 +6371,47 @@ def _overlay_entries() -> list[dict]:
             if isinstance(e, dict) and isinstance(e.get('number'), int) and isinstance(e.get('at'), (int, float))]
 
 
-_OVERLAY_FIELDS = ('status', 'state', 'assignees', 'order')
-
-
 def _write_overlay(number: int, **fields) -> None:
-    """重ねに 1 行足す（同じ issue の前の行の値は引き継ぎ、今回の値で上書きする）。板の控えがこの時刻より新しくなるまで、表に重ねる。"""
+    """重ねに 1 行足す（同じ issue の前の行は捨て、今回の値だけを入れる。前の行の Status・state・着手順は引き継がない）。
+    板の控えがこの時刻より新しくなるまで、表に重ねる。読んで書き戻す間は鍵を取る（同時に書いても行が消えない）。"""
     now = time.time()
-    entries, previous = [], {}
-    for e in _overlay_entries():
-        if now - e['at'] >= LOAD_OVERLAY_SECONDS:
-            continue
-        if e.get('number') == number and _same_key(e.get('key')):
-            previous = {k: e[k] for k in _OVERLAY_FIELDS if k in e}
-        else:
-            entries.append(e)
-    entries.append({**previous, **fields, 'number': number, 'at': now, 'key': _board_key()})
-    _safe_write(LOAD_OVERLAY, json.dumps({'entries': entries}, ensure_ascii=False))
+    with _file_lock(LOAD_OVERLAY + '.lock'):
+        entries = [e for e in _overlay_entries()
+                   if now - e['at'] < LOAD_OVERLAY_SECONDS and not (e.get('number') == number and _same_key(e.get('key')))]
+        entries.append({**fields, 'number': number, 'at': now, 'key': _board_key()})
+        _safe_write(LOAD_OVERLAY, json.dumps({'entries': entries}, ensure_ascii=False))
 
 
-def _reread_item(number: int, landed) -> dict | None:
+def _reread_clock() -> float:
+    return time.monotonic()
+
+
+class _RereadBudget:
+    """書いた直後の読み直しの全体の枠。締め切り（LOAD_REREAD_DEADLINE_SECONDS）と Project の番号（1 回だけ引く）を、
+    1 つの操作の中の読み直し（after-merge は閉じた issue の件数ぶん）で共有する。"""
+
+    def __init__(self) -> None:
+        self.started = _reread_clock()
+        self.project_number: int | None = None
+
+    def expired(self) -> bool:
+        return _reread_clock() - self.started >= LOAD_REREAD_DEADLINE_SECONDS
+
+
+def _reread_item(number: int, landed, budget: '_RereadBudget | None' = None) -> dict | None:
     """書いた直後の item を GitHub から 1 回読み直し、landed(item) が真になるまで LOAD_REREAD_SECONDS おきに LOAD_REREAD_TRIES 回まで
-    読み直す（GHP-R7.3・R7.4）。書いた値が返らない・引けないときは None。"""
+    読み直す（GHP-R7.3・R7.4）。全体の締め切り（budget）を過ぎたら、続きを読み直さない。書いた値が返らない・引けないときは None。"""
+    budget = budget or _RereadBudget()
     try:
         with _PostStep():
-            project_number = discover_project_number()
+            if budget.project_number is None:
+                budget.project_number = discover_project_number()
             for attempt in range(1 + LOAD_REREAD_TRIES):
                 if attempt:
+                    if budget.expired():
+                        break
                     sleep_fn(LOAD_REREAD_SECONDS)
-                item = fetch_write_item(project_number, number)
+                item = fetch_write_item(budget.project_number, number)
                 if item.get('found') and landed(item):
                     return item
     except GhError:
@@ -6407,15 +6423,28 @@ def _note_unconfirmed(number: int) -> None:
     print(f'GitHub の反映を確かめられなかった: #{number}（次の load で入る）', file=sys.stderr)
 
 
-def _record_overlay(number: int, status: str, state: str | None = None) -> None:
+def _item_overlay(item: dict) -> dict:
+    """読み直した item の Status・state・Assignees・着手順（あるものだけ）。重ねに 1 行でまとめて入れる。"""
+    fields = item.get('fields') or {}
+    out = {'assignees': list(item.get('assignees') or [])}
+    if fields.get('Status'):
+        out['status'] = fields['Status']
+    if item.get('state'):
+        out['state'] = item['state']
+    if fields.get(ORDER_FIELD) is not None:
+        out['order'] = float(fields[ORDER_FIELD])
+    return out
+
+
+def _record_overlay(number: int, status: str, state: str | None = None, budget: '_RereadBudget | None' = None) -> None:
     """start・done・set・review・reopen・after-merge が書いた変更を重ねに残す。書いた直後にその item を GitHub から 1 件読み直し、
-    読み直した値を入れる（反映の遅れで書いた値が返らなければ、書いた値を入れて 1 行出す）。"""
-    item = _reread_item(number, lambda it: it['fields'].get('Status') == status and (state is None or it.get('state') == state))
+    読み直した Status・state・Assignees・着手順をまとめて入れる（反映の遅れで書いた値が返らなければ、書いた値を入れて 1 行出す）。"""
+    item = _reread_item(number, lambda it: it['fields'].get('Status') == status and (state is None or it.get('state') == state), budget)
     if item is None:
         _note_unconfirmed(number)
+        _write_overlay(number, status=status, state=state)
     else:
-        status, state = item['fields'].get('Status') or status, (item.get('state') or state if state else None)
-    _write_overlay(number, status=status, state=state)
+        _write_overlay(number, **_item_overlay(item))
 
 
 def _apply_overlay(view: dict, fetched_epoch: float) -> None:
@@ -6432,6 +6461,14 @@ def _apply_overlay(view: dict, fetched_epoch: float) -> None:
                 i['assignees'] = list(e['assignees'])
             if isinstance(e.get('order'), (int, float)) and not isinstance(e.get('order'), bool):
                 i['order'] = float(e['order'])
+
+
+def _overlay_prs_assignees(prs: dict, fetched_epoch: float) -> None:
+    """重ねに Assignees がある番号は、PR の控え（prs['assignees']）の値も重ねの値にそろえる（控えのほうが先に読まれるため）。"""
+    table = prs.setdefault('assignees', {})
+    for e in _overlay_entries():
+        if _same_key(e.get('key')) and e['at'] > fetched_epoch - LOAD_FETCH_SECONDS and isinstance(e.get('assignees'), list):
+            table[str(e['number'])] = list(e['assignees'])
 
 
 def _tree_info(progress) -> dict:
@@ -6452,10 +6489,13 @@ def _model_of(load, snap: dict, how: str, *, prs: dict | None, network: bool):
         _safe_write(LOAD_PR_CACHE, json.dumps(prs, ensure_ascii=False))
     else:
         settings = _load_settings(prs, network=False)
+    _overlay_prs_assignees(prs, snap['fetched_epoch'])
     model = load.build(view, prs, settings, _tree_info(progress))
     now = time.time()
     ages = [max(0, int((now - snap['fetched_epoch']) // 60)), max(0, int((now - prs['fetched_epoch']) // 60))]
     model['age_minutes'] = max(ages)
+    if prs['fetched_epoch'] < snap['fetched_epoch']:  # 古い方の控えの時刻を出す
+        model['fetched_at'] = datetime.datetime.fromtimestamp(prs['fetched_epoch']).astimezone().strftime('%Y-%m-%d %H:%M:%S %z')
     return model
 
 
@@ -6534,16 +6574,34 @@ def _spawn_stale_refetch() -> bool:
     return True
 
 
+def _stale_deadline(_signum, _frame):
+    raise TimeoutError('時間切れ')
+
+
 def cmd_load_stale() -> int:
-    """（背景の子）板の控えが BOARD_CACHE_SECONDS より古いときだけ GitHub から取り直す。表は出さない。常に exit 0。"""
+    """（背景の子）板か PR の控えが BOARD_CACHE_SECONDS より古いときだけ GitHub から取り直す（古い方だけ。PR の控えだけが古ければ PR だけ）。
+    表は出さない。全体に LOAD_STALE_DEADLINE_SECONDS の締め切りがあり、過ぎたら諦める（鍵を持ち続けない）。常に exit 0。"""
     _require_repo()
     snap, _reason = _read_any_board_cache()
-    if snap is not None and 0 <= time.time() - snap['fetched_epoch'] < BOARD_CACHE_SECONDS:
+    prs = _cached_load_prs()
+    now = time.time()
+    board_fresh = snap is not None and 0 <= now - snap['fetched_epoch'] < BOARD_CACHE_SECONDS
+    prs_fresh = prs is not None and 0 <= now - prs['fetched_epoch'] < BOARD_CACHE_SECONDS
+    if board_fresh and prs_fresh:
         return 0  # 先にほかの会話が取り直した
     try:
-        load_model({'cached': False, 'refresh': True})
+        previous = signal.signal(signal.SIGALRM, _stale_deadline)
+        signal.alarm(int(LOAD_STALE_DEADLINE_SECONDS))
+    except (ValueError, AttributeError):  # 主の thread でない・SIGALRM が無い機械では締め切りなしで動く
+        previous = None
+    try:
+        load_model({'cached': False, 'refresh': not board_fresh})
     except (Exception, SystemExit) as exc:  # 背景の子は黙って終わる
         print(f'進みの表の控えを取り直せなかった（{type(exc).__name__}: {exc}）')
+    finally:
+        if previous is not None:
+            signal.alarm(0)
+            signal.signal(signal.SIGALRM, previous)
     return 0
 
 
@@ -6884,12 +6942,21 @@ def cmd_assign(argv: list[str]) -> int:
     if order is not None and order_id is None:
         die(f'この Project に項目「{ORDER_FIELD}」が無いので順は書けない（何も書いていない。順を付けずに打つか、項目を足す）', 2)
     _require_assignable(login)
+    order_item_id = rest_item_id(project_number, number) if order is not None else None  # 置き換える前に、書き先が引けることを確かめる
+    previous = list(item.get('assignees') or [])
     written = (rest('POST', f'repos/{REPO}/issues/{number}/assignees', {'assignees': [login]}) if add
                else rest('PATCH', f'repos/{REPO}/issues/{number}', {'assignees': [login]}))
     if login.casefold() not in {a.get('login', '').casefold() for a in (written.get('assignees') or []) if isinstance(a, dict)}:
         die(f'GitHub が {login} を #{number} の Assignees に入れなかった（このリポの書き込みの権限を確かめる）', 2)
+    removed = [] if add else _removed_assignees(previous, login)
     if order is not None:
-        write_project_item_fields_rest(project_number, rest_item_id(project_number, number), [{'id': order_id, 'value': order}])
+        try:
+            write_project_item_fields_rest(project_number, order_item_id, [{'id': order_id, 'value': order}])
+        except GhError as exc:
+            print(f'#{number} の Assignees は {login} に置き換え済み（前の担当: {"・".join(previous) or "なし"}）。着手順は書けなかった: {exc}')
+            _print_removed_note(number, removed)
+            _write_overlay(number, assignees=[login])
+            raise GhError(f'#{number}: 着手順を書けなかった（Assignees は置き換え済み）', 1) from exc
     expected = login.casefold()
 
     def landed(it: dict) -> bool:
@@ -6900,13 +6967,30 @@ def cmd_assign(argv: list[str]) -> int:
         _note_unconfirmed(number)
         now = {'assignees': [a['login'] for a in (written.get('assignees') or []) if isinstance(a, dict) and a.get('login')],
                'fields': {ORDER_FIELD: order} if order is not None else {}}
+        overlay = {'assignees': list(now['assignees'])}
+        if order is not None:
+            overlay['order'] = float(order)
+    else:
+        overlay = _item_overlay(now)
     print(_assign_result_line(number, now))
-    overlay = {'assignees': list(now['assignees'])}
-    if (now.get('fields') or {}).get(ORDER_FIELD) is not None:
-        overlay['order'] = float(now['fields'][ORDER_FIELD])
+    _print_removed_note(number, removed)
     _write_overlay(number, **overlay)
     print_load_after()
     return 0
+
+
+def _removed_assignees(previous: list[str], login: str) -> list[str]:
+    """置き換えで外れる人のうち、自分でも login でもない人。動かしている GitHub ユーザーが分からなければ、login 以外の全員。"""
+    try:
+        me = viewer_login().casefold()
+    except Exception:  # noqa: BLE001 - 分からなくても assign の結果は変えない
+        me = ''
+    return [x for x in previous if x.casefold() not in (login.casefold(), me)]
+
+
+def _print_removed_note(number: int, removed: list[str]) -> None:
+    for name in removed:
+        print(f'{name} を #{number} の Assignees から外した。戻すなら gh issue edit {number} --add-assignee {name}')
 
 
 def _assign_result_line(number: int, item: dict) -> str:
@@ -7450,7 +7534,7 @@ def main(argv: list[str]) -> int:
         '           today | after-merge <PR番号>\n'
         '           load [--summary | --detail] [--json] [--changed] [--cached | --refresh] [--if-coordinator] | is-coordinator [--role]\n'
         '           load-repair\n'
-        '           assign <issue> <担当> [順] | assign <issue> --clear\n'
+        '           assign <issue> <GitHub の名前> [順] [--add]\n'
         '           board [--text [--wave N|--feature N|--task N] | [--summary] [--publish <issue>]]'
         ' [--out <path>] [--refresh | --from <json>]\n'
         '           setup [--title <名前>] [--from-template <owner>/<番号>] [--apply] [--json]\n'
@@ -7538,8 +7622,8 @@ def main(argv: list[str]) -> int:
         number = _parse_issue_number(tail[0])
         rc = cmd_start(number, approved, reread, take)
         if rc == 0:
+            ensure_assignee(number)  # 先に Assignees を入れてから読み直し、入れた担当も重ねに入れる
             _record_overlay(number, IN_PROGRESS_STATUS)
-            ensure_assignee(number)
             print_load_after()
         return rc
     if sub == 'review':
