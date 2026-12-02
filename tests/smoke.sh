@@ -2191,6 +2191,14 @@ EOF5
   tout="$(PATH="$gwbin:/usr/bin:/bin" HOME="$gwhome" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$trepo" \
           bash "$HOOKS/session-start.sh" 2>&1 </dev/null)"
   printf '%s' "$tout" | grep -qF 'tasks: 未設定（/tkm-harness:config tasks ledger か github-project を選ぶ）' || bad5="$bad5 [設定なし] 「tasks: 未設定」が出ない: $tout"
+  # P1-5: 未設定のとき 1 行目に「台帳の形では…」の断りを出さない（同じ行の tasks: 未設定と食い違う）。pr: design-and-feature はそのまま feature として読む
+  printf '{"env":{"TKM_HARNESS_PR":"design-and-feature"}}\n' > "$trepo/.claude/settings.json"
+  tout="$(PATH="$gwbin:/usr/bin:/bin" HOME="$gwhome" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$trepo" \
+          bash "$HOOKS/session-start.sh" 2>&1 </dev/null)"
+  printf '%s' "$tout" | grep -F '進め方' | head -1 | grep -qF 'tasks: 未設定' || bad5="$bad5 [P1-5] 未設定の 1 行目に tasks: 未設定が無い: $tout"
+  printf '%s' "$tout" | grep -F '進め方' | head -1 | grep -qF '台帳の形' && bad5="$bad5 [P1-5] 未設定なのに 1 行目に「台帳の形では…」が出た: $tout"
+  printf '%s' "$tout" | grep -F '進め方' | head -1 | grep -qF 'pr: feature（tasks が未設定のあいだは 2 本の形を使わない）' || bad5="$bad5 [P1-5] 未設定の pr の断りが出ない: $tout"
+  rm -f "$trepo/.claude/settings.json"
   # ledger を書けば今までどおり台帳の形（R8.3）
   printf '{"env":{"TKM_HARNESS_TASKS":"ledger"}}\n' > "$trepo/.claude/settings.json"
   tout="$(PATH="$gwbin:/usr/bin:/bin" HOME="$gwhome" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$trepo" \
@@ -2352,6 +2360,47 @@ EOF6
     (cd "$mw/l" && env HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$mblk") >/dev/null 2>&1
     { [ -e "$mw/l/docs/tasks/list.md" ] && [ -e "$mw/l/docs/tasks/parking-lot.md" ]; } || mbad="$mbad [init 7] ledger のリポに台帳を作らない"
   fi
+  # P1-1・P1-2・P1-10: tasks の書き誤りは黙って ledger に上書きしない・モノレポのパッケージの tasks: を ledger に変えない・書けなかったことを言う
+  local m2b mi mt
+  m2b="$(awk '/^## 手順 2b/ {s=1} s && /^```bash$/ {c=1; next} c && /^```$/ {exit} c' "$ROOT/commands/update.md")"
+  if [ -n "$mblk" ] && [ -n "$m2b" ]; then
+    mt="$mw/t1"; mkdir -p "$mt/.claude"; git -C "$mt" init -q 2>/dev/null
+    printf '{"env":{"TKM_HARNESS_TASKS":"gh"}}\n' > "$mt/.claude/settings.json"
+    mi="$(cd "$mt" && env -u TKM_HARNESS_TASKS HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$m2b" 2>&1)"
+    printf '%s' "$mi" | grep -qF '使えない値' || mbad="$mbad [P1-1 2b] settings の書き誤り (gh) を「使えない値」と言わない: $mi"
+    printf '%s' "$mi" | grep -qF 'tasks: 設定済み' && mbad="$mbad [P1-1 2b] 書き誤りを「設定済み」と言った: $mi"
+    mi="$(cd "$mt" && env -u TKM_HARNESS_TASKS HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$mblk" 2>&1)"
+    [ "$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"].get("TKM_HARNESS_TASKS"))' "$mt/.claude/settings.json" 2>/dev/null)" = gh ] \
+      || mbad="$mbad [P1-1 init 7] settings の書き誤りを ledger に上書きした: $mi"
+    printf '%s' "$mi" | grep -qF '使えない値' || mbad="$mbad [P1-1 init 7] 書き誤りで止まって聞かない: $mi"
+    [ -e "$mt/docs/tasks/list.md" ] && mbad="$mbad [P1-1 init 7] 書き誤りのまま台帳を作った"
+    rm -rf "$mt"; mkdir -p "$mt/.claude"; git -C "$mt" init -q 2>/dev/null
+    printf 'tasks: gh\n' > "$mt/.claude/mode.yml"
+    mi="$(cd "$mt" && env -u TKM_HARNESS_TASKS HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$m2b" 2>&1)"
+    printf '%s' "$mi" | grep -qF '使えない値' || mbad="$mbad [P1-1 2b] mode.yml の書き誤り (gh) を「使えない値」と言わない: $mi"
+    # P1-2: パッケージの mode.yml に tasks: があるモノレポで、トップへ ledger を書かない (init 7・2b の 2.x の控え)
+    rm -rf "$mt"; mkdir -p "$mt/.claude" "$mt/apps/api/.claude"; git -C "$mt" init -q 2>/dev/null
+    git -C "$mt" remote add origin https://github.com/acme/widgets/ 2>/dev/null
+    printf 'tasks: github-project\n' > "$mt/apps/api/.claude/mode.yml"
+    mi="$(cd "$mt" && env -u TKM_HARNESS_TASKS HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$mblk" 2>&1)"
+    [ -e "$mt/.claude/settings.json" ] && mbad="$mbad [P1-2 init 7] パッケージに tasks: があるのにトップへ settings.json を書いた: $(cat "$mt/.claude/settings.json")"
+    [ "$(cd "$mt/apps/api" && env -u TKM_HARNESS_TASKS HOME="$mhome" /bin/bash -c ". \"$ROOT/scripts/tasks-path.sh\"; harness_tasks_form \"\$PWD\"")" = github-project ] \
+      || mbad="$mbad [P1-2 init 7] パッケージの github-project が変わった"
+    printf '%s' "$mi" | grep -qF 'apps/api/.claude/mode.yml' || mbad="$mbad [P1-2 init 7] 配下の tasks: を見つけたと言わない: $mi"
+    mkdir -p "$mhome/.claude/plugins/data/hirai-lite-v2-hirai-lite"
+    printf '{"form": "none"}\n' > "$mhome/.claude/plugins/data/hirai-lite-v2-hirai-lite/tasks-acme-widgets.json"
+    mi="$(cd "$mt" && env -u TKM_HARNESS_TASKS HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$m2b" 2>&1)"
+    [ -e "$mt/.claude/settings.json" ] && mbad="$mbad [P1-2 2b] パッケージに tasks: があるのに 2.x の控えからトップへ書いた: $(cat "$mt/.claude/settings.json")"
+    printf '%s' "$mi" | grep -qF 'apps/api/.claude/mode.yml' || mbad="$mbad [P1-2 2b] 配下の tasks: を見つけたと言わない: $mi"
+    rm -f "$mhome/.claude/plugins/data/hirai-lite-v2-hirai-lite/tasks-acme-widgets.json"
+    # P1-10: settings.json が読めず ledger を書けないとき、黙らずに言い、台帳を作らない
+    rm -rf "$mt"; mkdir -p "$mt/.claude"; git -C "$mt" init -q 2>/dev/null
+    printf '{broken\n' > "$mt/.claude/settings.json"
+    mi="$(cd "$mt" && env -u TKM_HARNESS_TASKS HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$mblk" 2>&1)"
+    printf '%s' "$mi" | grep -qF 'ledger を書けません' || mbad="$mbad [P1-10 init 7] ledger を書けなかったことを言わない: $mi"
+    [ -e "$mt/docs/tasks/list.md" ] && mbad="$mbad [P1-10 init 7] 書けなかったのに台帳を作った"
+    printf '%s' "$mi" | grep -qF '台帳は作りません' || mbad="$mbad [P1-10 init 7] 台帳を作らなかったことを言わない: $mi"
+  else mbad="$mbad [P1-1・2・10] init 7 か update 2b の bash を取り出せない"; fi
   rm -rf "$mw"
   if [ -n "$mbad" ]; then fail 1 "足すプラグインの道具は PATH 無しで見つかり、mode.yml は引用符・順を守って読まれ、移行と init は形に従う" "$mbad"; return; fi
 
