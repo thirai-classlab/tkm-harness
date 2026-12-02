@@ -787,28 +787,91 @@ case_13() {
 mk14() { # mk14 <dir> <プラグインの root>
   mkdir -p "$1/home" "$1/repo/.claude" "$1/fake"; git -C "$1/repo" init -q
   printf '%s\n' '{"env":{"TKM_HARNESS_REPO":"o/r","TKM_HARNESS_PROJECT":"7","TKM_HARNESS_TASKS":"github-project"}}' > "$1/repo/.claude/settings.json"
+  printf '%s' '{"assignees":{"12":[],"13":[]},"order":{}}' > "$1/fake/state.json"
+  : > "$1/fake/log.txt"
+  # 偽の gh: GraphQL（板・PR・1 件の読み直し）と REST（Assignees・Project の項目と欄）。書き込みは fake/log.txt に 1 行ずつ残し、state.json に反映する。
+  # fake/no-order があれば Project に「着手順」の欄が無い
   cat > "$1/fake/gh" <<'FAKEGH'
 #!/usr/bin/env python3
-import json, re, sys
-q = " ".join(sys.argv[1:])
+import json, os, re, sys
+here = os.path.dirname(os.path.abspath(__file__))
+argv = sys.argv[1:]
+q = " ".join(argv)
+state = json.load(open(os.path.join(here, "state.json")))
+def save():
+    json.dump(state, open(os.path.join(here, "state.json"), "w"))
+def log(line):
+    open(os.path.join(here, "log.txt"), "a").write(line + "\n")
+def values(n):
+    nodes = [{"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "進行中", "field": {"name": "Status"}},
+             {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "task", "field": {"name": "種別"}}]
+    if state["order"].get(str(n)) is not None:
+        nodes.append({"__typename": "ProjectV2ItemFieldNumberValue", "number": state["order"][str(n)], "field": {"name": "着手順"}})
+    return nodes
+def logins(n):
+    return {"nodes": [{"login": x} for x in state["assignees"].get(str(n), [])]}
 def issue(n, title):
-    return {"id": "I%d" % n, "fieldValues": {"nodes": [
-        {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "進行中", "field": {"name": "Status"}},
-        {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "task", "field": {"name": "種別"}}]},
+    return {"id": "I%d" % n, "fieldValues": {"nodes": values(n)},
         "content": {"__typename": "Issue", "number": n, "title": title, "state": "OPEN",
                     "url": "https://github.com/o/r/issues/%d" % n, "parent": None}}
-if "pullRequests(states: OPEN" in q:
+def out(obj):
+    print(json.dumps(obj))
+if "--paginate" in argv and "/fields" in q:
+    fields = [{"id": 9001, "name": "Status", "options": [{"id": "S1", "name": {"raw": "進行中"}}]},
+              {"id": 9002, "name": "種別", "options": [{"id": "K1", "name": {"raw": "task"}}]}]
+    if not os.path.exists(os.path.join(here, "no-order")):
+        fields.append({"id": 9003, "name": "着手順"})
+    out(fields)
+elif argv[:2] == ["api", "-X"]:
+    method, path = argv[2], argv[3]
+    body = json.loads(sys.stdin.read()) if "--input" in argv else None
+    m = re.fullmatch(r"repos/o/r/issues/(\d+)(/assignees)?", path)
+    if method == "GET" and path == "user":
+        out({"login": "me"})
+    elif method == "GET" and path.startswith("repos/o/r/assignees/"):
+        if path.endswith("example-nobody"):
+            sys.exit("HTTP 404: Not Found")
+    elif method in ("PATCH", "POST") and m:
+        n = m.group(1)
+        log("%s %s %s" % (method, path, json.dumps(body, ensure_ascii=False)))
+        if method == "PATCH":
+            state["assignees"][n] = list(body["assignees"])
+        else:
+            state["assignees"][n] = state["assignees"].get(n, []) + [x for x in body["assignees"] if x not in state["assignees"].get(n, [])]
+        save()
+        out({"assignees": [{"login": x} for x in state["assignees"][n]]})
+    elif method == "GET" and "/projectsV2/7/items?q=" in path:
+        n = int(re.search(r"%23(\d+)", path).group(1))
+        out([{"id": 1000 + n, "content": {"number": n, "repository_url": "https://api.github.com/repos/o/r"}}])
+    elif method == "PATCH" and "/projectsV2/7/items/" in path:
+        log("PATCH %s %s" % (path, json.dumps(body)))
+        n = int(path.rsplit("/", 1)[1]) - 1000
+        for f in body["fields"]:
+            if f["id"] == 9003:
+                state["order"][str(n)] = float(f["value"])
+        save()
+        out({"id": 1000 + n})
+    else:
+        sys.exit("unhandled fake gh REST: " + q[:200])
+elif "repositoryOwner" in q:
+    out({"data": {"repositoryOwner": {"__typename": "Organization"}}})
+elif "issue(number:$number)" in q:
+    n = int(next(a for a in argv if a.startswith("number=")).split("=")[1])
+    out({"data": {"repository": {"issue": {"title": "task %d" % n, "body": "", "state": "OPEN", "parent": None,
+        "assignees": logins(n), "blockedBy": {"totalCount": 0, "nodes": []},
+        "projectItems": {"nodes": [{"id": "I%d" % n, "project": {"number": 7}, "fieldValues": {"nodes": values(n)}}]}}}}})
+elif "pullRequests(states: OPEN" in q:
     repo = {"open": {"totalCount": 0, "nodes": []}, "merged": {"nodes": []}}
     for i, n in re.findall(r"a(\d+): issue\(number: (\d+)\)", q):
-        repo["a" + i] = {"number": int(n), "assignees": {"nodes": []}}
-    print(json.dumps({"data": {"viewer": {"login": "me"}, "repository": repo}}))
+        repo["a" + i] = {"number": int(n), "assignees": logins(n)}
+    out({"data": {"viewer": {"login": "me"}, "repository": repo}})
 elif "items(first:" in q:
-    print(json.dumps({"data": {"repository": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None},
-                                                                  "nodes": [issue(12, "甲の作業"), issue(13, "乙の作業")]}}}}}))
+    out({"data": {"repository": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                                         "nodes": [issue(12, "甲の作業"), issue(13, "乙の作業")]}}}}})
 elif re.search(r"\bi0:", q):
     nums = re.findall(r"issue\(number:\s*(\d+)\)", q)
-    print(json.dumps({"data": {"i%d" % k: {"issue": {"number": int(n), "body": "", "blockedBy": {"totalCount": 0, "nodes": []},
-          "closedByPullRequestsReferences": {"nodes": []}, "assignees": {"nodes": []}}} for k, n in enumerate(nums)}}))
+    out({"data": {"i%d" % k: {"issue": {"number": int(n), "body": "", "blockedBy": {"totalCount": 0, "nodes": []},
+          "closedByPullRequestsReferences": {"nodes": []}, "assignees": logins(n)}} for k, n in enumerate(nums)}})
 else:
     sys.exit("unhandled fake gh: " + q[:200])
 FAKEGH
@@ -831,15 +894,24 @@ for v in (d["systemMessage"], d["hookSpecificOutput"]["additionalContext"]):
 ' "$1" 2>/dev/null
 }
 check14() { # check14 <プラグイン> → 壊れている所を文字で返す
-  local plug="$1" s bad="" before
+  local plug="$1" s bad="" before rc
   s="$(mk)"; mk14 "$s" "$plug"
   task14 "$s" "$plug" load >"$s/load.out" 2>&1 || { printf '足場の load が失敗: %s' "$(cat "$s/load.out")"; return; }
-  mkdir -p "$s/repo/.git/hirai-task"
-  printf '%s' '{"assign":{"12":{"owner":"sess-a","order":1},"13":{"owner":"sess-b","order":2}}}' > "$s/repo/.git/hirai-task/load-assign.json"
-  task14 "$s" "$plug" assign 12 --clear >"$s/assign.out" 2>&1 && grep -q '全体 ' "$s/assign.out" || bad="$bad assign が表を出さない($(cat "$s/assign.out"));"
-  hook14 "$s" "$plug" "hirai-task assign 12 --clear"; has14 table || bad="$bad assign のあとの hook に表が無い(out=$out);"
+  # assign: Assignees の置き換えと「着手順」の書き込みを 1 回ずつ送り、書いた直後に読み直した値と表を出す（手元の控えは使わない）
+  task14 "$s" "$plug" assign 12 example-dev 3 >"$s/assign.out" 2>&1 && grep -q '全体 ' "$s/assign.out" || bad="$bad assign が表を出さない($(cat "$s/assign.out"));"
+  [ "$(grep -c '^PATCH repos/o/r/issues/12 {"assignees": \["example-dev"\]}$' "$s/fake/log.txt")" = 1 ] || bad="$bad Assignees の置き換えが 1 回でない($(cat "$s/fake/log.txt"));"
+  [ "$(grep -c '^PATCH orgs/o/projectsV2/7/items/1012 ' "$s/fake/log.txt")" = 1 ] || bad="$bad 着手順の書き込みが 1 回でない($(cat "$s/fake/log.txt"));"
+  grep -q 'Assignees=example-dev' "$s/assign.out" && grep -q '着手順=3' "$s/assign.out" || bad="$bad 読み直した Assignees と着手順を出さない($(cat "$s/assign.out"));"
+  [ ! -e "$s/repo/.git/hirai-task/load-assign.json" ] || bad="$bad 手元の控えを書いた;"
+  hook14 "$s" "$plug" "hirai-task assign 12 example-dev 3"; has14 table || bad="$bad assign のあとの hook に表が無い(out=$out);"
+  : > "$s/fake/log.txt"; touch "$s/fake/no-order"
+  task14 "$s" "$plug" assign 12 example-dev 3 >"$s/assign2.out" 2>&1; rc=$?
+  { [ "$rc" = 2 ] && ! grep -q '^P' "$s/fake/log.txt"; } || bad="$bad 着手順の無い Project で順を渡したのに exit 2 でない・書いた(rc=$rc log=$(cat "$s/fake/log.txt"));"
+  rm -f "$s/fake/no-order"
+  task14 "$s" "$plug" assign 12 --clear >"$s/assign3.out" 2>&1; rc=$?
+  { [ "$rc" = 2 ] && grep -q 'gh issue edit 12 --remove-assignee' "$s/assign3.out"; } || bad="$bad --clear が exit 2 で案内しない(rc=$rc $(cat "$s/assign3.out"));"
   hook14 "$s" "$plug" "hirai-task start 13"; has14 line || bad="$bad 動いていないとき全体のサマリーが出ない(out=$out);"
-  task14 "$s" "$plug" assign 13 --clear >/dev/null 2>&1; task14 "$s" "$plug" load >/dev/null 2>&1
+  task14 "$s" "$plug" assign 13 example-dev >/dev/null 2>&1; task14 "$s" "$plug" load >/dev/null 2>&1
   hook14 "$s" "$plug" "orca orchestration check --wait > .tmp/c.json" ""
   has14 table && printf '%s' "$out" | grep -q '担当からの知らせ' || bad="$bad 出力に id の無い知らせで表が出ない(out=$out);"
   hook14 "$s" "$plug" "orca orchestration check" "ok"

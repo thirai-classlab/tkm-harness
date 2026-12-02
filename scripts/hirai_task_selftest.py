@@ -296,7 +296,7 @@ def make_board_gh(rows: list[dict], extras: dict[int, dict] | None = None, *, pr
     return fake_run_gh
 
 
-def make_show_gh(*, as_pr: bool, number: int, linked: bool = True, status: str = '完了'):
+def make_show_gh(*, as_pr: bool, number: int, linked: bool = True, status: str = '完了', assignees=()):
     def fake_run_gh(args: list[str]) -> tuple[int, str, str]:
         joined = ' '.join(args)
         if 'projectsV2' in joined:
@@ -328,6 +328,7 @@ def make_show_gh(*, as_pr: bool, number: int, linked: bool = True, status: str =
                     'state': 'OPEN',
                     'url': 'https://example.invalid/issue',
                     'parent': None,
+                    'assignees': {'nodes': [{'login': x} for x in assignees]},
                     'blockedBy': {'totalCount': 0, 'nodes': []},
                     'projectItems': project_items,
                 }
@@ -377,11 +378,13 @@ _SINGLE_SELECT_KEY_TO_FIELD = {'status': 'Status', 'kind': gh_task.KIND_FIELD}
 def _write_item_body(
     *, found: bool = True, title: str = 'task', body: str = '', state: str = 'OPEN',
     parent_number: int | None = None, blockers: list[tuple[int, str]] | None = None,
-    project_number: int = 7, assignees: list[str] | None = None, **field_kwargs,
+    project_number: int = 7, assignees: list[str] | None = None, order: float | None = None, **field_kwargs,
 ) -> dict:
     if not found:
         return {'data': {'repository': {'issue': None}}}
     field_values = []
+    if order is not None:  # 着手順（数値の項目）
+        field_values.append({'__typename': 'ProjectV2ItemFieldNumberValue', 'number': order, 'field': {'name': gh_task.ORDER_FIELD}})
     for key, field_name in _SINGLE_SELECT_KEY_TO_FIELD.items():
         value = field_kwargs.get(key)
         if value:
@@ -1557,6 +1560,60 @@ def _load_checks(t, tmp_dir: str) -> None:
             stages = stage_map(json.loads(out))
             assert stages[777] == (0, '控えに無い（新しい）'), f'新しい issue を完了に数えた: {stages[777]}'
         t('load: 控えに無い（新しい）issue は 0% で、完了に数えない（見本で起きた誤り）', _not_in_snapshot)
+
+        # ── GHP-R1: 担当は GitHub の Assignees だけで決める（手元の控え load-assign.json と Orca の名前は担当に使わない） ──
+        def _owner_is_assignees_only() -> None:
+            rows = _load_rows()
+            next(r for r in rows if r['number'] == 41)['assignees'] = ['other-dev']  # Assignees はほかの人だけ。fresh() は 41 を手元の控えで「甲」にする
+            m = model_of(rows=rows)
+            owners = {t_['number']: p['owner'] for p in m['people'] for t_ in p['tasks']}
+            assert owners.get(41) == 'other-dev', f'手元の控えの名前が担当に出た: {owners}'
+            assert not {'甲', '乙'} & {p['owner'] for p in m['people']}, f'手元の控えを読んだ: {[p["owner"] for p in m["people"]]}'
+        t('GHP-R1.1 load: 担当は Assignees の名前で、手元の控え（load-assign.json）を読まない', _owner_is_assignees_only)
+
+        def _orphan_with_worktree_stays_orphan() -> None:
+            tree_numbers_now.add(47)
+            try:
+                m = model_of()
+            finally:
+                tree_numbers_now.clear()
+            assert 47 in m['stray'], f'作業ツリーの名前に番号がある 進行中 を担当の居ないものから外した: {m["stray"]}'
+        t('GHP-R1.3 load: Assignees が空の 進行中 は、作業ツリーの名前に番号があっても「担当の居ないもの」に出す', _orphan_with_worktree_stays_orphan)
+
+        def _feature_with_assignees_in_table() -> None:
+            rows = _load_rows()
+            feature = next(r for r in rows if r['number'] == 20)
+            feature['status'], feature['assignees'] = '進行中', ['me']
+            m = model_of(rows=rows)
+            owners = {t_['number']: p['owner'] for p in m['people'] for t_ in p['tasks']}
+            assert owners.get(20) == 'me', f'Assignees の入った feature が担当の表に出ない: {owners}'
+            assert 10 not in owners, f'Assignees の無い feature が出た: {owners}'
+        t('GHP-R1.9 load: Assignees の入った feature は、手元の控えに無くても担当の表に出る', _feature_with_assignees_in_table)
+
+        def _tree_name_is_a_note_only() -> None:
+            rows = _load_rows()
+            next(r for r in rows if r['number'] == 41)['assignees'] = ['me']
+            tree_numbers_now.add(41)
+            tree_names_now[41] = 'wt-41'
+            try:
+                m = model_of(rows=rows)
+            finally:
+                tree_numbers_now.clear()
+                tree_names_now.clear()
+            running = [r for r in m['running'] if 41 in r['numbers']]
+            assert len(running) == 1 and running[0]['owner'] == 'me', f'「いま動いている」の担当が Assignees でない: {running}'
+            assert running[0].get('trees') == ['wt-41'], f'作業ツリーの名前が注に入らない: {running}'
+            out = load.render(m)
+            assert 'wt-41' in out and out.count('wt-41') == 1, out
+        t('GHP-R1.10 load: 「いま動いている」の担当は Assignees の名前で、作業ツリーの名前は同じ行の注にだけ出す', _tree_name_is_a_note_only)
+
+        def _clear_is_gone() -> None:
+            fresh()
+            before = open(gh_task.LOAD_ASSIGN, encoding='utf-8').read()
+            rc, out = _run_main(['assign', '40', '--clear'])
+            assert rc == 2 and 'gh issue edit 40 --remove-assignee' in out, (rc, out)
+            assert open(gh_task.LOAD_ASSIGN, encoding='utf-8').read() == before, '--clear が手元の控えを書き換えた'
+        t('GHP-R1.6 assign --clear: exit 2 で「手元の控えは無くなった。外すのは gh issue edit <n> --remove-assignee <login>」と案内し、控えを触らない', _clear_is_gone)
 
         def _deadline_lines() -> None:
             modes_set = {'load_deadline': '2026-12-15', 'load_deadline_label': 'ベータ'}
@@ -3336,6 +3393,147 @@ def _assignee_checks(t, tmp_dir: str) -> None:
         gh_task.run_gh, gh_task.is_coordinator, gh_task.ensure_assignee, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE = saved
 
 
+def _assign_write_checks(t, tmp_dir: str) -> None:
+    """assign（GHP-R1.4〜R1.8）の検査: Assignees と Project の「着手順」へ書き、書いた直後に 1 件読み直して出す。
+    new --assignee・new --from-table の「担当」の列・show の Assignees の行・2 人以上の注（R1.11）もここで見る。"""
+    saved = (gh_task.run_gh, gh_task.is_coordinator, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE)
+    gh_task.is_coordinator = lambda: False
+    gh_task.LOAD_OVERLAY = os.path.join(tempfile.mkdtemp(dir=tmp_dir), 'load-overlay.json')
+    gh_task.PROJECT_NUMBER_OVERRIDE = ''
+    legacy_assign = getattr(gh_task, 'LOAD_ASSIGN', None)  # 直す前の版が実物の置き場（git の共有の下）へ書かないように
+    if legacy_assign is not None:
+        gh_task.LOAD_ASSIGN = os.path.join(tempfile.mkdtemp(dir=tmp_dir), 'load-assign.json')
+    order_field = {'id': 'F_order', 'name': gh_task.ORDER_FIELD, 'options': []}
+
+    def setup(*, with_order_field=True, assignable=('example-dev', 'example-b'), kind='task', state='OPEN'):
+        spec = dict(title='task', status='着手可', kind=kind, state=state, assignees=['example-old'], parent_number=20, order=None)
+        specs = {40: spec}
+        writes: list[tuple] = []
+        field_defs = _fake_field_defs() + ([order_field] if with_order_field else [])
+        order_rest_id = 9000 + len(field_defs) - 1
+
+        def handler(method, path, body):
+            if method == 'GET' and path.startswith(f'repos/{gh_task.REPO}/assignees/'):
+                return {} if path.rsplit('/', 1)[1] in assignable else None
+            if method == 'PATCH' and path == f'repos/{gh_task.REPO}/issues/40':
+                writes.append((method, path, body))
+                spec['assignees'] = list(body['assignees'])
+                return {'assignees': [{'login': x} for x in spec['assignees'] if x in assignable]}
+            if method == 'POST' and path == f'repos/{gh_task.REPO}/issues/40/assignees':
+                writes.append((method, path, body))
+                spec['assignees'] = spec['assignees'] + [x for x in body['assignees'] if x not in spec['assignees']]
+                return {'assignees': [{'login': x} for x in spec['assignees']]}
+            return None
+
+        inner = make_write_gh(specs, field_defs=field_defs, rest_handler=handler)
+
+        def fake(args, input_text=None):
+            if args[:3] == ['api', '-X', 'PATCH'] and '/items/' in args[3]:
+                writes.append(('PATCH', args[3], json.loads(input_text)))
+                for f in json.loads(input_text)['fields']:
+                    if with_order_field and f['id'] == order_rest_id:
+                        spec['order'] = float(f['value'])
+            return inner(args, input_text)
+        gh_task.run_gh = fake
+        return spec, writes
+
+    def issue_writes(writes):
+        return [w for w in writes if w[1].startswith(f'repos/{gh_task.REPO}/issues/')]
+
+    def order_writes(writes):
+        return [w for w in writes if '/items/' in w[1]]
+
+    try:
+        def _assign_replaces_and_writes_order() -> None:
+            spec, writes = setup()
+            rc, out = _run_main(['assign', '40', 'example-dev', '3'])
+            assert rc == 0, out
+            assert [w[2] for w in issue_writes(writes)] == [{'assignees': ['example-dev']}], f'Assignees の置き換えが 1 回でない: {writes}'
+            assert [w[1] for w in issue_writes(writes)] == [f'repos/{gh_task.REPO}/issues/40'] and writes[0][0] == 'PATCH', writes
+            assert len(order_writes(writes)) == 1 and order_writes(writes)[0][2]['fields'][0]['value'] == 3, f'着手順の書き込みが 1 回でない: {writes}'
+            assert 'Assignees=example-dev' in out and '着手順=3' in out and 'example-old' not in out, f'読み直した値を出していない: {out}'
+            _, writes = setup()
+            rc, out = _run_main(['assign', '40', 'example-dev'])
+            assert rc == 0 and len(issue_writes(writes)) == 1 and not order_writes(writes), (rc, writes)
+        t('GHP-R1.4 assign: Assignees を login だけに置き換え、順があれば「着手順」へ 1 回ずつ書き、書いた直後に読み直した Assignees と着手順を出す', _assign_replaces_and_writes_order)
+
+        def _assign_add() -> None:
+            spec, writes = setup()
+            rc, out = _run_main(['assign', '40', 'example-dev', '--add'])
+            assert rc == 0, out
+            assert [(w[0], w[1].rsplit('/', 1)[1]) for w in issue_writes(writes)] == [('POST', 'assignees')], writes
+            assert 'example-old' in out and 'example-dev' in out, f'足したあとの Assignees を出していない: {out}'
+        t('GHP-R1.4 assign --add: 今の Assignees に足す（置き換えない）', _assign_add)
+
+        def _assign_refuses_without_writing() -> None:
+            for label, kw, argv in (
+                    ('着手順の項目が無い Project', dict(with_order_field=False), ['example-dev', '3']),
+                    ('当てられない login', {}, ['example-nobody']),
+                    ('wave', dict(kind='wave'), ['example-dev']),
+                    ('閉じた task', dict(state='CLOSED'), ['example-dev'])):
+                _, writes = setup(**kw)
+                rc, out = _run_main(['assign', '40'] + argv)
+                assert rc == 2 and not writes, f'{label}: exit {rc}・書き込み {writes}・{out}'
+            for bad in ('甲', '-x', 'a' * 40, 'a--b', 'a-', 'a b'):
+                _, writes = setup()
+                rc, out = _run_main(['assign', '40', bad])
+                assert rc == 2 and not writes, f'{bad!r}: exit {rc}・書き込み {writes}'
+            _, writes = setup()
+            assert _run_main(['assign', '40'])[0] == 2 and _run_main(['assign', '40', 'example-dev', 'x'])[0] == 2 and not writes
+        t('GHP-R1.5 assign: GitHub の名前の形でない・当てられない・着手順の項目が無いのに順を渡した（wave・閉じた task も）は、何も書かずに exit 2', _assign_refuses_without_writing)
+
+        def _new_assignee_args() -> None:
+            opts = gh_task._parse_new_args(['題', '--parent', '20', '--assignee', 'example-dev', '--assignee', 'example-b'])
+            assert opts['assignees'] == ['example-dev', 'example-b'], opts
+            for bad in (['題', '--assignee'], ['題', '--assignee', '甲']):
+                try:
+                    gh_task._parse_new_args(bad)
+                except gh_task.GhError as exc:
+                    assert exc.code == 2, exc.code
+                    continue
+                raise AssertionError(f'通ってはいけない引数が通った: {bad}')
+            sent = []
+            gh_task.run_gh = lambda args, input_text=None: (sent.append(json.loads(input_text)), (0, '{"number": 5, "id": 55}', ''))[1]
+            gh_task.create_issue('題', '本文', assignees=['example-dev'])
+            assert sent[0]['assignees'] == ['example-dev'], sent
+            sent.clear()
+            gh_task.create_issue('題', '本文')
+            assert 'assignees' not in sent[0], f'担当の無い起票が assignees を送った: {sent}'
+        t('GHP-R1.7 new --assignee: くり返せて、GitHub の名前の形だけ受け、起票の本文の assignees に入れる（無ければ送らない）', _new_assignee_args)
+
+        def _from_table_assignee_column() -> None:
+            rows = [{'id': 'X-1', 'kind': 'task', '題名': 'a', '親': '#20', '担当': 'example-dev・example-b'},
+                    {'id': 'X-2', 'kind': 'task', '題名': 'b', '親': '#20', '担当': '—'},
+                    {'id': 'X-3', 'kind': 'task', '題名': 'c', '親': '#20'},
+                    {'id': 'X-4', 'kind': 'task', '題名': 'd', '親': '#20', '担当': '甲'}]
+            fileable, skipped = gh_task.plan_table_rows(rows, {})
+            assert {r['id']: r['assignees'] for r in fileable} == {'X-1': ['example-dev', 'example-b'], 'X-2': [], 'X-3': []}, fileable
+            assert [i for i, _ in skipped] == ['X-4'] and '担当' in skipped[0][1], skipped
+        t('GHP-R1.7 new --from-table: 「担当」の列の login を issue の担当にし、列が無い・空の行は空のまま・名前の形でない行は起票しない', _from_table_assignee_column)
+
+        def _show_prints_assignees() -> None:
+            gh_task.run_gh = make_show_gh(as_pr=False, number=1, linked=True, status='着手可', assignees=['example-dev', 'example-b'])
+            rc, out = _run_main(['show', '1'])
+            assert rc == 0 and re.search(r'^  Assignees\s+example-dev・example-b$', out, re.M), out
+            gh_task.run_gh = make_show_gh(as_pr=False, number=1, linked=True, status='着手可')
+            rc, out = _run_main(['show', '1'])
+            assert rc == 0 and re.search(r'^  Assignees\s+（なし）$', out, re.M), out
+        t('GHP-R1.8 show: Assignees の行を出す（居なければ「（なし）」）', _show_prints_assignees)
+
+        def _two_assignees_note() -> None:
+            rows = [r for r in _load_rows() if r['kind'] in ('wave', 'feature')] + [
+                dict(_load_rows()[6], number=40, id='I_40', status='着手可', owner='', order=None, parent_number=20, assignees=['me', 'example-dev'])]
+            inner = _load_gh([], rows=rows)
+            gh_task.run_gh = lambda a, i=None: (0, json.dumps({'login': 'me'}), '') if a[:4] == ['api', '-X', 'GET', 'user'] else inner(a, i)
+            rc, out = _run_main(['ready'])
+            assert rc == 0 and '#40 は 2 人（me・example-dev）が担当' in out and 'gh issue edit 40 --remove-assignee' in out, out
+        t('GHP-R1.11 ready: 2 人以上が担当で自分が入っている task は候補に残し、「#n は 2 人（a・b）が担当」と外すコマンドを 1 行出す', _two_assignees_note)
+    finally:
+        gh_task.run_gh, gh_task.is_coordinator, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE = saved
+        if legacy_assign is not None:
+            gh_task.LOAD_ASSIGN = legacy_assign
+
+
 def _card_field_defs(*, with_card_fields: bool = True) -> list[dict]:
     defs = _fake_field_defs()
     if with_card_fields:
@@ -3762,6 +3960,20 @@ def _progress_checks(t, tmp_dir: str) -> None:
         assert owners[204] == '別の題', owners                                                # 表示名に番号が無いときだけ割り当ての題
         assert 'e' not in owners and 299 not in owners, '番号の無い作業ツリー・別のリポの作業ツリーを出した'
     t('progress: 担当は作業ツリーの表示名（linkedIssue が先・無ければ頭の番号・それも無ければ割り当ての題）', _owner_columns)
+
+    def _owner_is_assignees() -> None:
+        # GHP-R1.10: 担当は Assignees の名前。作業ツリーの名前は行の注（trees）にだけ出す
+        v = json.loads(json.dumps(view))
+        for i in v['issues']:
+            if i['number'] in (201, 202, 203, 204):
+                i['assignees'] = ['me']
+        state['orca'] = True
+        m = hp.build(load, v, json.loads(json.dumps(prs)), dict(settings), hp.collect('o/r', runner, git, tz))
+        owners = {n: r['owner'] for n, r in rows_of(m).items()}
+        assert all(owners.get(n) == 'me' for n in (201, 202, 203, 204)), f'担当が Assignees の名前でない: {owners}'
+        assert 'a' in rows_of(m)[201]['trees'] and 'b' in rows_of(m)[202]['trees'], f'作業ツリーの名前が注に入らない: {rows_of(m)[201]}'
+        assert owners.get(205) != 'me' and 'a' not in owners.values(), owners
+    t('progress: 担当は Assignees の名前で、作業ツリーの名前は行の注（trees）にだけ入る', _owner_is_assignees)
 
     def _now_column() -> None:
         rows = rows_of(model())
@@ -4895,6 +5107,7 @@ def main() -> int:
             _load_checks(t, tempfile.mkdtemp())
         if only in ('load', 'assignees'):
             _assignee_checks(t, tempfile.mkdtemp())
+            _assign_write_checks(t, tempfile.mkdtemp())
         if only != 'assignees':
             _progress_checks(t, tempfile.mkdtemp())
         print('\n'.join(results))
@@ -12697,6 +12910,7 @@ def main() -> int:
         _card_checks(t, cache_tmp_dir)
         _load_checks(t, cache_tmp_dir)
         _assignee_checks(t, cache_tmp_dir)
+        _assign_write_checks(t, cache_tmp_dir)
         _progress_checks(t, cache_tmp_dir)
         _feature_checks(t, cache_tmp_dir)
         _settings_checks(t, cache_tmp_dir)
