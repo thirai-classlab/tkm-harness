@@ -1439,6 +1439,12 @@ R6HM
 #   state-body        空の本文・見出しの行（# と空白で始まる）を持つ本文は書かずに止める。#2205 で始まる行は止めない
 #   state-tail        末尾の 3 回分（HARNESS_STATE_INDEX_TAIL）だけを古い順で出す・回数を渡せる・索引が無ければ空・dir が無ければ rc 2
 #   state-start       開始時の「前回の続き」は、索引のほうが新しくても latest.md を指す
+#   state-shared      作業ツリー（Orca の担当）から足しても本体の作業ツリーの 1 本に足し、どの作業ツリーの resume も同じ 1 本を読む
+#   state-name        見出しに作業ツリーの名前（branch。無ければ dir の名前）を付ける
+#   state-keep        作業ツリーを消しても、そこから足した回は索引に残る
+#   state-pkg         自分の .claude を持つパッケージの控えは、本体の同じ位置に足す
+#   state-size        上限（HARNESS_STATE_INDEX_MAX_BYTES）を超える本文は書かずに止める
+#   state-parallel    2 つの作業ツリーから同時に足しても、頭書きは 1 つ・1 回分の行は混ざらない
 # 鍵の値はここで組み立てる（本物の形の文字列をリポに置かない。GitHub の push の検査に当たらない）。
 r6_state_checks() {
   local s R S o rc sh v k a36 k16
@@ -1505,6 +1511,65 @@ r6_state_checks() {
   { [ "$(printf '%s\n' "$o" | grep -c '^## ')" = 1 ] && printf '%s' "$o" | grep -qF '回 5 の'; } || echo "FAIL state-tail 回数 1 で末尾の 1 回分にならない: [${o}]"
   /bin/bash -c '. "$0/scripts/state-index.sh"; harness_state_index_tail' "$s" >/dev/null 2>&1; rc=$?
   [ "$rc" -eq 2 ] || echo "FAIL state-tail dir を渡さないのに黙って空を返した rc=${rc}"
+  # 本体の作業ツリーの 1 本（テックリード 2026-12-01）: 作業ツリー（Orca の担当）で save しても、索引は本体の作業ツリーの
+  # 同じ位置（<本体>/.claude/state/index.md）に足し、見出しに作業ツリーの名前を付ける。resume もそこを読む
+  local M W1 W2 W3 I rc2 n
+  M="$s/M"; W1="$s/W1"; W2="$s/W2"; W3="$s/W3"; I="$M/.claude/state/index.md"
+  git init -q "$M" 2>/dev/null; git -C "$M" -c user.email=a@b -c user.name=a commit -q --allow-empty -m i 2>/dev/null
+  for n in 1 2 3; do git -C "$M" worktree add -q "$s/W$n" -b "w$n" >/dev/null 2>&1; done
+  # st_apd <控えの dir> -> 標準入力の本文で harness_state_index_append <dir> を打つ（標準出力は $s/out・標準エラーは $s/err）
+  st_apd() { /bin/bash -c '. "$0/scripts/state-index.sh"; harness_state_index_append "$1"' "$s" "$1" >"$s/out" 2>"$s/err"; }
+  st_tld() { /bin/bash -c '. "$0/scripts/state-index.sh"; harness_state_index_tail "$@"' "$s" "$@" 2>&1; }
+  printf -- '- W1 でしたこと\n成果物: なし\n' | st_apd "$W1/.claude/state"; rc=$?
+  printf -- '- W2 でしたこと\n成果物: なし\n' | st_apd "$W2/.claude/state"; rc2=$?
+  { [ "$rc" -eq 0 ] && [ "$rc2" -eq 0 ] && [ -f "$I" ] && [ "$(grep -c '^## ' "$I")" = 2 ] && [ "$(cat "$s/out")" = "$I" ] \
+    && [ ! -e "$W1/.claude/state/index.md" ] && [ ! -e "$W2/.claude/state/index.md" ]; } \
+    || echo "FAIL state-shared 2 つの作業ツリーから続けて足すと、本体の 1 本に 2 回分にならない rc=${rc}/${rc2} out=$(cat "$s/out") err=$(cat "$s/err") W1=$(ls "$W1/.claude/state" 2>&1)"
+  o="$(grep '^## ' "$I" 2>/dev/null | sed -E 's/^## [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} //' | tr '\n' ' ')"
+  [ "$o" = "w1 w2 " ] || echo "FAIL state-name 見出しに作業ツリーの名前（branch）が古い順に付かない: [${o}]"
+  for o in "$W2/.claude/state" "$M/.claude/state" "$W3/.claude/state"; do
+    v="$(st_tld "$o")"
+    { printf '%s' "$v" | grep -qF 'W1 でしたこと' && printf '%s' "$v" | grep -qF 'W2 でしたこと'; } \
+      || echo "FAIL state-shared ${o#"$s"/} から読む末尾が本体の 1 本でない: [${v}]"
+  done
+  v="$(/bin/bash -c '. "$0/scripts/state-index.sh"; harness_state_index_file "$1"' "$s" "$W3/.claude/state" 2>&1)"
+  [ "$v" = "$I" ] || echo "FAIL state-shared 作業ツリーの控えから引いた索引の path が本体の 1 本でない: [${v}]"
+  # 作業ツリーを消しても索引は残る
+  git -C "$M" worktree remove --force "$W1" >/dev/null 2>&1
+  { [ ! -d "$W1" ] && grep -qF 'W1 でしたこと' "$I" 2>/dev/null; } || echo "FAIL state-keep 作業ツリーを消したら W1 の回が索引から消えた（W1 が残っている: $([ -d "$W1" ] && echo yes || echo no)）"
+  # branch の無い作業ツリー（detached）は dir の名前
+  git -C "$W2" checkout -q --detach 2>/dev/null
+  printf -- '- W2 を detached でしたこと\n成果物: なし\n' | st_apd "$W2/.claude/state"
+  o="$(grep '^## ' "$I" 2>/dev/null | tail -n 1)"
+  case "$o" in *' W2') ;; *) echo "FAIL state-name branch の無い作業ツリーで dir の名前が付かない: [${o}]" ;; esac
+  # 自分の .claude を持つパッケージの控え（W3/pkg/.claude/state）は、本体の同じ位置（M/pkg/.claude/state）
+  mkdir -p "$W3/pkg/.claude/state"
+  printf -- '- pkg でしたこと\n成果物: なし\n' | st_apd "$W3/pkg/.claude/state"; rc=$?
+  { [ "$rc" -eq 0 ] && grep -qF 'pkg でしたこと' "$M/pkg/.claude/state/index.md" 2>/dev/null && ! grep -qF 'pkg でしたこと' "$I"; } \
+    || echo "FAIL state-pkg パッケージの控えが本体の同じ位置に足されない rc=${rc} out=$(cat "$s/out")"
+  # 大きすぎる本文（長い中身は書かずに指す）は書かずに止める。1 回分を 1 回の書き込みに収めるための上限でもある
+  cp "$I" "$s/before.md"
+  { printf -- '- 長い\n'; for n in $(seq 1 120); do printf -- '- 調査の生の結果の行 %s をそのまま貼った\n' "$n"; done; } | st_apd "$W3/.claude/state"; rc=$?
+  { [ "$rc" -eq 2 ] && cmp -s "$I" "$s/before.md" && grep -qF 'バイト' "$s/err"; } || echo "FAIL state-size 上限を超える本文を書いたか、止めた理由を言わない rc=${rc} err=$(cat "$s/err")"
+  # 並行: 2 つの作業ツリーから 6 回分ずつ同時に足しても、頭書きは 1 つ・1 回分の行は混ざらない（索引が無い所から始める）。
+  # 混ざるかは時の運なので 6 巡回す（行ごとに書き出す形〔printf の >>〕は 1 巡で 7 割ほど崩れ、6 巡で取りこぼすのは 0.1% 未満。
+  # 1 回分を 1 回の書き込みにした形は 60 巡で一度も崩れていない）。崩れたらその巡で止める
+  for k in 1 2 3 4 5 6; do
+    rm -f "$I"
+    for n in 1 2 3 4 5 6; do
+      for o in W2 W3; do
+        printf -- '- id-%s-%s 1 行目のしたこと\n- 学び: id-%s-%s 2 行目\n成果物: id-%s-%s 3 行目\n' "$o" "$n" "$o" "$n" "$o" "$n" \
+          | /bin/bash -c '. "$0/scripts/state-index.sh"; harness_state_index_append "$1" >/dev/null' "$s" "$s/$o/.claude/state" 2>/dev/null &
+      done
+    done
+    wait
+    o="$(awk '/^## / { if (n && n != 3) bad = 1; n = 0; id = ""; e++; next }
+              e && NF { n++; if (!match($0, /id-W[0-9]-[0-9]+/)) { bad = 1; next } x = substr($0, RSTART, RLENGTH); if (id == "") id = x; else if (x != id) bad = 1 }
+              END { if (n != 3) bad = 1; print e + 0, bad + 0 }' "$I" 2>/dev/null)"
+    { [ "$o" = "12 0" ] && [ "$(grep -c '^# 作業の索引' "$I" 2>/dev/null)" = 1 ] && [ "$(head -n 1 "$I" 2>/dev/null)" = '# 作業の索引' ]; } && continue
+    echo "FAIL state-parallel ${k} 巡目に、同時に足すと回の数・行の並び・頭書きが崩れた (回の数 崩れ=${o}): $(head -c 600 "$I" 2>/dev/null)"
+    break
+  done
   # 開始時: 索引（save の最後に足すので latest.md より新しい）を「前回の続き」に出さない
   git init -q "$R" 2>/dev/null
   mkdir -p "$S"; printf '# session state — x\n' > "$S/latest.md"; touch -t 202001010000 "$S/latest.md"; touch "$S/index.md"
@@ -1740,7 +1805,7 @@ X
     state)
       cat <<'X'
 state-append|scripts/state-index.sh|s/"## \$(date/"$(date/
-state-append-only|scripts/state-index.sh|s/printf '%s' "\$out" >> "\$f"/printf '%s' "$out" > "$f"/
+state-append-only|scripts/state-index.sh|s/command cat "\$tmp" >> "\$f"/command cat "$tmp" > "$f"/
 state-secret|scripts/state-index.sh|s/if hits="\$(printf/if false \&\& hits="$(printf/
 state-secret|scripts/state-index.sh|s/'(AKIA|ASIA)\[0-9A-Z\]{16}'/'(AKIA)[0-9A-Z]{16}'/
 state-secret-near|scripts/state-index.sh|s/'(^|\[^A-Za-z0-9_-\])sk-/'sk-/
@@ -1753,6 +1818,13 @@ state-body|scripts/state-index.sh|s/'^#{1,6}(\[\[:space:\]\]|\$)'/'^#'/
 state-tail|scripts/state-index.sh|s/i > 0 && i > c - n/i > 0/
 state-tail|scripts/state-index.sh|s/^HARNESS_STATE_INDEX_TAIL=3$/HARNESS_STATE_INDEX_TAIL=4/
 state-start|hooks/session-start.sh|s/ | grep -vx 'index\\.md'//
+state-shared|scripts/state-index.sh|s/main="\${common%\/.git}"/main=""/
+state-keep|scripts/state-index.sh|s/main="\${common%\/.git}"/main=""/
+state-name|scripts/state-index.sh|s/\${name:+ \$name}//
+state-name|scripts/state-index.sh|s/command git symbolic-ref -q --short HEAD/command git rev-parse --abbrev-ref HEAD/
+state-pkg|scripts/state-index.sh|s/\${e#"\$top"}\$suf/\/.claude\/state/
+state-size|scripts/state-index.sh|s/^HARNESS_STATE_INDEX_MAX_BYTES=3000$/HARNESS_STATE_INDEX_MAX_BYTES=999999/
+state-parallel|scripts/state-index.sh|s/^  if ! { printf '%s' "\$out" > "\$tmp" && command cat "\$tmp" >> "\$f"; }; then$/  if ! printf '%s' "$out" >> "$f"; then/
 X
       ;;
   esac
@@ -3895,7 +3967,7 @@ print(" ".join(k for k in ("commands", "agents", "hooks") if k in m))
     prev="$off"
   done
   for key in '. "$P/scripts/state-index.sh"' 'HARNESS_STATE_INDEX_TAIL' '困ったとき' '消える場所を指さない' \
-             '問いの番号' '成果物:' '学び:'; do
+             '問いの番号' '成果物:' '学び:' '本体の作業ツリー' 'harness_state_index_file "$S"'; do
     grep -qF -- "$key" "$sm" || bad="$bad state.md:[${key}]が無い"
   done
   grep -qF '履歴を残す場合' "$sm" && bad="$bad state.md:退避が任意の節（履歴を残す場合）に残っている"

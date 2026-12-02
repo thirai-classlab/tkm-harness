@@ -4,6 +4,15 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.7.1
+テックリードが 2026-12-01 に、索引の置き場を決め直した。4.6.0・4.7.0 では作業ツリー（Orca の担当）で save すると、索引が作業ツリーの `.claude/state/index.md` に置かれ、作業ツリーを消すと経緯ごと消えた（`.claude/state/` は .gitignore に入るので git にも残らない）。**索引は本体の作業ツリーの 1 本に足し、見出しに作業ツリーの名前を付けるようにした**。latest.md と退避の控えは今のまま作業ツリーに置く。
+
+- **置き場**（`scripts/state-index.sh` の `harness_state_index_dir`・`harness_state_index_file`）: 控えの dir が作業ツリーの中なら、本体の作業ツリー（`git rev-parse --git-common-dir` の親）の同じ位置（ふつうは `<本体>/.claude/state/index.md`。自分の `.claude` を持つパッケージは `<本体>/<パッケージ>/.claude/state/index.md`）に足す。本体の中ならそのまま。git でない・共有の git の dir が `.git` でないときは控えの dir のまま。作業ツリーを消しても経緯が残り、どの作業ツリーの resume も同じ 1 本を読む（`harness_state_index_tail "$S"` の呼び方は変えていない）
+- **見出しの名前**: `## YYYY-MM-DD HH:MM <作業ツリーの名前>`。名前は branch（`git symbolic-ref`。コミットの無い branch でも引ける）、branch の無い作業ツリー（detached）は dir の名前、git でなければ付けない
+- **同時に足しても混ざらない**: 1 回分を一時の file に書いてから `cat` の 1 回の `>>` で足す（O_APPEND の 1 回の書き込み）。4.6.0 の形（shell の `printf` で直に `>>`）は行ごとに書き出され、2 つの作業ツリーから 6 回分ずつ同時に足す試しで 7 割ほど行が混ざった（直した形は 60 巡で 0 回）。1 回分の本文に上限 3,000 バイト（`HARNESS_STATE_INDEX_MAX_BYTES`。長い中身は書かずに指す決まりも守る）を置き、1 回の書き込みに収める。頭書きは一時の file を `ln` で置くので、同時に作っても 1 つ・1 回分より前に入る
+- **手順書**: `commands/state.md` の save の手順 7・resume・「困ったときは索引を引く」を、本体の作業ツリーの 1 本（path は `harness_state_index_file "$S"`）に合わせた（169 行のまま）。README も同じ
+- **試験**: `tests/smoke.sh` case 10 の `r6_state_checks` に、2 つの作業ツリーから続けて足すと本体の 1 本に名前つきで入り、どの作業ツリーからも同じ 1 本を読む・作業ツリーを消しても残る・branch の無い作業ツリーは dir の名前・パッケージは本体の同じ位置・上限を超える本文で止まる・同時に 12 回分を足しても混ざらない（6 巡）を足した。壊した複製は 14 → 21 通り。同時に足す壊し方（printf の `>>` に戻す）は確率で崩れるので 6 巡で見る（15 回とも捕まえた）
+
 ## 4.7.0
 導入先のテックリード（TL）が 2026-12-01・2026-12-02 に決めた。PR は feature ごとに 1 本にし、1 本か 2 本かは設定で選ぶ。承認は **PR の Approve** で受け、merge は TL がする別の行為にする。AI は承認・Draft を外す・取り込む・検査を緩める・戻せない操作・秘密の値を出す、をしない。設計メモ: [docs/draft/tkm-harness-pr-form.md](docs/draft/tkm-harness-pr-form.md)（TKP-R1〜R4）。
 
