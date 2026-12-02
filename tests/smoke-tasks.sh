@@ -369,13 +369,13 @@ FAKETASK
     { [ "$rc" = 0 ] && ctx > "$s/ctx" 2>/dev/null; } || { bad="$bad [$src] additionalContext の JSON でない(rc=$rc out=$out);"; continue; }
     { grep -q 'TABLE-ROW' "$s/ctx" && grep -q '（控え: 3 分前）' "$s/ctx" && grep -q 'hirai-task load --detail' "$s/ctx"; } || bad="$bad [$src] 表と控えの古さが入っていない;"
     [ "$(head -n "$(printf '%s\n' "$plain" | wc -l | tr -d ' ')" "$s/ctx")" = "$plain" ] || bad="$bad [$src] 開始時の今の行が変わった;"
-    grep -qx 'load --cached --summary' "$s/log" || bad="$bad [$src] load --cached --summary を呼んでいない($(tr '\n' '|' < "$s/log"));"
+    grep -qx 'load --cached --summary --refetch' "$s/log" || bad="$bad [$src] load --cached --summary --refetch を呼んでいない($(tr '\n' '|' < "$s/log"));"
     { ! grep -q 'GH\|load --refresh\|^load$' "$s/log"; } || bad="$bad [$src] GitHub を叩く呼び方をした;"
   done
   run8 "$s/gp" startup FAKE_LOAD_RC=3
   { ctx > "$s/ctx" 2>/dev/null && grep -q '進みの表の控えがありません（`hirai-task load` で作る）' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx"; } || bad="$bad 控えが無いときの 1 行が出ない(out=$out);"
   run8 "$s/gp" startup FAKE_ROLE_RC=3
-  { ctx > "$s/ctx" 2>/dev/null && grep -q '判定できなかった' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx" && ! grep -qx 'load --cached --summary' "$s/log"; } || bad="$bad 判定できないとき 1 行で断らず表を入れた(out=$out);"
+  { ctx > "$s/ctx" 2>/dev/null && grep -q '判定できなかった' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx" && ! grep -qx 'load --cached --summary --refetch' "$s/log"; } || bad="$bad 判定できないとき 1 行で断らず表を入れた(out=$out);"
   t8="$(date +%s)"
   run8 "$s/gp" startup FAKE_SLEEP=6 HARNESS_LOAD_LIMIT_SEC=1
   e8=$(( $(date +%s) - t8 ))
@@ -404,7 +404,7 @@ case_8() {
   d="$(mk)"
   sed 's#\[ "$(harness_setting load_on_start "$lroot" 2>/dev/null || true)" != "off" \] || return 0#true#' "$hook" > "$d/no-off.sh"
   sed 's#is-coordinator >/dev/null || rc=\$?#is-coordinator >/dev/null || rc=0#' "$hook" > "$d/no-role.sh"
-  sed 's#"\$task" load --cached --summary)#"$task" load --summary)#' "$hook" > "$d/no-cached.sh"
+  sed 's#"\$task" load --cached --summary --refetch)#"$task" load --summary)#' "$hook" > "$d/no-cached.sh"
   for m in no-off no-role no-cached; do
     cmp -s "$hook" "$d/$m.sh" && { fail 8 "壊した写し $m を作れた" "sed が当たらず元と同じ"; return; }
     [ -n "$(check8 "$d/$m.sh")" ] || { fail 8 "壊した写し $m で検査が FAIL する" "壊したのに通った"; return; }
@@ -866,6 +866,7 @@ elif "pullRequests(states: OPEN" in q:
         repo["a" + i] = {"number": int(n), "assignees": logins(n)}
     out({"data": {"viewer": {"login": "me"}, "repository": repo}})
 elif "items(first:" in q:
+    log("ITEMS")
     out({"data": {"repository": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None},
                                                          "nodes": [issue(12, "甲の作業"), issue(13, "乙の作業")]}}}}})
 elif re.search(r"\bi0:", q):
@@ -918,6 +919,18 @@ check14() { # check14 <プラグイン> → 壊れている所を文字で返す
   printf '%s' "$out" | grep -q 'load --changed' && ! printf '%s' "$out" | grep -q systemMessage || bad="$bad 動いていない知らせで案内の 1 行でない(out=$out);"
   hook14 "$s" "$plug" "orca orchestration check --json" '{"messages": []}'; [ -z "$out" ] || bad="$bad 知らせ 0 件で出た(out=$out);"
   hook14 "$s" "$plug" "grep -n \"orca orchestration check\" README.md" "x"; [ -z "$out" ] || bad="$bad 引用の中の check で出た;"
+  # 会話の始まり: 板の控えが 70 分前なら、2 本同時に開いても背景の取り直しは 1 回で、古さの行に「背景で取り直しています」が出る
+  task14 "$s" "$plug" load >/dev/null 2>&1
+  python3 -I -c 'import json,sys
+for f in sys.argv[1:]:
+    d = json.load(open(f)); d["fetched_epoch"] -= 70 * 60; json.dump(d, open(f, "w"))' "$s/repo/.git/hirai-task/gh-board-cache.json" "$s/repo/.git/hirai-task/gh-load-prs.json"
+  : > "$s/fake/log.txt"
+  for i in 1 2; do
+    ( printf '{"hook_event_name":"SessionStart","source":"startup"}' | ( cd "$s/repo" && env -i PATH="$s/fake:$BASE_PATH" HOME="$s/home" HARNESS_UPDATE_CHECK=off CLAUDE_PLUGIN_ROOT="$plug" CLAUDE_PROJECT_DIR="$s/repo" bash "$plug/hooks/session-start.sh" ) > "$s/start$i.out" 2>/dev/null ) &
+  done
+  wait; sleep 4
+  [ "$(grep -c '^ITEMS$' "$s/fake/log.txt")" = 1 ] || bad="$bad 板の控えが古い会話を 2 本同時に開いて、取り直しが 1 回でない($(grep -c '^ITEMS$' "$s/fake/log.txt") 回);"
+  cat "$s/start1.out" "$s/start2.out" | grep -q '背景で取り直しています' || bad="$bad 古さの行に「背景で取り直しています」が出ない;"
   printf '%s' "$bad"
 }
 case_14() {

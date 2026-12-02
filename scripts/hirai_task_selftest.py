@@ -1605,6 +1605,107 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert rc == 2 and 'gh issue edit 40 --remove-assignee' in out and not [c for c in calls if '-X' in c], (rc, out, calls)
         t('GHP-R1.6 assign --clear: exit 2 で「手元の控えは無くなった。外すのは gh issue edit <n> --remove-assignee <login>」と案内し、何も書かない', _clear_is_gone)
 
+        # ── GHP-R7: 古い板の控えは会話の始まりで 1 回だけ取り直し、控えの時刻は取得の始め・置き換えは鍵を取ってから ──
+        def _age_caches(minutes: int) -> None:
+            for path in (gh_task.BOARD_CACHE, gh_task.LOAD_PR_CACHE):
+                with open(path, encoding='utf-8') as f:
+                    data = json.load(f)
+                data['fetched_epoch'] -= minutes * 60
+                with open(path, 'w', encoding='utf-8') as f:
+                    json.dump(data, f)
+
+        def _stale_refetch_once() -> None:
+            import fcntl
+            fresh()
+            _run_main(['load'])  # 板と PR の控えを作る
+            spawned: list = []
+            real_popen = gh_task.subprocess.Popen
+            gh_task.subprocess.Popen = lambda argv, **kw: spawned.append(list(argv)) or type('P', (), {'pid': 0})()
+            args = ['load', '--cached', '--summary', '--refetch']
+            lock_path = os.path.join(os.path.dirname(gh_task.BOARD_CACHE), 'load-refetch.lock')
+            try:
+                rc, out = _run_main(args)
+                assert rc == 0 and not spawned and '背景で' not in out, f'新しい控えで取り直しを起こした: {spawned} {out[:80]!r}'
+                _age_caches(70)
+                rc, out = _run_main(args)
+                first = out.splitlines()[0]
+                assert len(spawned) == 1 and spawned[0][-2:] == ['load-repair', '--stale'], f'古い控えで取り直しを 1 回起こさない: {spawned}'
+                assert '控えは 70 分前の数です' in first and '背景で取り直しています' in first and out.count('背景で取り直しています') == 1, f'行を増やさず足す: {first!r}'
+                rc, out = _run_main(args)  # 2 本目の会話: 直近の起動から 10 分たっていないので起こさない
+                assert len(spawned) == 1 and '背景で取り直しています' not in out and '70 分前' in out.splitlines()[0], (spawned, out[:80])
+                marker = os.path.join(os.path.dirname(gh_task.BOARD_CACHE), 'load-refetch-stale.json')
+                os.remove(marker)
+                with open(lock_path, 'w') as held:  # ほかの会話が取り直し中（共有の鍵がある）
+                    fcntl.flock(held, fcntl.LOCK_EX)
+                    rc, out = _run_main(args)
+                    assert len(spawned) == 1 and '背景で取り直しています' not in out, f'取り直し中の鍵があるのに起こした: {spawned}'
+                rc, out = _run_main(args)
+                assert len(spawned) == 2 and '背景で取り直しています' in out.splitlines()[0], '鍵が空いて 10 分以上たっていれば起こす'
+            finally:
+                gh_task.subprocess.Popen = real_popen
+        t('GHP-R7.1 load --cached --refetch: 控えが 10 分より古ければ背景の取り直しを 1 回だけ起こし（鍵・10 分の間引き）、古さの行に足す（行は増やさない）', _stale_refetch_once)
+
+        def _child_refetches_only_when_stale() -> None:
+            fresh()
+            _run_main(['load'])
+            calls.clear()
+            rc, out = _run_main(['load-repair', '--stale'])
+            assert rc == 0 and not any('items(first:' in c for c in calls), f'新しい控えを取り直した: {calls}'
+            _age_caches(70)
+            rc, out = _run_main(['load-repair', '--stale'])
+            assert rc == 0 and any('items(first:' in c for c in calls), f'古い控えを取り直さない: {calls}'
+            with open(gh_task.BOARD_CACHE, encoding='utf-8') as f:
+                assert time.time() - json.load(f)['fetched_epoch'] < 120, '取り直した控えの時刻が新しくならない'
+        t('GHP-R7.1 load-repair --stale: 控えが古いときだけ GitHub から取り直す（新しければ何もしない）', _child_refetches_only_when_stale)
+
+        def _fetched_epoch_is_start() -> None:
+            clock = {'now': 1_900_000_000.0}
+            inner = _load_gh(calls)
+
+            def slow(args, input_text=None):
+                clock['now'] += 60  # 1 回の問い合わせに 1 分かかる
+                return inner(args, input_text)
+            real_time, gh_task.run_gh = gh_task.time.time, slow
+            gh_task.time.time = lambda: clock['now']
+            try:
+                snap = gh_task.fetch_board_snapshot()
+            finally:
+                gh_task.time.time = real_time
+            assert snap['fetched_epoch'] == 1_900_000_000.0, f'板の時刻が取得の終わり: {snap["fetched_epoch"] - 1_900_000_000.0}'
+        t('GHP-R7.2 fetch_board_snapshot: 板の時刻（fetched_epoch）は取得の始めの時刻', _fetched_epoch_is_start)
+
+        def _board_cache_replace_takes_lock() -> None:
+            import fcntl
+            import threading
+            fresh()
+            _run_main(['load'])
+            with open(gh_task.BOARD_CACHE, encoding='utf-8') as f:
+                snap = json.load(f)
+            newer = dict(snap, fetched_epoch=snap['fetched_epoch'] + 5)
+            lock_path = gh_task.BOARD_CACHE + '.lock'
+            with open(lock_path, 'w') as held:
+                fcntl.flock(held, fcntl.LOCK_EX)
+                worker = threading.Thread(target=gh_task._write_board_cache, args=(newer,))
+                worker.start()
+                time.sleep(0.4)
+                with open(gh_task.BOARD_CACHE, encoding='utf-8') as f:
+                    assert json.load(f)['fetched_epoch'] == snap['fetched_epoch'], '鍵を取らずに控えを置き換えた'
+            worker.join(5)
+            with open(gh_task.BOARD_CACHE, encoding='utf-8') as f:
+                assert json.load(f)['fetched_epoch'] == newer['fetched_epoch'], '鍵が空いても控えを置き換えない'
+        t('GHP-R7.2 板の控えの file は、鍵を取ってから置き換える', _board_cache_replace_takes_lock)
+
+        def _cached_table_has_fetch_time() -> None:
+            fresh()
+            _run_main(['load'])
+            _age_caches(25)
+            rc, out = _run_main(['load', '--cached'])
+            assert re.fullmatch(r'控えは 25 分前の数です（取得 \d\d:\d\d）。取り直す: hirai-task load', out.splitlines()[0]), out.splitlines()[0]
+            import hirai_board as hb
+            note = hb.source_note({'how': 'cached', 'age_minutes': 3, 'fetched_at': '2026-12-02 19:05:07 +0900'})
+            assert note == '残した JSON を使用（3 分前）・19:05 取得', note
+        t('GHP-R7.5 load --cached・board: 控えを読んで出す所は取得の時刻を添える', _cached_table_has_fetch_time)
+
         def _deadline_lines() -> None:
             modes_set = {'load_deadline': '2026-12-15', 'load_deadline_label': 'ベータ'}
             bodies = ['**期限**: 2026-12-15\n本文', '- 期限: 2026-12-15', '2026-12-15 のベータの日付に触れただけ', '期限は 2026-12-15 より後',
@@ -1992,7 +2093,7 @@ def _load_checks(t, tmp_dir: str) -> None:
                 json.dump(snap, f)
             rc, out = _run_main(['load', '--cached'])
             assert rc == 0 and len(calls) == before, '--cached が gh を叩いた'
-            assert out.splitlines()[0] == '控えは 25 分前の数です。取り直す: hirai-task load' and '（控え:' not in out, f'控えの古さが先頭に出ていない: {out[:120]}'
+            assert re.fullmatch(r'控えは 25 分前の数です（取得 \d\d:\d\d）。取り直す: hirai-task load', out.splitlines()[0]) and '（控え:' not in out, f'控えの古さが先頭に出ていない: {out[:120]}'
         t('load --cached: gh を叩かず控えだけ読む（控えが無ければ何も出さず exit 3。古ければ何分前かを出す）', _cached_no_gh)
 
         def _one_pr_query() -> None:
@@ -3281,6 +3382,8 @@ def _assign_write_checks(t, tmp_dir: str) -> None:
             assert [w[1] for w in issue_writes(writes)] == [f'repos/{gh_task.REPO}/issues/40'] and writes[0][0] == 'PATCH', writes
             assert len(order_writes(writes)) == 1 and order_writes(writes)[0][2]['fields'][0]['value'] == 3, f'着手順の書き込みが 1 回でない: {writes}'
             assert 'Assignees=example-dev' in out and '着手順=3' in out and 'example-old' not in out, f'読み直した値を出していない: {out}'
+            entry = next((e for e in gh_task._overlay_entries() if e['number'] == 40), {})
+            assert entry.get('assignees') == ['example-dev'] and entry.get('order') == 3.0, f'読み直した Assignees と着手順を重ねに入れていない: {entry}'
             _, writes = setup()
             rc, out = _run_main(['assign', '40', 'example-dev'])
             assert rc == 0 and len(issue_writes(writes)) == 1 and not order_writes(writes), (rc, writes)
@@ -3359,6 +3462,64 @@ def _assign_write_checks(t, tmp_dir: str) -> None:
         t('GHP-R1.11 ready: 2 人以上が担当で自分が入っている task は候補に残し、「#n は 2 人（a・b）が担当」と外すコマンドを 1 行出す', _two_assignees_note)
     finally:
         gh_task.run_gh, gh_task.is_coordinator, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE = saved
+
+
+def _overlay_reread_checks(t, tmp_dir: str) -> None:
+    """書いた直後の読み直し（GHP-R7.3・R7.4）: start が Status を書いたあと、その item を GHP から 1 件読み直して重ねに入れる。
+    書いた値が返らなければ 2 秒おきに 3 回まで読み直し、だめなら書いた値を重ねに入れて 1 行出す（exit は変えない）。"""
+    saved = (gh_task.run_gh, gh_task.is_coordinator, gh_task.ensure_assignee, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE, gh_task.sleep_fn)
+    gh_task.is_coordinator, gh_task.ensure_assignee = (lambda: False), (lambda number: False)
+    gh_task.LOAD_OVERLAY = os.path.join(tempfile.mkdtemp(dir=tmp_dir), 'load-overlay.json')
+    gh_task.PROJECT_NUMBER_OVERRIDE = ''
+    sleeps: list = []
+    gh_task.sleep_fn = sleeps.append
+
+    def start_with(reflect_at):
+        """reflect_at 回目の読み直しから、書いた Status が返る（None なら返らない）。戻り: (rc, 読み直しの回数, 標準エラー)。"""
+        sleeps.clear()
+        if os.path.exists(gh_task.LOAD_OVERLAY):
+            os.remove(gh_task.LOAD_OVERLAY)
+        spec = dict(title='task', status='着手可', kind='task', assignees=['me'], parent_number=20)
+        inner = make_write_gh({40: spec}, rest_handler=lambda m, p, b: {'login': 'me'} if (m, p) == ('GET', 'user') else None)
+        state = {'written': False, 'reads': 0}
+
+        def fake(args, input_text=None):
+            if args[:3] == ['api', '-X', 'PATCH'] and '/items/' in args[3]:
+                state['written'] = True
+            elif state['written'] and 'issue(number:$number) {' in ' '.join(args):
+                state['reads'] += 1
+                if reflect_at is not None and state['reads'] >= reflect_at:
+                    spec['status'] = gh_task.IN_PROGRESS_STATUS
+            return inner(args, input_text)
+        gh_task.run_gh = fake
+        err = io.StringIO()
+        with redirect_stderr(err):
+            rc, _ = _run_main(['start', '40'])
+        return rc, state['reads'], err.getvalue()
+
+    def overlay_status():
+        return [(e['number'], e['status']) for e in gh_task._overlay_entries()]
+
+    try:
+        def _reread_reflects_at_once() -> None:
+            rc, reads, err = start_with(1)
+            assert rc == 0 and reads == 1 and not sleeps and overlay_status() == [(40, '進行中')] and err == '', (rc, reads, sleeps, overlay_status(), err)
+        t('GHP-R7.3 start: 書いた直後にその item を 1 件読み直し、読み直した値を重ねに入れる', _reread_reflects_at_once)
+
+        def _reread_waits_for_reflection() -> None:
+            rc, reads, err = start_with(3)
+            assert rc == 0 and reads == 3 and sleeps == [2.0, 2.0] and overlay_status() == [(40, '進行中')] and err == '', (rc, reads, sleeps, err)
+        t('GHP-R7.4 start: 反映が遅れていれば 2 秒おきに読み直し、返った値を重ねに入れる', _reread_waits_for_reflection)
+
+        def _reread_gives_up_with_one_line() -> None:
+            rc, reads, err = start_with(None)
+            assert rc == 0, f'書き込みの exit を変えた: {rc}'
+            assert reads == 4 and sleeps == [2.0, 2.0, 2.0], f'読み直しは最初の 1 回と 2 秒おき 3 回まで: {reads} {sleeps}'
+            assert overlay_status() == [(40, '進行中')], f'書いた値を重ねに入れていない: {overlay_status()}'
+            assert err.count('GitHub の反映を確かめられなかった: #40（次の load で入る）') == 1, err
+        t('GHP-R7.4 start: 3 回読み直しても書く前の値なら、書いた値を重ねに入れ、「GitHub の反映を確かめられなかった: #n（次の load で入る）」を 1 行出す（exit は 0 のまま）', _reread_gives_up_with_one_line)
+    finally:
+        gh_task.run_gh, gh_task.is_coordinator, gh_task.ensure_assignee, gh_task.LOAD_OVERLAY, gh_task.PROJECT_NUMBER_OVERRIDE, gh_task.sleep_fn = saved
 
 
 def _card_field_defs(*, with_card_fields: bool = True) -> list[dict]:
@@ -4925,6 +5086,7 @@ def main() -> int:
         if only in ('load', 'assignees'):
             _assignee_checks(t, tempfile.mkdtemp())
             _assign_write_checks(t, tempfile.mkdtemp())
+            _overlay_reread_checks(t, tempfile.mkdtemp())
         if only != 'assignees':
             _progress_checks(t, tempfile.mkdtemp())
         print('\n'.join(results))
@@ -12728,6 +12890,7 @@ def main() -> int:
         _load_checks(t, cache_tmp_dir)
         _assignee_checks(t, cache_tmp_dir)
         _assign_write_checks(t, cache_tmp_dir)
+        _overlay_reread_checks(t, cache_tmp_dir)
         _progress_checks(t, cache_tmp_dir)
         _feature_checks(t, cache_tmp_dir)
         _settings_checks(t, cache_tmp_dir)
