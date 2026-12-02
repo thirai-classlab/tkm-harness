@@ -3688,6 +3688,13 @@ for path in sys.argv[1:]:
       "unset=${c9a} decoy=${c9b} want=${c9c}"; return
   fi
 
+  # 担当は GitHub の Assignees だけで決める（GHP-R1.6）: 無くなった手元の控え（load-assign.json）や assign --clear を、手順書・規則・README が案内していない
+  local ga_hits
+  ga_hits="$(grep -rn -e 'load-assign' -e 'assign <n> --clear' -e 'assign [0-9][0-9]* --clear' "$ROOT/commands" "$ROOT/skills" "$ROOT/rules" "$ROOT/docs/rules-reference" "$ROOT/README.md" 2>/dev/null | cut -c1-160 | head -3)"
+  if [ -n "$ga_hits" ]; then
+    fail 9 "手順書・規則・README が、無くなった手元の控え（load-assign.json）や assign --clear を案内していない" "$ga_hits"; return
+  fi
+
   pass 9 "マニフェスト 5 件が妥当な JSON / version=${pver} が VERSION と一致 / 更新の URL は配布元の source から組む (github・git・dir・file 無しの 4 通りと上書き 2 通り) / カタログは tkm-harness 1 つ (source ./・owner tkm-harness・依存 repository なし) / 控えの id=${want_id} / 動く部品に旧い名前と持ち主・リポの名前が無い"
 }
 
