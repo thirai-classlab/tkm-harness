@@ -3690,9 +3690,16 @@ for path in sys.argv[1:]:
 
   # 担当は GitHub の Assignees だけで決める（GHP-R1.6）: 無くなった手元の控え（load-assign.json）や assign --clear を、手順書・規則・README が案内していない
   local ga_hits
-  ga_hits="$(grep -rn -e 'load-assign' -e 'assign <n> --clear' -e 'assign [0-9][0-9]* --clear' "$ROOT/commands" "$ROOT/skills" "$ROOT/rules" "$ROOT/docs/rules-reference" "$ROOT/README.md" 2>/dev/null | cut -c1-160 | head -3)"
+  ga_hits="$(grep -rn -e 'load-assign' -e 'assign <[a-z]*> --clear' -e 'assign [0-9][0-9]* --clear' -e 'assign <issue> <担当>' "$ROOT/commands" "$ROOT/skills" "$ROOT/rules" "$ROOT/docs/rules-reference" "$ROOT/README.md" "$ROOT/bin" 2>/dev/null | grep -v '^[^:]*bin/__pycache__' | cut -c1-160 | head -3)"
   if [ -n "$ga_hits" ]; then
     fail 9 "手順書・規則・README が、無くなった手元の控え（load-assign.json）や assign --clear を案内していない" "$ga_hits"; return
+  fi
+
+  # state save は、進行中の issue の候補を取る gh issue list に -R と --limit を付ける（既定の 30 件では、open が多いリポで取りこぼす）
+  local st_hits
+  st_hits="$(grep -n 'gh issue list' "$ROOT/commands/state.md" | grep -v -e '--limit' | cut -c1-160 | head -2)"
+  if [ -n "$st_hits" ] || ! grep -q -e 'gh issue list -R' "$ROOT/commands/state.md"; then
+    fail 9 "commands/state.md の gh issue list に -R と --limit が付いている" "$st_hits"; return
   fi
 
   pass 9 "マニフェスト 5 件が妥当な JSON / version=${pver} が VERSION と一致 / 更新の URL は配布元の source から組む (github・git・dir・file 無しの 4 通りと上書き 2 通り) / カタログは tkm-harness 1 つ (source ./・owner tkm-harness・依存 repository なし) / 控えの id=${want_id} / 動く部品に旧い名前と持ち主・リポの名前が無い"

@@ -2360,7 +2360,7 @@ def _load_checks(t, tmp_dir: str) -> None:
                 'fetch_all_items', 'fetch_bodies', 'align_write_allowed', 'fetch_sub_issue_lists', 'close_parents_plan', 'cmd_unblocked',
                 '_record_overlay', '_require_item', '_reject_wave_feature', '_require_assignable', 'rest', 'fetch_write_item')}
             gh_task.print_load_after = lambda items=None: seen.append(('table', items is not None))
-            gh_task._record_overlay = lambda number, status, state=None: seen.append(('overlay', number, status, state))
+            gh_task._record_overlay = lambda number, status, state=None, budget=None: seen.append(('overlay', number, status, state))
             gh_task.ensure_assignee = lambda number: seen.append(('ensure', number)) or False
             try:
                 gh_task.cmd_done = lambda number, reason: 0
@@ -2372,7 +2372,7 @@ def _load_checks(t, tmp_dir: str) -> None:
                 assert (rc, seen) == (1, []), f'失敗した done のあとに表: {seen}'
                 gh_task.cmd_start = lambda number, approved, reread=False, take=False: 0
                 rc, _ = _run_main(['start', '40'])
-                assert (rc, seen) == (0, [('overlay', 40, '進行中', None), ('ensure', 40), ('table', False)]), seen
+                assert (rc, seen) == (0, [('ensure', 40), ('overlay', 40, '進行中', None), ('table', False)]), seen
                 seen.clear()
                 gh_task.fetch_closing_issue_numbers = lambda n: [45]
                 gh_task.discover_project_number = lambda: 7
@@ -2889,7 +2889,7 @@ def _load_checks(t, tmp_dir: str) -> None:
         def _overlay_writers() -> None:
             seen: list = []
             saved = {n: getattr(gh_task, n) for n in ('cmd_review', 'cmd_reopen', 'cmd_set', '_record_overlay')}
-            gh_task._record_overlay = lambda number, status, state=None: seen.append((number, status, state))
+            gh_task._record_overlay = lambda number, status, state=None, budget=None: seen.append((number, status, state))
             try:
                 for argv, cmd, want in ((['review', '45'], 'cmd_review', (45, 'レビュー中', None)),
                                         (['reopen', '45', '着手可'], 'cmd_reopen', (45, '着手可', 'OPEN')),
@@ -3751,7 +3751,7 @@ def _overlay_reread_checks(t, tmp_dir: str) -> None:
                     gh_task._record_overlay(40, '進行中', budget=budget)  # 書いていないので Status は返らない（反映の遅れ）
                     gh_task._record_overlay(41, '進行中', budget=budget)
                 assert len(lookups) == 1, f'Project の番号を {len(lookups)} 回引いた（全体で 1 回のはず）'
-                assert inner_box.get('reads', 0) <= 2, f'締め切りを越えても読み直し続けた（{inner_box.get("reads")} 回）'
+                assert inner_box.get('reads', 0) <= 3, f'締め切りを越えても（2 件で最大 3 回。なければ 8 回）読み直し続けた（{inner_box.get("reads")} 回）'
                 assert err.getvalue().count('GitHub の反映を確かめられなかった') == 2, err.getvalue()
             finally:
                 gh_task._reread_clock, gh_task.sleep_fn = saved_clock, saved_sleep

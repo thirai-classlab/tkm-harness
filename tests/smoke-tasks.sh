@@ -894,16 +894,23 @@ for v in (d["systemMessage"], d["hookSpecificOutput"]["additionalContext"]):
     assert ("作業中の詳細" in v) == (sys.argv[1] == "table"), v
 ' "$1" 2>/dev/null
 }
-check14() { # check14 <プラグイン> → 壊れている所を文字で返す
+check14() { # check14 <プラグイン> [r7] → 壊れている所を文字で返す（r7 を付けたときだけ、会話の始まりの背景の取り直しも見る）
   local plug="$1" s bad="" before rc
   s="$(mk)"; mk14 "$s" "$plug"
   task14 "$s" "$plug" load >"$s/load.out" 2>&1 || { printf '足場の load が失敗: %s' "$(cat "$s/load.out")"; return; }
+  # 前の版が読んでいた手元の控え（load-assign.json）を植える: 読まれていれば、assign の表に planted-owner-x が出る
+  printf '{"assign": {"12": {"owner": "planted-owner-x", "order": 1}}}' > "$s/repo/.git/hirai-task/load-assign.json"
+  cp "$s/repo/.git/hirai-task/load-assign.json" "$s/planted.json"
   # assign: Assignees の置き換えと「着手順」の書き込みを 1 回ずつ送り、書いた直後に読み直した値と表を出す（手元の控えは使わない）
   task14 "$s" "$plug" assign 12 example-dev 3 >"$s/assign.out" 2>&1 && grep -q '全体 ' "$s/assign.out" || bad="$bad assign が表を出さない($(cat "$s/assign.out"));"
   [ "$(grep -c '^PATCH repos/o/r/issues/12 {"assignees": \["example-dev"\]}$' "$s/fake/log.txt")" = 1 ] || bad="$bad Assignees の置き換えが 1 回でない($(cat "$s/fake/log.txt"));"
   [ "$(grep -c '^PATCH orgs/o/projectsV2/7/items/1012 ' "$s/fake/log.txt")" = 1 ] || bad="$bad 着手順の書き込みが 1 回でない($(cat "$s/fake/log.txt"));"
   grep -q 'Assignees=example-dev' "$s/assign.out" && grep -q '着手順=3' "$s/assign.out" || bad="$bad 読み直した Assignees と着手順を出さない($(cat "$s/assign.out"));"
-  [ ! -e "$s/repo/.git/hirai-task/load-assign.json" ] || bad="$bad 手元の控えを書いた;"
+  cmp -s "$s/planted.json" "$s/repo/.git/hirai-task/load-assign.json" || bad="$bad 手元の控え（load-assign.json）を書き換えた;"
+  grep -q 'planted-owner-x' "$s/assign.out" && bad="$bad 手元の控えの名前が assign の表に出た;"
+  # 書いた直後の読み直した値と重ねが、担当の表に入る（assign のあと、gh を叩かない --cached の表に自分の行が出る）
+  task14 "$s" "$plug" load --cached --json >"$s/cached.out" 2>&1  # --json は前回の表の印を進めない（hook の検査を乱さない）
+  grep -q 'example-dev' "$s/cached.out" || bad="$bad assign のあとの load --cached の表に、重ねた担当 example-dev が出ない($(head -c 300 "$s/cached.out"));"
   hook14 "$s" "$plug" "hirai-task assign 12 example-dev 3"; has14 table || bad="$bad assign のあとの hook に表が無い(out=$out);"
   : > "$s/fake/log.txt"; touch "$s/fake/no-order"
   task14 "$s" "$plug" assign 12 example-dev 3 >"$s/assign2.out" 2>&1; rc=$?
@@ -919,6 +926,7 @@ check14() { # check14 <プラグイン> → 壊れている所を文字で返す
   printf '%s' "$out" | grep -q 'load --changed' && ! printf '%s' "$out" | grep -q systemMessage || bad="$bad 動いていない知らせで案内の 1 行でない(out=$out);"
   hook14 "$s" "$plug" "orca orchestration check --json" '{"messages": []}'; [ -z "$out" ] || bad="$bad 知らせ 0 件で出た(out=$out);"
   hook14 "$s" "$plug" "grep -n \"orca orchestration check\" README.md" "x"; [ -z "$out" ] || bad="$bad 引用の中の check で出た;"
+  [ "${2:-}" = r7 ] || { printf '%s' "$bad"; return; }
   # 会話の始まり: 板の控えが 70 分前なら、2 本同時に開いても背景の取り直しは 1 回で、古さの行に「背景で取り直しています」が出る
   task14 "$s" "$plug" load >/dev/null 2>&1
   python3 -I -c 'import json,sys
@@ -928,14 +936,21 @@ for f in sys.argv[1:]:
   for i in 1 2; do
     ( printf '{"hook_event_name":"SessionStart","source":"startup"}' | ( cd "$s/repo" && env -i PATH="$s/fake:$BASE_PATH" HOME="$s/home" HARNESS_UPDATE_CHECK=off CLAUDE_PLUGIN_ROOT="$plug" CLAUDE_PROJECT_DIR="$s/repo" bash "$plug/hooks/session-start.sh" ) > "$s/start$i.out" 2>/dev/null ) &
   done
-  wait; sleep 4
+  wait
+  for _ in $(seq 75); do  # 取り直しの子が板を引き終え、鍵が空くまで 0.2 秒おきに最大 15 秒待つ
+    if [ "$(grep -c '^ITEMS$' "$s/fake/log.txt")" -ge 1 ] && python3 -I -c 'import fcntl,sys
+h=open(sys.argv[1],"a+")
+try: fcntl.flock(h,fcntl.LOCK_EX|fcntl.LOCK_NB)
+except OSError: sys.exit(1)' "$s/repo/.git/hirai-task/load-refetch.lock" 2>/dev/null; then break; fi
+    sleep 0.2
+  done
   [ "$(grep -c '^ITEMS$' "$s/fake/log.txt")" = 1 ] || bad="$bad 板の控えが古い会話を 2 本同時に開いて、取り直しが 1 回でない($(grep -c '^ITEMS$' "$s/fake/log.txt") 回);"
   cat "$s/start1.out" "$s/start2.out" | grep -q '背景で取り直しています' || bad="$bad 古さの行に「背景で取り直しています」が出ない;"
   printf '%s' "$bad"
 }
 case_14() {
   local d bad
-  bad="$(check14 "$ROOT")"
+  bad="$(check14 "$ROOT" r7)"
   [ -z "$bad" ] || { fail 14 "コマンドが表を出したあとの hook" "$bad"; return; }
   # 壊した写し: hook がコマンドと同じ印を使う形に戻すと FAIL する
   d="$(mk)"; cp -R "$ROOT/bin" "$ROOT/hooks" "$ROOT/scripts" "$d/"
