@@ -5048,6 +5048,33 @@ def _onboarding_checks(t, tmp_dir: str) -> None:
             os.environ['HIRAI_TASK_ONBOARD_CHECK'] = check
 
 
+_ISOLATED_PATHS = (
+    'FIELDS_CACHE', 'REST_FIELDS_CACHE', 'JOURNAL_PATH', 'COMMENTS_SINCE_CACHE', 'MERGED_DESIGNS_SINCE_CACHE',
+    'CLOSED_DONE_CURSOR_CACHE', 'BOARD_CACHE', 'BOARD_HTML', 'LOAD_PR_CACHE', 'LOAD_STATE', 'LOAD_HOOK_STATE', 'LOAD_OVERLAY',
+)
+_ISOLATED_NAMES = {
+    'FIELDS_CACHE': 'gh-fields.json', 'REST_FIELDS_CACHE': 'gh-fields-rest.json', 'JOURNAL_PATH': 'gh-task-journal.jsonl',
+    'COMMENTS_SINCE_CACHE': 'gh-comments-since.json', 'MERGED_DESIGNS_SINCE_CACHE': 'gh-merged-designs-since.json',
+    'CLOSED_DONE_CURSOR_CACHE': 'gh-closed-done-cursor.json', 'BOARD_CACHE': 'gh-board-cache.json', 'BOARD_HTML': 'board.html',
+    'LOAD_PR_CACHE': 'load_pr_cache.json', 'LOAD_STATE': 'load_state.json', 'LOAD_HOOK_STATE': 'load_hook_state.json',
+    'LOAD_OVERLAY': 'load_overlay.json',
+}
+
+
+def _isolate_state_paths(tmp_dir: str):
+    """本物の控え（.git/hirai-task と作業ツリーごとの置き場）に書かないよう、控えの path を一時 dir へ差し替える。
+    全部入りと HIRAI_SELFTEST_ONLY の絞り込みの両方がこの 1 つを先に通る。戻すための関数を返す。"""
+    saved = {name: getattr(gh_task, name) for name in _ISOLATED_PATHS}
+    for name in _ISOLATED_PATHS:
+        setattr(gh_task, name, os.path.join(tmp_dir, _ISOLATED_NAMES[name]))
+
+    def restore() -> None:
+        for name, value in saved.items():
+            setattr(gh_task, name, value)
+
+    return restore
+
+
 def main() -> int:
     fail = 0
     results: list[str] = []
@@ -5080,6 +5107,7 @@ def main() -> int:
 
     only = os.environ.get('HIRAI_SELFTEST_ONLY')
     if only in ('progress', 'load', 'assignees'):  # 手早く回すための絞り込み（smoke は絞らない）。load は load・progress・assignees の 3 組
+        restore_paths = _isolate_state_paths(tempfile.mkdtemp())
         gh_task.sleep_fn = lambda _seconds: None
         if only == 'load':
             _load_checks(t, tempfile.mkdtemp())
@@ -5090,6 +5118,7 @@ def main() -> int:
         if only != 'assignees':
             _progress_checks(t, tempfile.mkdtemp())
         print('\n'.join(results))
+        restore_paths()
         restore_settings()
         return 1 if fail else 0
 
@@ -5129,6 +5158,7 @@ def main() -> int:
     gh_task.COMMENTS_SINCE_CACHE = f'{cache_tmp_dir}/gh-comments-since.json'
     gh_task.MERGED_DESIGNS_SINCE_CACHE = f'{cache_tmp_dir}/gh-merged-designs-since.json'
     gh_task.CLOSED_DONE_CURSOR_CACHE = f'{cache_tmp_dir}/gh-closed-done-cursor.json'
+    restore_paths = _isolate_state_paths(cache_tmp_dir)  # 板の控え・board.html・hook の控えも本物に書かない
     try:
         # 1) 偽の 800 行（8 頁）で ready が全件を読む。
         def _paginates_800() -> None:
@@ -12912,6 +12942,7 @@ def main() -> int:
         for path_name, path_value in orig_load_paths.items():
             setattr(gh_task, path_name, path_value)
         gh_task.is_coordinator, gh_task.ensure_assignee = orig_is_coordinator, orig_ensure_assignee
+        restore_paths()
 
     for line in results:
         print(line)
