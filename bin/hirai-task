@@ -6,7 +6,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   読む側: ready / pending / blocked / show <issue> / memos / unblocked / coverage / impact <draft>
   書く側: new / add / set / start / review / done / reopen（approve は廃止）/ design-merge <draft>（file だけ書く）
   会話の最初と merge の直後: comments / close-parents / align / today / after-merge
-  進みと割り振り: load（全体の %・担当ごとの順番と進捗率の表。--json・--changed・--cached・--refresh・--if-coordinator）／ is-coordinator [--role]（親がいない会話か。exit 0 表を入れる・1 入れない・3 判定できない） ／ assign <issue> <作業のセッション> [順]・--clear（手元の控え）。start・assign は Assignees が空なら自分を入れる
+  進みと割り振り: load（全体の %・担当ごとの順番と進捗率の表。--json・--changed・--cached・--refresh・--if-coordinator）／ is-coordinator [--role]（親がいない会話か。exit 0 表を入れる・1 入れない・3 判定できない） ／ assign <issue> <GitHub の名前> [順] [--add]（Assignees を置き換え〔--add で足す〕、順は Project の「着手順」へ。書いた直後に 1 件読み直して出す）。start は Assignees が空なら自分を入れる
   全体像: board（HTML・--text の木・--summary の要約。--publish <issue> で要約を issue の目印の間に書く）
   立ち上げ: setup（GitHub Project の作成・紐づけ・項目・ビュー。既定は計画だけで、--apply で書く。scripts/hirai_project_setup.py）
   カード: card <issue> [--sync]（承認・判断・人の作業のカードを読んで形を確かめ、承認カードを項目「ひとこと」「推奨」に写す）／ card --lint（読むだけ）
@@ -286,6 +286,7 @@ sys.dont_write_bytecode = True
 import tempfile
 import time
 import urllib.parse
+from contextlib import contextmanager
 from typing import NamedTuple
 
 
@@ -5662,6 +5663,7 @@ def _same_repo(item: dict, repo: str) -> bool:
 def fetch_board_snapshot() -> dict:
     """板を 1 回取る（読むだけ）。open の issue と全 wave の blocked by、wave とカードが要る行の本文を引く。
     blocked by が打ち切られていたら「0 件」と描かずに exit 1（gh の失敗・errors は graphql が exit 1）。"""
+    started = time.time()  # 板の時刻は取得の始め（取得中の変更を、重ねが「板より新しい」として拾えるように）
     project_number = discover_project_number()
     if not PROJECT_NUMBER_OVERRIDE:
         path = _state_beside_board('load-auto-project.json')
@@ -5677,11 +5679,10 @@ def fetch_board_snapshot() -> dict:
     carded = [i['number'] for i in issues if expected_card_kind(
         i.get('kind') or '', i.get('status') or '', i.get('title') or '', i.get('state') or 'OPEN')]
     bodies = fetch_bodies(waves + carded)
-    now = time.time()
     return {
         'version': _BOARD_CACHE_VERSION, 'key': _board_key(), 'repo': REPO, 'project': project_number,
-        'fetched_epoch': now,
-        'fetched_at': datetime.datetime.fromtimestamp(now).astimezone().strftime('%Y-%m-%d %H:%M:%S %z'),
+        'fetched_epoch': started,
+        'fetched_at': datetime.datetime.fromtimestamp(started).astimezone().strftime('%Y-%m-%d %H:%M:%S %z'),
         'items': items, 'extras': {str(k): v for k, v in extras.items()},
         'bodies': {str(k): v for k, v in bodies.items()},
     }
@@ -5860,6 +5861,36 @@ def _load_progress_module():
     return hirai_progress
 
 
+@contextmanager
+def _file_lock(path: str, *, blocking: bool = True):
+    """flock の鍵（file は鍵のためだけ。中身は無い）。blocking でなければ、取れないとき False を渡す（with の中は動く）。
+    flock の無い機械では取らずに True を渡す。"""
+    os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
+    handle = open(path, 'a+', encoding='utf-8')
+    got = True
+    try:
+        try:
+            import fcntl
+            fcntl.flock(handle, fcntl.LOCK_EX | (0 if blocking else fcntl.LOCK_NB))
+        except ImportError:
+            pass
+        except OSError:
+            got = False
+        yield got
+    finally:
+        handle.close()  # 鍵は閉じると解ける
+
+
+def _refetch_lock_path() -> str:
+    return _state_beside_board('load-refetch.lock')
+
+
+def _write_board_cache(snap: dict) -> None:
+    """板の控えの file を、鍵を取ってから置き換える（控えは作業ツリーをまたいで 1 つ。会話が何本同時に取り直しても書きかけを見せず、置き換えが重ならない）。"""
+    with _file_lock(BOARD_CACHE + '.lock'):
+        _write_atomic(BOARD_CACHE, json.dumps(snap, ensure_ascii=False))
+
+
 def _board_snapshot(opts: dict) -> tuple[dict, str]:
     if opts['from']:
         if not os.path.isfile(opts['from']):
@@ -5873,8 +5904,9 @@ def _board_snapshot(opts: dict) -> tuple[dict, str]:
     snap = None if opts['refresh'] or opts['publish'] is not None else _usable_board_cache()
     if snap is not None:
         return snap, 'cached'
-    snap = fetch_board_snapshot()
-    _write_atomic(BOARD_CACHE, json.dumps(snap, ensure_ascii=False))
+    with _file_lock(_refetch_lock_path(), blocking=False):  # 取り直している間の鍵（会話の始まりの背景の取り直しが、重ねて起きないための印。取れなくても取り直す）
+        snap = fetch_board_snapshot()
+    _write_board_cache(snap)
     return snap, 'fetched'
 
 
@@ -5941,10 +5973,12 @@ LOAD_OVERLAY_SECONDS = 24 * 3600
 LOAD_PR_COMMENTS = 1  # PR の直近のコメントを何本まで読むか（番の数えは最後の 1 本の「記録:」だけ見る。_record_is_latest）
 LOAD_PR_HEAD = 20  # コメントの本文を頭から何字まで控えに残すか（「記録:」で始まるかを見るだけ）
 LOAD_PR_REVIEWS = 20  # PR のレビュー依頼・各人の最新のレビューを何件まで読むか
-LOAD_FETCH_SECONDS = 120  # 板の時刻は取得の終わり。取得中（1 分前後）の変更も重ねるための余裕
+LOAD_FETCH_SECONDS = 120  # 板の時刻は取得の始め。取得中（1 分前後）の変更も重ねるための余裕
+LOAD_REREAD_TRIES = 3  # 書いた直後の読み直しで、書いた値が返らないときの読み直しの回数（最初の 1 回のあと）
+LOAD_REREAD_SECONDS = 2.0  # その読み直しの間隔
 LOAD_POST_STEP_SECONDS = 25  # 書いたあとの表・Assignees の確かめで、gh 1 回を待つ上限（何度か呼ぶので、合計はこれより長くなりうる）
 LOAD_EXIT_UNCHANGED = 3  # --changed で動いた所が無い（表を 1 行も出さない）
-_LOAD_USAGE = '使い方: hirai-task load [--summary | --detail] [--json] [--changed] [--cached | --refresh] [--if-coordinator]'
+_LOAD_USAGE = '使い方: hirai-task load [--summary | --detail] [--json] [--changed] [--cached [--refetch] | --refresh] [--if-coordinator]'
 _ASSIGN_USAGE = '使い方: hirai-task assign <issue> <GitHub の名前> [順] [--add]'
 _LOAD_PR_NODE = '''number isDraft mergeable headRefName author { login }
         closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }'''
@@ -6334,17 +6368,58 @@ def _overlay_entries() -> list[dict]:
             if isinstance(e, dict) and isinstance(e.get('number'), int) and isinstance(e.get('at'), (int, float))]
 
 
-def _record_overlay(number: int, status: str, state: str | None = None) -> None:
-    """start・done が書いた変更を残す（板の控えがこの時刻より新しくなるまで、表に重ねる）。"""
+_OVERLAY_FIELDS = ('status', 'state', 'assignees', 'order')
+
+
+def _write_overlay(number: int, **fields) -> None:
+    """重ねに 1 行足す（同じ issue の前の行の値は引き継ぎ、今回の値で上書きする）。板の控えがこの時刻より新しくなるまで、表に重ねる。"""
     now = time.time()
-    entries = [e for e in _overlay_entries()
-               if now - e['at'] < LOAD_OVERLAY_SECONDS and not (e.get('number') == number and _same_key(e.get('key')))]
-    entries.append({'number': number, 'status': status, 'state': state, 'at': now, 'key': _board_key()})
+    entries, previous = [], {}
+    for e in _overlay_entries():
+        if now - e['at'] >= LOAD_OVERLAY_SECONDS:
+            continue
+        if e.get('number') == number and _same_key(e.get('key')):
+            previous = {k: e[k] for k in _OVERLAY_FIELDS if k in e}
+        else:
+            entries.append(e)
+    entries.append({**previous, **fields, 'number': number, 'at': now, 'key': _board_key()})
     _safe_write(LOAD_OVERLAY, json.dumps({'entries': entries}, ensure_ascii=False))
 
 
+def _reread_item(number: int, landed) -> dict | None:
+    """書いた直後の item を GitHub から 1 回読み直し、landed(item) が真になるまで LOAD_REREAD_SECONDS おきに LOAD_REREAD_TRIES 回まで
+    読み直す（GHP-R7.3・R7.4）。書いた値が返らない・引けないときは None。"""
+    try:
+        with _PostStep():
+            project_number = discover_project_number()
+            for attempt in range(1 + LOAD_REREAD_TRIES):
+                if attempt:
+                    sleep_fn(LOAD_REREAD_SECONDS)
+                item = fetch_write_item(project_number, number)
+                if item.get('found') and landed(item):
+                    return item
+    except GhError:
+        pass  # 読み直せなくても、書き込みの結果は変えない
+    return None
+
+
+def _note_unconfirmed(number: int) -> None:
+    print(f'GitHub の反映を確かめられなかった: #{number}（次の load で入る）', file=sys.stderr)
+
+
+def _record_overlay(number: int, status: str, state: str | None = None) -> None:
+    """start・done・set・review・reopen・after-merge が書いた変更を重ねに残す。書いた直後にその item を GitHub から 1 件読み直し、
+    読み直した値を入れる（反映の遅れで書いた値が返らなければ、書いた値を入れて 1 行出す）。"""
+    item = _reread_item(number, lambda it: it['fields'].get('Status') == status and (state is None or it.get('state') == state))
+    if item is None:
+        _note_unconfirmed(number)
+    else:
+        status, state = item['fields'].get('Status') or status, (item.get('state') or state if state else None)
+    _write_overlay(number, status=status, state=state)
+
+
 def _apply_overlay(view: dict, fetched_epoch: float) -> None:
-    """板の控えより新しい start・done の変更を、view の issue に重ねる。"""
+    """板の控えより新しい start・done・assign の変更を、view の issue に重ねる。"""
     table = {e['number']: e for e in _overlay_entries()
              if _same_key(e.get('key')) and e['at'] > fetched_epoch - LOAD_FETCH_SECONDS}
     for i in view['issues']:
@@ -6353,6 +6428,10 @@ def _apply_overlay(view: dict, fetched_epoch: float) -> None:
             i['status'] = e.get('status') or i.get('status')
             if e.get('state'):
                 i['state'] = e['state']
+            if isinstance(e.get('assignees'), list):
+                i['assignees'] = list(e['assignees'])
+            if isinstance(e.get('order'), (int, float)) and not isinstance(e.get('order'), bool):
+                i['order'] = float(e['order'])
 
 
 def _tree_info(progress) -> dict:
@@ -6412,13 +6491,14 @@ def _previous_load(hook: bool = False) -> dict | None:
 
 
 def parse_load_args(tail: list[str]) -> dict:
-    opts = {'json': False, 'changed': False, 'cached': False, 'refresh': False, 'if-coordinator': False, 'summary': False, 'detail': False, 'hook': False}
+    opts = {'json': False, 'changed': False, 'cached': False, 'refresh': False, 'if-coordinator': False, 'summary': False, 'detail': False, 'hook': False,
+            'refetch': False}
     for arg in tail:
         name = arg[2:] if arg.startswith('--') else ''
         if name not in opts or opts[name]:
             die(_LOAD_USAGE, 2)
         opts[name] = True
-    if (opts['cached'] and opts['refresh']) or (opts['summary'] and opts['detail']):
+    if (opts['cached'] and opts['refresh']) or (opts['summary'] and opts['detail']) or (opts['refetch'] and not opts['cached']):
         die(_LOAD_USAGE, 2)
     return opts
 
@@ -6430,6 +6510,41 @@ def _stale_minutes(model: dict, *, always: bool = False) -> int | None:
     if minutes >= BOARD_CACHE_SECONDS // 60 or (always and minutes > 0):
         return minutes
     return None
+
+
+def _spawn_stale_refetch() -> bool:
+    """板の控えが古いとき、背景で取り直す子（load-repair --stale）を 1 回起こす。起こしたら真。
+    ほかの会話が取り直している間（鍵がある）か、直近の起動から BOARD_CACHE_SECONDS たっていなければ起こさない
+    （Orca で担当を何本同時に開いても取り直しは 1 本）。起動の印を書けないときも起こさない。"""
+    marker = _state_beside_board('load-refetch-stale.json')
+    try:
+        with _file_lock(marker + '.lock'):
+            with _file_lock(_refetch_lock_path(), blocking=False) as free:
+                if not free:
+                    return False
+            data, key = _load_shared_json(marker), _board_key()
+            at = data.get(key)
+            if isinstance(at, (int, float)) and 0 <= time.time() - at < BOARD_CACHE_SECONDS:
+                return False
+            _write_atomic(marker, json.dumps({**data, key: time.time()}))
+        subprocess.Popen([os.path.realpath(__file__), 'load-repair', '--stale'], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL, start_new_session=True)
+    except OSError:
+        return False
+    return True
+
+
+def cmd_load_stale() -> int:
+    """（背景の子）板の控えが BOARD_CACHE_SECONDS より古いときだけ GitHub から取り直す。表は出さない。常に exit 0。"""
+    _require_repo()
+    snap, _reason = _read_any_board_cache()
+    if snap is not None and 0 <= time.time() - snap['fetched_epoch'] < BOARD_CACHE_SECONDS:
+        return 0  # 先にほかの会話が取り直した
+    try:
+        load_model({'cached': False, 'refresh': True})
+    except (Exception, SystemExit) as exc:  # 背景の子は黙って終わる
+        print(f'進みの表の控えを取り直せなかった（{type(exc).__name__}: {exc}）')
+    return 0
 
 
 def cmd_load_repair() -> int:
@@ -6475,7 +6590,8 @@ def cmd_load(opts: dict) -> int:
         print(json.dumps(model, ensure_ascii=False, indent=2))
         return 0
     part = 'summary' if opts['summary'] else 'detail' if opts['detail'] else 'both'
-    print(load.render(model, _stale_minutes(model, always=opts['cached']), part=part), end='')
+    refetching = bool(opts['refetch']) and _stale_minutes(model) is not None and _spawn_stale_refetch()
+    print(load.render(model, _stale_minutes(model, always=opts['cached']), part=part, refetching=refetching), end='')
     _save_load_state(model, opts['hook'])
     return 0
 
@@ -6774,8 +6890,21 @@ def cmd_assign(argv: list[str]) -> int:
         die(f'GitHub が {login} を #{number} の Assignees に入れなかった（このリポの書き込みの権限を確かめる）', 2)
     if order is not None:
         write_project_item_fields_rest(project_number, rest_item_id(project_number, number), [{'id': order_id, 'value': order}])
-    now = fetch_write_item(project_number, number)
+    expected = login.casefold()
+
+    def landed(it: dict) -> bool:
+        got = {x.casefold() for x in it.get('assignees') or []}
+        return expected in got and (add or got == {expected}) and (order is None or (it.get('fields') or {}).get(ORDER_FIELD) == order)
+    now = _reread_item(number, landed)
+    if now is None:  # 反映の遅れ: 書いた値を使う（書いた応答の Assignees と渡した順）
+        _note_unconfirmed(number)
+        now = {'assignees': [a['login'] for a in (written.get('assignees') or []) if isinstance(a, dict) and a.get('login')],
+               'fields': {ORDER_FIELD: order} if order is not None else {}}
     print(_assign_result_line(number, now))
+    overlay = {'assignees': list(now['assignees'])}
+    if (now.get('fields') or {}).get(ORDER_FIELD) is not None:
+        overlay['order'] = float(now['fields'][ORDER_FIELD])
+    _write_overlay(number, **overlay)
     print_load_after()
     return 0
 
@@ -7342,9 +7471,11 @@ def main(argv: list[str]) -> int:
         return cmd_board(parse_board_args(tail))
     if sub == 'load':  # 引数は gh より先に確かめる。
         return cmd_load(parse_load_args(tail))
-    if sub == 'load-repair':  # 控えを読めないときだけ取り直す（session-start が背景で打つ）
+    if sub == 'load-repair':  # 控えを読めないときだけ取り直す（session-start が背景で打つ）。--stale は控えが古いときの取り直し（load --cached --refetch が起こす）
+        if tail == ['--stale']:
+            return cmd_load_stale()
         if tail:
-            die('使い方: hirai-task load-repair', 2)
+            die('使い方: hirai-task load-repair [--stale]', 2)
         return cmd_load_repair()
     if sub == 'is-coordinator':  # hook が呼ぶ。コーディネーターの会話なら exit 0、ちがえば 1、親の有無を判定できなければ 3（何も出さない・gh を呼ばない）
         if tail == ['--role']:  # 親がいるかだけ（tasks の形を見ない）: coordinator・worker・unknown を 1 語で出す（hirai-notify が呼ぶ）

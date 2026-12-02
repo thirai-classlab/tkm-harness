@@ -306,7 +306,8 @@ def source_note(data: dict) -> str:
     if data['how'] == 'fetched':
         return '取り直した'
     if data['how'] == 'cached':
-        return f"残した JSON を使用（{data['age_minutes']} 分前）"
+        clock = re.search(r'\d{4}-\d\d-\d\d (\d\d:\d\d)', str(data.get('fetched_at') or ''))
+        return f"残した JSON を使用（{data['age_minutes']} 分前）" + (f'・{clock.group(1)} 取得' if clock else '')
     return '--from の JSON'
 
 

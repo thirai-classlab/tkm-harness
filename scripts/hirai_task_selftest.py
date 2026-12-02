@@ -2315,7 +2315,7 @@ def _load_checks(t, tmp_dir: str) -> None:
                 with redirect_stdout(buf):
                     gh_task.print_load_after()
                 out = buf.getvalue()
-                assert out.splitlines()[1] == '控えは 4320 分前の数です。取り直す: hirai-task load' and '（控え:' not in out, f'古い控えの断りが先頭に無い: {out[:160]}'
+                assert re.fullmatch(r'控えは 4320 分前の数です（取得 \d\d:\d\d）。取り直す: hirai-task load', out.splitlines()[1]) and '（控え:' not in out, f'古い控えの断りが先頭に無い: {out[:160]}'
                 assert any(re.search(r'#40\b', x) and x.startswith(' ') for x in out.splitlines()), f'start のあとの task が いま動いている に出ない: {out}'
                 items = [gh_task.parse_item({'id': r['id'], 'fieldValues': {'nodes': [
                     {'__typename': 'ProjectV2ItemFieldSingleSelectValue', 'name': v, 'field': {'name': f}}

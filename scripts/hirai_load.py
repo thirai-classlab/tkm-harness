@@ -917,16 +917,20 @@ def _turn_lines(model: dict) -> list[str]:
     return out
 
 
-def render(model: dict, age_minutes: int | None = None, extra: list | tuple = (), part: str = 'both') -> str:
+def render(model: dict, age_minutes: int | None = None, extra: list | tuple = (), part: str = 'both', refetching: bool = False) -> str:
     """桁をそろえた平文を、サマリー（全体の 1 行・残りの内訳・セクションごとの次のタスクと担当・あなたの番）と
     作業中の詳細（いま動いているもの・人ごと・担当の居ないもの）の 2 つのかたまりにして描く（間は空行 2 つ）。part は
     both・summary・detail。Markdown の表は使わない（hook の出力では描かれない）。どの行も幅 120 以内。
-    age_minutes があれば先頭に控えの古さの 1 行。extra は、詳細の末尾に足す行（board --progress の「これから立てる」など）。"""
+    age_minutes があれば先頭に控えの古さの 1 行（取得の時刻つき。refetching なら「背景で取り直しています」を同じ行に足す）。
+    extra は、詳細の末尾に足す行（board --progress の「これから立てる」など）。"""
     head: list[str] = []
     if not model.get('assignees_known', True):
         head += [STALE_NOTE, '']
     if age_minutes is not None:
-        head += [f'控えは {age_minutes} 分前の数です。取り直す: hirai-task load', '']
+        clock = re.search(r'\d{4}-\d\d-\d\d (\d\d:\d\d)', str(model.get('fetched_at') or ''))
+        at = f'（取得 {clock.group(1)}）' if clock else ''
+        tail = '背景で取り直しています（手で取り直す: hirai-task load）' if refetching else '取り直す: hirai-task load'
+        head += [f'控えは {age_minutes} 分前の数です{at}。{tail}', '']
     blocks: list[list[str]] = []
     if part in ('both', 'summary'):
         top = [_heading('サマリー（全体の進み）'), headline(model)]
