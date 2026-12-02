@@ -22,8 +22,10 @@ tform="$(harness_tasks_form "$PWD")"
 if [ "$tform" = "github-project" ]; then
   [ -n "$(harness_pm_task_bin 2>/dev/null)" ] && ht="あり" || ht="なし（/plugin install tkm-harness@tkm-harness）"
   echo "設定一式の置き場: $D / やること管理: GitHub Project（tasks: github-project。hirai-task: $ht）"
-else
+elif [ "$tform" = "ledger" ]; then
   echo "設定一式の置き場: $D / やること一覧: $(harness_tasks_file "$PWD" || echo '(まだありません)')"
+else
+  echo "設定一式の置き場: $D / やること管理: tasks 未設定（/tkm-harness:config tasks ledger か github-project を選ぶ。台帳は探しません）"
 fi
 echo "tasks: $tform / worktree: $(harness_worktree "$PWD") / notify: $(harness_notify "$PWD")"
 echo "pr: $(harness_pr_form "$PWD")（書いてある値: $(harness_setting pr "$PWD" | grep . || echo なし)）"
@@ -72,7 +74,7 @@ echo "更新後の入れ替え: $as / 設定ファイル: $(harness_top "$PWD")/
 6. 更新の確認          有効（最後に確認したのは 2026-08-27 10:12）
 7. 更新の自動化        プラグイン本体: 無効 ／ 更新後の入れ替え: 無効
                        どちらも既定は無効です（更新は動きの変更なので、黙って変えません）
-8. 形と Orca           やること管理 → 台帳（tasks: ledger）
+8. 形と Orca           やること管理 → 台帳（tasks: ledger）／ 設定が無いときは「未設定（tasks: unset）」
                        Orca の worktree → 見張らない（worktree: off）／ 知らせ → 送らない（notify: off）
                        GitHub Project → 自動で探す（project）／ リポ → git remote（repo）
                        PR の形 → feature（1 本）（pr）／ TL → 未設定（tl）
@@ -82,10 +84,10 @@ echo "更新後の入れ替え: $as / 設定ファイル: $(harness_top "$PWD")/
 
 - 1 は `loop` なら `loop（自動で進む）— 確認を求めず最後まで進みます`（`normal` / `loop` 以外の値はそのまま出す）。2 は無効なら `無効（利用量は増えません）`
 - 3 は警告を超えていたら 1 行足す: `警告線を超えています。ルールを 1 件減らすことを勧めます`
-- 4 は置き場が `~/.claude` なら `全プロジェクト共通（~/.claude/）`。台帳が無ければ `やること一覧 → まだありません`。`tasks: github-project` なら 2 行目を `やること管理 → GitHub Project（hirai-task: あり／なし）` に差し替える
+- 4 は置き場が `~/.claude` なら `全プロジェクト共通（~/.claude/）`。台帳が無ければ `やること一覧 → まだありません`。`tasks` が未設定（`unset`）なら 2 行目を `やること管理 → 未設定（/tkm-harness:config tasks ledger か github-project を選ぶ。台帳は探しません）` に差し替える。`tasks: github-project` なら 2 行目を `やること管理 → GitHub Project（hirai-task: あり／なし）` に差し替える
 - 6 は一度も調べていなければ `有効（まだ一度も確認していません）`
 - 8 の project は番号（`TKM_HARNESS_PROJECT`）が入っていればその番号、無ければ `自動で探す`。repo は `<owner>/<name>`（`TKM_HARNESS_REPO`）が入っていればそれ、無ければ `git remote`
-- 8 は `tasks` が `github-project` なら `GitHub Project（タスク管理の機能）`、`worktree` が `warn` なら `Orca の worktree でない会話に警告を出す`、`block` なら `Orca の worktree でない会話の、Edit・Write・NotebookEdit と git commit を止める（MCP の書き込みの道具と Bash でのファイルの書き換えは止めない）`、`notify` が `orca` なら `Orca のコーディネーターへ知らせる`、`pr` は `harness_pr_form "$PWD"` の値を `feature（1 本）` か `design-and-feature（設計の PR と機能の PR の 2 本）` で出す（`tasks: ledger` で `design-and-feature` のときは `feature（台帳の形では 2 本の形を使わない）`）
+- 8 は `tasks` が `unset` なら `未設定（台帳には進みません。ledger か github-project を選んでください）`、`github-project` なら `GitHub Project（タスク管理の機能）`、`worktree` が `warn` なら `Orca の worktree でない会話に警告を出す`、`block` なら `Orca の worktree でない会話の、Edit・Write・NotebookEdit と git commit を止める（MCP の書き込みの道具と Bash でのファイルの書き換えは止めない）`、`notify` が `orca` なら `Orca のコーディネーターへ知らせる`、`pr` は `harness_pr_form "$PWD"` の値を `feature（1 本）` か `design-and-feature（設計の PR と機能の PR の 2 本）` で出す（`tasks: ledger` で `design-and-feature` のときは `feature（台帳の形では 2 本の形を使わない）`）
 - 8 の TL は `harness_tl "$PWD"` の値（GitHub の login。`TKM_HARNESS_TL`）。無ければ `未設定（番の数えで TL を見分けません）`。TL は PR のレビューを頼む相手で、承認と取り込みをする人
 - 7 はどちらか一方でも有効なら、その行を `有効` に差し替えて 2 行目を `プラグイン本体が新しくなると自動で入れ替わります` にする
 

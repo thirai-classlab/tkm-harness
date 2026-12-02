@@ -2304,12 +2304,13 @@ EOF6
       || mbad="$mbad [2b] 末尾 / の remote で 2.x の控えを見つけて settings.json の env に github-project を書かない: $mout"
     [ -e "$mrepo/.claude/mode.yml" ] && mbad="$mbad [2b] settings.json の env に書くのに mode.yml も作った"
     [ -e "$mhome/.claude/mode.yml" ] && mbad="$mbad [2b] ホームの mode.yml を作った"
-    # M-3: 控えが ledger 相当 (none) で settings.json も mode.yml も無いときは書かない (新しい .claude/ を作って書き込み先を移さない)。mode.yml が在れば ledger を足す。
+    # M-3: 控えが ledger 相当 (none) なら、settings.json も mode.yml も無くても ledger を書く（tasks の既定は無くなった。GHP-R8.5）。
     rm -f "$mrepo/.claude/mode.yml" "$mrepo/.claude/settings.json"
     printf '{"form": "none"}\n' > "$mhome/.claude/plugins/data/hirai-lite-v2-hirai-lite/tasks-acme-widgets.json"
     mout="$(cd "$mrepo" && env HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$mblk" 2>&1)"
-    { [ -e "$mrepo/.claude/mode.yml" ] || [ -e "$mrepo/.claude/settings.json" ]; } && mbad="$mbad [2b] 控えが none で settings.json も mode.yml も無いのに書いた: $mout"
-    printf '%s' "$mout" | grep -qF 'tasks: 書きませんでした' || mbad="$mbad [2b] 控えが none で mode.yml 無しのとき「書きませんでした」を出さない: $mout"
+    [ "$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"].get("TKM_HARNESS_TASKS"))' "$mrepo/.claude/settings.json" 2>/dev/null)" = ledger ] || mbad="$mbad [2b] 控えが none で settings.json も mode.yml も無いとき ledger を書かない: $mout"
+    printf '%s' "$mout" | grep -qF '書きませんでした' && mbad="$mbad [2b] 控えが none で ledger を書いたのに「書きませんでした」と出た: $mout"
+    rm -f "$mrepo/.claude/settings.json"
     printf 'mode: loop\n' > "$mrepo/.claude/mode.yml"
     mout="$(cd "$mrepo" && env HOME="$mhome" CLAUDE_PLUGIN_ROOT="$ROOT" /bin/bash -c "$mblk" 2>&1)"
     [ "$(python3 -I -c 'import json,sys;print(json.load(open(sys.argv[1]))["env"].get("TKM_HARNESS_TASKS"))' "$mrepo/.claude/settings.json" 2>/dev/null)" = ledger ] || mbad="$mbad [2b] 控えが none で mode.yml が在るのに settings.json の env に ledger を足さない: $mout"
@@ -3057,7 +3058,7 @@ run_session_start() {
 # curl スタブを PATH の先頭に置いたまま呼ぶ。statusline が通信すれば $tmp/curl-called が生える。
 run_statusline() {
   local tmp="$1" td="$2" json="$3" notice="${4:-on}" chk="${5:-on}"
-  printf '%s' "$json" | PATH="$tmp/bin:$PATH" TMPDIR="$td" NO_COLOR=1 CLAUDE_PROJECT_DIR="$tmp" \
+  printf '%s' "$json" | PATH="$tmp/bin:$PATH" TMPDIR="$td" NO_COLOR=1 CLAUDE_PROJECT_DIR="$tmp" TKM_HARNESS_TASKS=ledger \
     HARNESS_UPDATE_URL="http://127.0.0.1:9/VERSION" HC_STATUSLINE_NOTICE="$notice" \
     HARNESS_UPDATE_CHECK="$chk" bash "$ROOT/scripts/statusline.sh" 2>&1
 }

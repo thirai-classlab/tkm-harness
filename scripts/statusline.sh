@@ -121,11 +121,11 @@ case "$mode" in
   *)      mode_label="$mode";                mode_col="$DIM" ;;
 esac
 
-# 未完了タスク: tasks (settings.json の env TKM_HARNESS_TASKS。harness_tasks_form が決める) が決める。ledger (既定) は台帳の件数、github-project は
+# 未完了タスク: tasks (settings.json の env TKM_HARNESS_TASKS。harness_tasks_form が決める) が決める。ledger は台帳の件数、unset (設定が無い) は件数を出さず「tasks 未設定」、github-project は
 # `hirai-task line` (控えを読むだけ。--refresh を付けないので gh を叩かない。HIRAI_TASK_ROOT で会話のリポを渡す。
 # 取り直しは session-start.sh が起こす)。github-project のときだけ見出し語を「あなたの番」に替える —
 # 「やること 6（承認…」だと 6 を Project 番号のように読めるため。
-# この複製は古い tasks-path.sh と組になることがある (harness_tasks_form が無い) — その場合は ledger。
+# この複製は古い tasks-path.sh と組になることがある (harness_tasks_form が無い) — その場合は昔どおり ledger。
 todo="—"
 todo_label="やること"
 tasks_form="ledger"
@@ -151,6 +151,8 @@ if [ "$tasks_form" = "github-project" ]; then
     todo="tkm-harness が入っていない（か壊れている）"
     plugin_missing=1
   fi
+elif [ "$tasks_form" = "unset" ]; then
+  todo_label="tasks"; todo="未設定"
 elif command -v harness_tasks_file >/dev/null 2>&1; then
   list="$(harness_tasks_file "$opened" 2>/dev/null || true)"
   if [ -n "$list" ] && [ -f "$list" ]; then todo="$(harness_open_tasks "$list")"; fi

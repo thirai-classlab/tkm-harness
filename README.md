@@ -1,6 +1,6 @@
 # tkm-harness
 
-Claude Code に「AI が守る決まりごと（ルール）」をひとそろい配る、小さな追加パーツです。あわせて、mode（進め方）の設定・やること（ファイルの一覧表 list.md が既定。GitHub の issue と Project で回すリポは、`TKM_HARNESS_TASKS=github-project` で選ぶ）・取り返しのつかない操作の前の確認・statusLine（画面下部の情報表示）が手に入ります。
+Claude Code に「AI が守る決まりごと（ルール）」をひとそろい配る、小さな追加パーツです。あわせて、mode（進め方）の設定・やること（ファイルの一覧表 list.md は `TKM_HARNESS_TASKS=ledger`、GitHub の issue と Project で回すリポは `TKM_HARNESS_TASKS=github-project` で選ぶ。書かないと「tasks: 未設定」と出て止まる）・取り返しのつかない操作の前の確認・statusLine（画面下部の情報表示）が手に入ります。
 
 いちばんの特徴は、**決まりごとが増えすぎないように上限を決めて管理する**こと。ルールを足すときは必ず決まった手順を通すので、AI が毎回読む文章が際限なく膨らんで肝心なことが埋もれる、という状態を防げます。
 
@@ -174,7 +174,7 @@ Claude Code で次の 2 行を順に実行します。
 |---|---|---|---|---|
 | mode（進め方） | `TKM_HARNESS_MODE` | `normal` ／ `loop` | `normal` | `settings.local.json`（Claude Code が最初に読むもの。worktree の会話からは本体の checkout の） |
 | auto_sync（更新後の入れ替え） | `TKM_HARNESS_AUTO_SYNC` | `on` ／ `off` | `off` | `settings.json` |
-| tasks・worktree・notify | `TKM_HARNESS_TASKS`・`_WORKTREE`・`_NOTIFY` | 下の表 | `ledger`・`off`・`off` | `settings.json` |
+| tasks・worktree・notify | `TKM_HARNESS_TASKS`・`_WORKTREE`・`_NOTIFY` | 下の表 | 未設定（tasks）・`off`・`off` | `settings.json` |
 | pr（PR の形。4.7.0） | `TKM_HARNESS_PR` | `feature`（feature ごとに 1 本）／ `design-and-feature`（設計の PR と機能の PR の 2 本。`tasks: github-project` のときだけ） | `feature` | `settings.json`（`/tkm-harness:config pr <値>`）。設計の承認は PR の Approve（TL が押す）で受け、merge は TL がする（AI は打たない）。[設計メモ](docs/draft/tkm-harness-pr-form.md) |
 | tl（テックリード。4.7.0） | `TKM_HARNESS_TL` | TL の GitHub の login（英数字とハイフン） | 無し（番の数えで TL を見分けない） | `settings.json`（`/tkm-harness:config tl <login>`）。PR のレビューを頼む相手で、承認と取り込みをする人。一時の上書きは `HC_TL`。[設計メモ](docs/draft/tkm-harness-pr-form.md) |
 | project（GitHub Project の番号） | `TKM_HARNESS_PROJECT` | 正の整数 | 無し（リポに紐づいた Project を探す） | `settings.json` |
@@ -201,7 +201,7 @@ Claude Code で次の 2 行を順に実行します。
 }
 ```
 
-- **読む順（上が先）**: 上の「設定の置き場と効く順」と同じです。**同じ名前ならシェルの値より settings の値が勝つ**ので（Claude Code 2.1.312 で実測）、一時の上書きは別の名前の `HC_*` にしてあります。Claude Code の中でも、②が空のときは settings の file を直に読みます（開いたあとに書いた値と、移す前に開いた会話のため）。未知の値は既定（`ledger`・`off`・`off`）に倒します
+- **読む順（上が先）**: 上の「設定の置き場と効く順」と同じです。**同じ名前ならシェルの値より settings の値が勝つ**ので（Claude Code 2.1.312 で実測）、一時の上書きは別の名前の `HC_*` にしてあります。Claude Code の中でも、②が空のときは settings の file を直に読みます（開いたあとに書いた値と、移す前に開いた会話のため）。未知の値は既定（tasks は未設定・`off`・`off`）に倒します
 - **自分だけ変える**: `.claude/settings.local.json`（git に入りません）の `env` に同じ名前で書きます。チームの `settings.json` より先に効きます
 - **mode.yml からの移行**: `mode.yml` にだけ値がある間は、会話の開始時に 1 行（settings の env へ移せます。mode は `settings.local.json` へ・ほかは `settings.json` へ）が出ます。`/tkm-harness:update` が `env` へ移します。`tasks`・`worktree`・`notify` は `mode.yml` の行を消し（`tasks`・`notify` は `hirai-task` のために残す）、mode・auto_sync・期限と本線・前夜の CI は `mode.yml` の行を残します（チームの `mode.yml` の `mode:` を消すと、`settings.local.json` を持たない人が normal に戻るため）
 - `settings.json` の `env` は、書くと同じ会話の次の Bash・hook から効きます（Claude Code が会話の途中の保存を環境変数に入れます。消したときだけ、開き直すまで古い値が残ります）
@@ -216,7 +216,7 @@ Claude Code で次の 2 行を順に実行します。
 
 追加で入れるものはありません。タスク管理の機能（`hirai-task`・`/tkm-harness:board`・`/tkm-harness:project-setup`・skill `github-project`・コーディネーターの会話だけで働く hook 1 本）は tkm-harness の中に入っています。
 
-- 使うリポは、`.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=github-project` を書きます（`/tkm-harness:config` の項目 8）。書かなければ台帳（`ledger`）のままで、GitHub には通信しません
+- 使うリポは、`.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=github-project` を書きます（`/tkm-harness:config` の項目 8）。書かなければ「tasks: 未設定」で、台帳にも GitHub にも進みません（台帳で回すなら `TKM_HARNESS_TASKS=ledger`）
 - `hirai-task` は、プラグインの `bin/` から呼ばれます（hook と画面下には `bin/` が PATH に入らないので、`CLAUDE_PLUGIN_ROOT` → `installed_plugins.json` の `tkm-harness` の行 → キャッシュ `~/.claude/plugins/cache/*/tkm-harness/` の最大版の順に絶対 path で探します。配布元の名前は決め打ちしません）
 
 ### タスク管理の機能に入っているもの
@@ -277,7 +277,7 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 
 ## やること管理（GitHub Project）・コンソール・スマートフォン
 
-この節は**`TKM_HARNESS_TASKS=github-project` のリポだけ**の話です。やることを GitHub の issue と Project（wave → feature → task、Status 8 値）で持ち、読み書きは `hirai-task` が行います（プラグインの `bin/` が Bash の PATH に入ります）。台帳の形（既定）のリポは読まなくて構いません。
+この節は**`TKM_HARNESS_TASKS=github-project` のリポだけ**の話です。やることを GitHub の issue と Project（wave → feature → task、Status 8 値）で持ち、読み書きは `hirai-task` が行います（プラグインの `bin/` が Bash の PATH に入ります）。台帳の形（`TKM_HARNESS_TASKS=ledger`）のリポは読まなくて構いません。
 
 ### 新しいプロジェクトで立ち上げる（`/tkm-harness:project-setup`、v2.7.0）
 
