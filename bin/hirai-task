@@ -203,7 +203,7 @@ memos / today / after-merge）:
       ・wave-holds: OPEN の wave だけを見る。子孫が 1 件以上あり、子の条件は満たしたが、
         本文に「出る条件のコマンド」の行が無い wave（子孫 0 件の新しい wave は
         「満たした」に数えない。「- 出る条件のコマンド: なし（人の判断）」の行を持つ wave は出さない）
-      ・merged-designs: 既定の branch（`GET repos/{REPO}` の default_branch）へ merge された、本文に DESIGN_PR_MARKER の印か「種別: 設計・決定の文書」の行がある PR のうち、
+      ・merged-designs: merge された（base は問わない。design-and-feature の設計の PR は base が機能の branch）、本文に DESIGN_PR_MARKER の印か「種別: 設計・決定の文書」の行がある PR のうち、
         gh-merged-designs-since.json の since 以降のもの（簡易版。「起票済みか」までは
         判定しない。診断のための一覧であり、判断は人が行う）
       ・no-issue の merge: 直近 7 日に `no-issue` ラベルで merge された PR を「N 件: #a・#b」の
@@ -4997,19 +4997,11 @@ NO_ISSUE_LOOKBACK_DAYS = 7
 
 
 def fetch_closed_prs() -> list[dict]:
-    """既定の branch へ向けた直近の closed PR を CLOSED_PRS_PAGE_SIZE 件（更新の新しい順）。
-    today の merged-designs と no-issue の merge が、この 1 回の読みを共有する（API を増やさない）。"""
-    # 既定の branch を 1 回だけ引いて base に使う。引けなければ base を付けずに引く。
-    repo_info = rest('GET', f'repos/{REPO}', ok_fail=True)
-    default_branch = repo_info.get('default_branch') if isinstance(repo_info, dict) else None
-    if default_branch:
-        base_query = f'&base={default_branch}'
-    else:
-        base_query = ''
-        print('merged-designs: 既定の branch を引けなかったので、base を絞らずに引いた')
+    """直近の closed PR を CLOSED_PRS_PAGE_SIZE 件（更新の新しい順）。base は絞らない（PR の形 design-and-feature の設計の PR は、
+    base が機能の branch になるため。TKP-8）。today の merged-designs と no-issue の merge が、この 1 回の読みを共有する（API を増やさない）。"""
     prs = rest(
         'GET',
-        f'repos/{REPO}/pulls?state=closed{base_query}&sort=updated&direction=desc&per_page={CLOSED_PRS_PAGE_SIZE}',
+        f'repos/{REPO}/pulls?state=closed&sort=updated&direction=desc&per_page={CLOSED_PRS_PAGE_SIZE}',
     )
     return prs if isinstance(prs, list) else []
 
@@ -5022,7 +5014,7 @@ def is_design_pr(body: str) -> bool:
 def merged_design_rows(
     since: str | None, prs: list[dict] | None = None,
 ) -> tuple[list[dict], str]:
-    """merged-designs: 既定の branch へ merge された設計の PR（is_design_pr）のうち since 以降のもの。簡易版（直近の closed PR 100 件までを見る。
+    """merged-designs: merge された設計の PR（base は問わない）（is_design_pr）のうち since 以降のもの。簡易版（直近の closed PR 100 件までを見る。
     「起票済みか」までは判定しない。診断のための一覧で、判断は人が行う）。
     prs を渡せば読み済みの一覧を使い、渡さなければここで 1 回読む。"""
     now = datetime.datetime.now(datetime.timezone.utc)
@@ -5039,16 +5031,18 @@ def merged_design_rows(
     return rows, now.strftime('%Y-%m-%dT%H:%M:%SZ')
 
 
-def no_issue_merge_line(prs: list[dict]) -> str:
+def no_issue_merge_line(prs: list[dict], default_branch: str | None = None) -> str:
     """直近 NO_ISSUE_LOOKBACK_DAYS 日に NO_ISSUE_LABEL で merge された PR を 1 行にする（0 件なら空文字。ただし 100 件で見切れているときは 0 件でも出す）。
     PR は更新の新しい順に 100 件まで。最後の PR の更新がまだ期間の中なら、その先に期間内の PR が
-    残りうる（merge した PR の更新は merge 以降）ので「100 件まで」と添える。"""
+    残りうる（merge した PR の更新は merge 以降）ので「100 件まで」と添える。
+    fetch_closed_prs は base を絞らないので、default_branch を渡せば数える側で既定の branch 向けの PR だけに絞る（TKP-8）。"""
     cutoff = (
         datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=NO_ISSUE_LOOKBACK_DAYS)
     ).strftime('%Y-%m-%dT%H:%M:%SZ')
     numbers = sorted(
         pr['number'] for pr in prs
         if (pr.get('merged_at') or '') >= cutoff
+        and (not default_branch or (pr.get('base') or {}).get('ref') == default_branch)
         and any(label.get('name') == NO_ISSUE_LABEL for label in (pr.get('labels') or []))
     )
     cut_off = len(prs) >= CLOSED_PRS_PAGE_SIZE and (prs[-1].get('updated_at') or cutoff) >= cutoff
@@ -5373,7 +5367,9 @@ def cmd_today() -> int:
     closed_prs = fetch_closed_prs()
     merged, new_since = merged_design_rows(since, closed_prs)
     _save_since_cache(MERGED_DESIGNS_SINCE_CACHE, REPO, new_since)
-    no_issue_line = no_issue_merge_line(closed_prs)
+    repo_info = rest('GET', f'repos/{REPO}', ok_fail=True)
+    default_branch = repo_info.get('default_branch') if isinstance(repo_info, dict) else None
+    no_issue_line = no_issue_merge_line(closed_prs, default_branch)
     user_actions = user_action_rows(items)
     has_kind_field = any(o.get('fix') for o in orphans) and project_has_kind_field(project_number)
 
@@ -5727,7 +5723,7 @@ def _write_atomic(path: str, text: str) -> None:
         raise
 
 
-def board_view(snap: dict, how: str) -> dict:
+def board_view(snap: dict, how: str, live: bool = False) -> dict:
     """描く側へ渡す形。ready と同じ判定（ready_block_reason）と wave が出たか（wave_has_exited）を
     ここで計算し、描く側は判定を持たない（ready と board の数をずらさない）。"""
     items, repo = snap['items'], snap['repo']
@@ -5780,6 +5776,7 @@ def board_view(snap: dict, how: str) -> dict:
         'rows_total': len(items), 'skipped': skipped, 'issues': issues,
         'blockers': {n: x.get('blocked_by_open_numbers') or [] for n, x in extras.items()},
         'open_prs': {n: x.get('open_pr_numbers') or [] for n, x in extras.items()},
+        **_pr_turn_fields(live), 'tl': _pr_turn_settings()['tl'],
         'wave_blockers': {n: _blocking_wave_numbers(n, items_by_number, extras) for n in waves},
         'not_ready': not_ready,
         'ready': [i['number'] for i in ready_rows(issues, extras)] + [i['number'] for i in ready_feature_rows(issues, extras)],
@@ -5881,7 +5878,8 @@ def cmd_board(opts: dict) -> int:
     if opts['progress']:
         return cmd_board_progress(opts)
     board = _load_board_module()
-    data = board_view(*_board_snapshot(opts))
+    snap, how = _board_snapshot(opts)
+    data = board_view(snap, how, live=how != 'from')  # GitHub を読むときは PR の読みも新しくして数える
     if opts['text']:
         try:
             text = board.render_text(data, opts['scope'])
@@ -5919,6 +5917,9 @@ LOAD_OWNER_MAX = 40
 LOAD_ASSIGNEE_CHUNK = 50  # 1 回の問い合わせで Assignees を引く task の数（超えた分は次の問い合わせ）
 LOAD_ASSIGNEE_LIMIT = 500  # Assignees を引く task の上限（超えた分は表に 1 行で断る）
 LOAD_OVERLAY_SECONDS = 24 * 3600
+LOAD_PR_COMMENTS = 1  # PR の直近のコメントを何本まで読むか（番の数えは最後の 1 本の「記録:」だけ見る。_record_is_latest）
+LOAD_PR_HEAD = 20  # コメントの本文を頭から何字まで控えに残すか（「記録:」で始まるかを見るだけ）
+LOAD_PR_REVIEWS = 20  # PR のレビュー依頼・各人の最新のレビューを何件まで読むか
 LOAD_FETCH_SECONDS = 120  # 板の時刻は取得の終わり。取得中（1 分前後）の変更も重ねるための余裕
 LOAD_POST_STEP_SECONDS = 25  # 書いたあとの表・Assignees の確かめで、gh 1 回を待つ上限（何度か呼ぶので、合計はこれより長くなりうる）
 LOAD_EXIT_UNCHANGED = 3  # --changed で動いた所が無い（表を 1 行も出さない）
@@ -5930,11 +5931,16 @@ _LOAD_PR_QUERY = '''
 query($owner:String!, $name:String!, $first:Int!) {
   viewer { login }
   repository(owner:$owner, name:$name) {
+    defaultBranchRef { name }
     open: pullRequests(states: OPEN, first: $first, orderBy: {field: CREATED_AT, direction: DESC}) {
       totalCount
       nodes {
         ''' + _LOAD_PR_NODE + '''
-        commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
+        baseRefName
+        reviewRequests(first: ''' + str(LOAD_PR_REVIEWS) + ''') { nodes { requestedReviewer { ... on User { login } } } }
+        latestOpinionatedReviews(first: ''' + str(LOAD_PR_REVIEWS) + ''') { nodes { author { login } state submittedAt } }
+        comments(last: ''' + str(LOAD_PR_COMMENTS) + ''') { nodes { body createdAt } }
+        commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }
       }
     }
     merged: pullRequests(states: MERGED, first: $first, orderBy: {field: UPDATED_AT, direction: DESC}) {
@@ -5976,19 +5982,19 @@ def _settings_files() -> list[str]:
 
 
 # 設定の項目ごとの決まり（TKS-R1。土台の harness_setting と同じ順・同じ項目）。
-_HC_KEYS = ('mode', 'auto_sync', 'tasks', 'worktree', 'notify', 'load_on_start')  # 一時の上書き HC_<KEY>
+_HC_KEYS = ('mode', 'auto_sync', 'tasks', 'worktree', 'notify', 'load_on_start', 'pr', 'tl')  # 一時の上書き HC_<KEY>
 _TEMP_OVERRIDES = {'project': 'HIRAI_TASK_PROJECT', 'repo': 'HIRAI_TASK_REPO'}  # 一時の上書きの別名
 _NO_MODE_YML_KEYS = ('project', 'repo')  # mode.yml に項目が無い
 # 4 種（project・repo・load_*・nightly_ci）は、環境変数を使わず対象のリポの settings の file を先に読む（TKS-R1.3）。
 # 環境変数は Claude Code が会話のリポの settings から入れた値で、別のリポで打つと別のリポの Project を持ち込むため。
-_FILE_FIRST_KEYS = ('project', 'repo', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
+_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
 
 
 def _harness_setting_source(key: str) -> tuple[str, str]:
     """設定 1 項目の (値, どこから読んだか) を、土台の harness_setting と同じ順に引く:
     一時の上書き（HC_<KEY>・HIRAI_TASK_PROJECT・HIRAI_TASK_REPO）> 環境変数 TKM_HARNESS_<KEY> >
     settings の file の env > mode.yml（予備。project・repo は無い。load_* はプロジェクトだけ）。無ければ ('', '')。
-    ただし _FILE_FIRST_KEYS の 4 種は環境変数を読まない（一時の上書き > 対象のリポの settings の file > mode.yml。TKS-R1.3）。
+    ただし _FILE_FIRST_KEYS の項目は環境変数を読まない（一時の上書き > 対象のリポの settings の file > mode.yml。TKS-R1.3）。
     値の前後の空白は外す。mode.yml が読めないときは RuntimeError。"""
     up = key.upper()
     names = (['HC_' + up] if key in _HC_KEYS else []) + ([_TEMP_OVERRIDES[key]] if key in _TEMP_OVERRIDES else [])
@@ -6091,8 +6097,19 @@ def _load_pr_row(node: dict, known: dict | None = None) -> dict:
     mergeable = node.get('mergeable')
     # GitHub は計算中に UNKNOWN を返す。その間は前の控えの値を使う（衝突の印が消えたり付いたりしない）
     conflict = mergeable == 'CONFLICTING' if mergeable != 'UNKNOWN' else bool((known or {}).get(node.get('number')))
-    return {'number': node.get('number'), 'draft': bool(node.get('isDraft')), 'conflict': conflict,
-            'author': (node.get('author') or {}).get('login') or '', 'head': node.get('headRefName') or '', 'closes': closes, 'checks': rollup.get('state') or ''}
+    row = {'number': node.get('number'), 'draft': bool(node.get('isDraft')), 'conflict': conflict,
+           'author': (node.get('author') or {}).get('login') or '', 'head': node.get('headRefName') or '', 'closes': closes, 'checks': rollup.get('state') or ''}
+    if 'comments' in node:  # 番の数え（TKP-R4）の材料。無い（merged・古い控え）行は、TL の番を 0 件として扱う
+        row['base'] = node.get('baseRefName') or ''
+        row['review_requests'] = [((x.get('requestedReviewer') or {}).get('login')) or ''
+                                  for x in ((node.get('reviewRequests') or {}).get('nodes') or []) if x]
+        row['reviews'] = [{'author': ((x.get('author') or {}).get('login')) or '', 'state': x.get('state') or '', 'at': x.get('submittedAt') or ''}
+                          for x in ((node.get('latestOpinionatedReviews') or {}).get('nodes') or []) if x]
+        row['comments'] = [{'head': (x.get('body') or '').lstrip()[:LOAD_PR_HEAD], 'at': x.get('createdAt') or ''}
+                           for x in ((node.get('comments') or {}).get('nodes') or []) if x]
+        last = (((node.get('commits') or {}).get('nodes') or [{}])[-1] or {}).get('commit') or {}
+        row['last_commit_at'] = last.get('committedDate') or ''
+    return row
 
 
 def _assignee_logins(node) -> list[str]:
@@ -6122,15 +6139,61 @@ def fetch_load_prs(numbers: list[int] | tuple = ()) -> dict:
     total = opened.get('totalCount')
     return {'key': _board_key(), 'repo': REPO, 'fetched_epoch': time.time(),
             'me': ((data.get('viewer') or {}).get('login')) or '', 'assignees': assignees,
+            'default_branch': ((repo.get('defaultBranchRef') or {}).get('name')) or '',
             'open_total': total if isinstance(total, int) else len(nodes),
             'open': [_load_pr_row(n, known) for n in nodes], 'unknown_assignees': max(0, len(numbers) - len(wanted)),
-            'merged': [_load_pr_row(n) for n in (merged.get('nodes') or []) if n]}
+            'merged': [_load_pr_row(n) for n in (merged.get('nodes') or []) if n], **_pr_turn_settings()}
+
+
+def _pr_turn_settings() -> dict:
+    """番の数えに使う設定: tl（TL の GitHub の名前。無ければ ''）と pr_form（design-and-feature か feature）。読めなければ空の値。"""
+    try:
+        tl, form = _harness_setting('tl').strip(), _harness_setting('pr').strip()
+    except RuntimeError:
+        return {'tl': '', 'pr_form': 'feature'}
+    return {'tl': tl, 'pr_form': form if form == 'design-and-feature' else 'feature'}
+
+
+def _fresh_load_prs() -> dict | None:
+    """PR の読みを打ち直して控えも書き直す（TL が未設定・読めないときは None。番の数えは補助なので board は出す）。"""
+    if not _pr_turn_settings()['tl']:
+        return None
+    try:
+        before = _cached_load_prs() or {}
+        prs = fetch_load_prs()
+        if before.get('deadline_date'):  # 期限の数は board では引かない。前の控えの値を引き継ぐ
+            prs['deadline_date'], prs['deadline_open'] = before['deadline_date'], before.get('deadline_open')
+        _safe_write(LOAD_PR_CACHE, json.dumps(prs, ensure_ascii=False))
+        return prs
+    except (Exception, SystemExit):  # noqa: BLE001 - 打ち直せなければ控えで数える（取得時刻を行に添える）
+        return None
+
+
+def _pr_turn_fields(live: bool) -> dict:
+    """board_view に渡す番の材料: pr_turn（番号 → 番の種類）・pr_cache（PR の読みがあるか。0 件と「読みが無い」を分ける）・
+    pr_note（控えで数えたときの取得時刻。新しく読んだときは空）。live のときは PR の読みを打ち直す。"""
+    prs, fresh = (_fresh_load_prs() if live else None), True
+    if prs is None:
+        prs, fresh = _cached_load_prs(), False
+    if prs is None:
+        return {'pr_turn': {}, 'pr_cache': False, 'pr_note': ''}
+    try:
+        turns = _load_module().pr_turns(prs)
+    except Exception:  # noqa: BLE001 - 番の数えは補助。取れなければ board は出す
+        return {'pr_turn': {}, 'pr_cache': False, 'pr_note': ''}
+    note = '' if fresh else f"（PR の読みは {time.strftime('%H:%M', time.localtime(prs['fetched_epoch']))} 時点）"
+    return {'pr_turn': turns, 'pr_cache': True, 'pr_note': note}
 
 
 def _valid_pr_row(row) -> bool:
     return isinstance(row, dict) and isinstance(row.get('number'), int) and isinstance(row.get('draft'), bool) \
         and isinstance(row.get('closes'), list) and all(isinstance(n, int) for n in row['closes']) \
-        and isinstance(row.get('checks'), str) and isinstance(row.get('author'), str) and isinstance(row.get('conflict'), bool)
+        and isinstance(row.get('checks'), str) and isinstance(row.get('author'), str) and isinstance(row.get('conflict'), bool) \
+        and isinstance(row.get('base', ''), str) and isinstance(row.get('comments', []), list) \
+        and all(isinstance(x, dict) and isinstance(x.get('head'), str) for x in row.get('comments', [])) \
+        and isinstance(row.get('review_requests', []), list) and all(isinstance(x, str) for x in row.get('review_requests', [])) \
+        and isinstance(row.get('reviews', []), list) \
+        and all(isinstance(x, dict) and isinstance(x.get('author'), str) and isinstance(x.get('state'), str) for x in row.get('reviews', []))
 
 
 def _cached_load_prs() -> dict | None:
@@ -6139,6 +6202,7 @@ def _cached_load_prs() -> dict | None:
             or not isinstance(data.get('open'), list) or not isinstance(data.get('merged'), list) \
             or not all(_valid_pr_row(r) for r in data['open'] + data['merged']):
         return None
+    data.update(_pr_turn_settings())  # TL と PR の形は控えに焼かず、読むときの設定で数える
     return data
 
 
@@ -6926,31 +6990,66 @@ def refresh_board_counts() -> None:
         )
     except Exception:
         return
+    _spawn_line_worker()  # 番の数え（レビュー・取り込み）は件数と別の読みなので、背景の子で取り直す（2 分に 1 回の決まりは子が守る）
+
+
+def _spawn_line_worker() -> None:
+    """件数の取り直しの子（line --refresh-worker）を切り離して起こす。起こせなくても何も変えない。"""
+    try:
+        subprocess.Popen([sys.executable, os.path.realpath(__file__), 'line', '--refresh-worker'], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    except Exception:  # noqa: BLE001
+        pass
+
+
+def _ghp_bash(script: str, *args: str, timeout: int) -> subprocess.CompletedProcess:
+    """ghp-path.sh の関数を bash で 1 回呼ぶ（$1 = ライブラリ、$2 = リポの根、$3 以降 = args）。"""
+    return subprocess.run(['bash', '-c', script, 'hirai-task', _ghp_library(), _root(), *args],
+                          capture_output=True, text=True, timeout=timeout)
+
+
+def cmd_line_worker() -> int:
+    """件数の取り直し（背景。`line --refresh` が切り離して起こす）。1. 土台の harness_ghp_refresh background が Project の件数を取り直し、
+    2. 続けて、番の数え（TL の番: レビュー・取り込み）を Python の pr_turns で数えて控えに書く（判定は 1 か所。シェルでは数えない）。
+    どこで失敗しても静かに抜ける（fail-open。前の控えが残る）。番の数えは、前回から HARNESS_GHP_COUNTS_STALE 秒（既定 2 分）経つまで飛ばす。"""
+    if not os.path.isfile(_ghp_library()):
+        return 0
+    try:
+        _ghp_bash('. "$1" && harness_ghp_refresh background "$2"', timeout=60)
+        if _ghp_bash('. "$1" && harness_ghp_turn_stale "$2"', timeout=10).returncode != 0:
+            return 0
+        counts = {}
+        if _pr_turn_settings()['tl']:  # TL が未設定なら PR を読まず、時刻（turn_epoch）だけ進める
+            _require_repo()
+            counts = _load_module().turn_counts(fetch_load_prs())
+        _ghp_bash('. "$1" && harness_ghp_write_turns "$2" "$3" "$4"', str(counts.get('review', '')), str(counts.get('ingest', '')), timeout=10)
+    except (Exception, SystemExit):  # noqa: BLE001 - 取り直しは補助。gh の失敗・設定の誤りで会話を止めない
+        return 0
+    return 0
 
 
 def cmd_line(tail: list[str]) -> int:
     """会話の開始時と画面下に出す、やることの 1 行（件数の控えを読むだけ）を標準出力へ出す。
     土台の hooks/session-start.sh と scripts/statusline.sh が `tasks: github-project` のときに呼ぶ。
-    --refresh を付けると、出したあとに件数の取り直し（harness_ghp_refresh background。Project の見分けは
-    24 時間に 1 回・件数は 2 分に 1 回まで）を切り離して背景で起こす。付けない呼び出しは控えを読むだけ
+    --refresh を付けると、出したあとに件数の取り直し（cmd_line_worker。Project の見分けは 24 時間に 1 回・件数と番の数えは
+    2 分に 1 回まで）を切り離して背景で起こす。付けない呼び出しは控えを読むだけ
     （画面下は何度も呼ばれるので gh を打たせない）。控えが無い・form が ghp でないときは何も出さず exit 0
     （呼ぶ側は行が空かで分ける）。ライブラリが無い・bash が無いときも exit 0。"""
+    if tail == ['--refresh-worker']:
+        return cmd_line_worker()
     if any(a != '--refresh' for a in tail):
         die('使い方: hirai-task line [--refresh]', 2)
     library = _ghp_library()
     if not os.path.isfile(library):
         return 0
-    script = '. "$1" && { harness_ghp_line "$2" 2>/dev/null; true; }'
-    if '--refresh' in tail:
-        script += ' && { harness_ghp_refresh_async background "$2"; true; }'
     try:
-        res = subprocess.run(
-            ['bash', '-c', script, 'hirai-task', library, _root()],
-            capture_output=True, text=True, timeout=10,
-        )
+        res = _ghp_bash('. "$1" && { harness_ghp_line "$2" 2>/dev/null; true; }', timeout=10)
     except Exception:
         return 0
     sys.stdout.write(res.stdout)
+    sys.stdout.flush()
+    if '--refresh' in tail:
+        _spawn_line_worker()
     return 0
 
 

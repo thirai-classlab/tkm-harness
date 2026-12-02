@@ -161,7 +161,15 @@ migrate_line=""
 if command -v harness_setting_from_yml_only >/dev/null 2>&1 && [ -n "$(harness_setting_from_yml_only "$root" 2>/dev/null || true)" ]; then
   migrate_line="[harness] mode.yml にだけある設定（$(harness_setting_from_yml_only "$root" 2>/dev/null | sed 's/ /・/g')）は settings の env（TKM_HARNESS_MODE など）へ移せます。mode は .claude/settings.local.json・ほかは .claude/settings.json（/tkm-harness:update）"
 fi
-settings_line="tkm-harness ${plugin_version:+v${plugin_version}・}tasks: ${tasks_form}・worktree: ${cfg_worktree:-off}・notify: ${cfg_notify:-off}"
+# PR の形 (TKP-2)。台帳の形で design-and-feature が書かれていたら断りを同じ行に足す (行は増やさない)
+cfg_pr="feature"; pr_raw=""
+if command -v harness_pr_form >/dev/null 2>&1; then
+  cfg_pr="$(harness_pr_form "$root" 2>/dev/null || echo feature)"
+  pr_raw="$(harness_setting pr "$root" 2>/dev/null || true)"
+fi
+pr_part="pr: ${cfg_pr:-feature}"
+if [ "$pr_raw" = "design-and-feature" ] && [ "${cfg_pr:-feature}" = "feature" ]; then pr_part="pr: feature（台帳の形では 2 本の形を使わない）"; fi
+settings_line="tkm-harness ${plugin_version:+v${plugin_version}・}tasks: ${tasks_form}・worktree: ${cfg_worktree:-off}・notify: ${cfg_notify:-off}・${pr_part}"
 # Orca を使う設定のリポだけ、CLI が在るかを足す。hook は時間が短いので command -v だけ（一覧は引かない）
 case "${cfg_notify:-off}:${cfg_worktree:-off}" in
   orca:*|*:warn|*:block)

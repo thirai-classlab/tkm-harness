@@ -114,6 +114,9 @@ def clip_width(text, width: int) -> str:
     return out + '…'
 
 
+INGEST_CI = ('緑', '検査なし')  # 取り込みに数える CI の状態（検査の無い導入先も通す）
+
+
 def ci_state(pr: dict) -> str:
     """PR の CI の状態（緑・赤・実行中・検査なし）。検査の無いリポは 検査なし（70 に上げない）。"""
     checks = (pr.get('checks') or '').upper()
@@ -478,7 +481,10 @@ def build(view: dict, prs: dict, assign: dict, settings: dict, trees: dict | Non
                  'tree_names': {int(k): v for k, v in ((trees or {}).get('names') or {}).items()},
                  'signature': signature(people), 'fetched_at': view.get('fetched_at', ''), 'how': view.get('how', '')}
     model_out['running'] = running_rows(model_out)
-    model_out['turn'] = turn_rows(view, prs, tasks)
+    turns = pr_turns(prs)  # 1 回だけ数える
+    model_out['turn'] = turn_rows(view, prs, tasks, turns)
+    model_out['engineer'] = engineer_rows(prs, name_of, turns=turns)
+    model_out['self'] = engineer_rows(prs, name_of, TURN_SELF, turns)
     return model_out
 
 
@@ -591,16 +597,104 @@ def running_rows(model: dict) -> list[dict]:
     return sorted(rows, key=lambda r: (r['dev'], ranks.get((r['section_number'], r['section_label']), len(ranks))))
 
 
-def turn_rows(view: dict, prs: dict, tasks: dict) -> list[dict]:
-    """「あなたの番」の行（いま材料が取れるものだけ。GitHub は叩かない）: 取り込み待ちの PR・判断待ち・人の作業。"""
-    rows: list[dict] = []
-    me = prs.get('me') or ''
-    ready_prs = []
+RECORD_MARK = '記録:'  # TL が会話で承認したとき、AI が PR に残すコメントの書き出し（作者が TL の PR の承認の記録）
+TURN_INGEST, TURN_REVIEW, TURN_ENGINEER = '取り込み', hirai_board.REVIEW_TURN, 'エンジニアの番'
+TURN_SELF = '作業中（TL 自身）'
+PR_FORM_DESIGN_AND_FEATURE = 'design-and-feature'
+
+
+def _same_login(a: str, b: str) -> bool:
+    return bool(a) and bool(b) and a.casefold() == b.casefold()
+
+
+def _tl_review(pr: dict, tl: str) -> dict:
+    """TL の最新の Approve／変更依頼（コメントだけのレビューは数えない。読みは latestOpinionatedReviews）。無ければ {}。"""
+    for review in pr.get('reviews') or []:
+        if _same_login(review.get('author') or '', tl) and (review.get('state') or '').upper() not in ('COMMENTED', 'PENDING', 'DISMISSED'):
+            return review
+    return {}
+
+
+def _tl_review_state(pr: dict, tl: str) -> str:
+    """TL の最新の Approve／変更依頼の状態（APPROVED など）。無ければ ''。"""
+    return (_tl_review(pr, tl).get('state') or '').upper()
+
+
+def _after_last_commit(pr: dict, at: str) -> bool:
+    """承認（または「記録:」）が最後の commit より後か。日付が片方でも無い（古い控え）ときは True（今までの判定）。"""
+    committed = pr.get('last_commit_at') or ''
+    return not committed or not at or at > committed  # ISO 8601 の UTC（Z）なので文字列の比べで足りる
+
+
+def _record_is_latest(pr: dict) -> bool:
+    """最後のコメントが「記録:」で始まり、最後の commit より後（作者が TL の PR で、TL が会話で承認し、AI がそれを残した印）。"""
+    comments = pr.get('comments') or []
+    return bool(comments) and (comments[-1].get('head') or '').lstrip().startswith(RECORD_MARK) \
+        and _after_last_commit(pr, comments[-1].get('at') or '')
+
+
+def pr_turn(pr: dict, default_branch: str = '', tl: str = '', viewer: str = '', pr_form: str = '') -> str:
+    """開いている PR がだれの番か: レビュー・取り込み（TL の番）・作業中（TL 自身）・エンジニアの番・''（どれでもない）。
+    TL が未設定（空）のときは TL の番を数えない（Draft はエンジニアの番）。取り込みは viewer が TL の会話にだけ数える。
+    base が既定の branch でない PR を設計の PR と見るのは pr_form が design-and-feature のときだけ（feature の形で積み上げた PR は普通の PR）。"""
+    requested = [x for x in pr.get('review_requests') or [] if _same_login(x, tl)]
+    if tl and requested:
+        return TURN_REVIEW
+    engineer = TURN_ENGINEER if pr.get('draft') else ''
+    if not tl:
+        return engineer
+    design_pr = pr_form == PR_FORM_DESIGN_AND_FEATURE and bool(pr.get('base') and default_branch and pr['base'] != default_branch)
+    ingestable = (pr.get('closes') or design_pr) and ci_state(pr) in INGEST_CI and not pr.get('conflict')  # 検査が赤・実行中でなく、衝突が無い
+    if _same_login(pr.get('author') or '', tl):  # 作者への依頼と自分の Approve は GitHub が受け付けない。承認は会話で、AI が「記録:」で残す
+        if ingestable and _record_is_latest(pr) and _same_login(viewer, tl):
+            return TURN_INGEST
+        return TURN_SELF
+    approved = _tl_review_state(pr, tl) == 'APPROVED' and _after_last_commit(pr, _tl_review(pr, tl).get('at') or '')
+    if approved and ingestable:
+        return TURN_INGEST if _same_login(viewer, tl) else ''
+    return engineer
+
+
+def pr_turns(prs: dict) -> dict[int, str]:
+    """開いている PR の番号 → 番の種類。判定はここ 1 か所（board・load・開始時の 1 行が同じ結果を使う）。
+    prs の tl（TL の GitHub の名前。無ければ TL の番は数えない）・pr_form・me（読んだ人）・default_branch を使う。"""
+    tl, form = prs.get('tl') or '', prs.get('pr_form') or ''
+    me, default_branch = prs.get('me') or '', prs.get('default_branch') or ''
+    out: dict[int, str] = {}
+    for pr in prs['open']:
+        kind = pr_turn(pr, default_branch, tl, me, form)
+        if kind:
+            out[pr['number']] = kind
+    return out
+
+
+def turn_counts(prs: dict) -> dict[str, int]:
+    """開始時の 1 行に出す数: レビュー・取り込み（TL の番）。"""
+    kinds = list(pr_turns(prs).values())
+    return {'review': kinds.count(TURN_REVIEW), 'ingest': kinds.count(TURN_INGEST)}
+
+
+def engineer_rows(prs: dict, name_of=lambda x: x, kind: str = TURN_ENGINEER, turns: dict | None = None) -> list[dict]:
+    """エンジニアの番（Draft の PR）。作者ごと: [{'author', 'name', 'prs': [番号]}]。kind に TURN_SELF を渡すと TL 自身の作業中。"""
+    turns, by_author = pr_turns(prs) if turns is None else turns, {}
     for pr in sorted(prs['open'], key=lambda p: p['number']):
-        if me and (pr.get('author') or '') == me and ci_state(pr) == '緑' and not pr.get('conflict'):
-            ready_prs.append({'number': pr['number'], 'draft': bool(pr.get('draft'))})
+        if turns.get(pr['number']) == kind:
+            by_author.setdefault(pr.get('author') or '', []).append(pr['number'])
+    return [{'author': a, 'name': name_of(a) or '—', 'prs': n} for a, n in sorted(by_author.items())]
+
+
+def turn_rows(view: dict, prs: dict, tasks: dict, turns: dict | None = None) -> list[dict]:
+    """「あなたの番」の行（いま材料が取れるものだけ。GitHub は叩かない）: レビュー・取り込み待ちの PR・判断待ち・人の作業。
+    レビューは TL へのレビュー依頼がある PR（Draft でも）、取り込みは TL が Approve した PR（TL の会話だけ）。"""
+    rows: list[dict] = []
+    turns = pr_turns(prs) if turns is None else turns
+    drafts = {pr['number']: bool(pr.get('draft')) for pr in prs['open']}
+    design_prs = [{'number': n, 'draft': drafts[n]} for n in sorted(turns) if turns[n] == TURN_REVIEW]
+    ready_prs = [{'number': n, 'draft': drafts[n]} for n in sorted(turns) if turns[n] == TURN_INGEST]
+    if design_prs:
+        rows.append({'kind': TURN_REVIEW, 'prs': design_prs, 'numbers': []})
     if ready_prs:
-        rows.append({'kind': '取り込み', 'prs': ready_prs, 'numbers': []})
+        rows.append({'kind': TURN_INGEST, 'prs': ready_prs, 'numbers': []})
     live = [t for t in sorted(tasks.values(), key=lambda t: t['number'])
             if hirai_board.is_task(t) and hirai_board.is_open(t) and t.get('kind') != 'feature']
     decide = [t['number'] for t in live if t.get('status') == STATUS_DECISION]
@@ -758,6 +852,20 @@ def _running_lines(model: dict) -> list[str]:
     return out
 
 
+def _engineer_lines(model: dict) -> list[str]:
+    """エンジニアの番（Draft の PR）と、TL 自身が動かしている PR。作者ごとに 1 行。TL の番ではないので あなたの番 には出さず、作業中の詳細に出す。"""
+    out: list[str] = []
+    for title, rows in ((f'{TURN_ENGINEER}（Draft）', model.get('engineer') or []), (TURN_SELF, model.get('self') or [])):
+        if not rows:
+            continue
+        out.append(f'{title} {sum(len(r["prs"]) for r in rows)}')
+        for r in rows:
+            shown = r['prs'][:TURN_MAX]
+            body = '・'.join(f'PR #{n}' for n in shown) + (f' ほか {len(r["prs"]) - TURN_MAX}' if len(r['prs']) > TURN_MAX else '')
+            out.append(f' {plain(r["name"])}  {body}')
+    return out
+
+
 def _section_mark(task: dict) -> str:
     return f"（{task['section']}）" if task.get('section') else ''
 
@@ -800,7 +908,7 @@ def _turn_lines(model: dict) -> list[str]:
     width = max(disp_width(r['kind']) for r in rows)
     for r in rows:
         if r['prs']:
-            body = '、'.join(f"PR #{p['number']}（{'Draft・' if p['draft'] else ''}緑）" for p in r['prs'][:TURN_MAX]) \
+            body = '、'.join(f"PR #{p['number']}" + ('（Draft）' if p['draft'] else '') for p in r['prs'][:TURN_MAX]) \
                 + (f" ほか {len(r['prs']) - TURN_MAX}" if len(r['prs']) > TURN_MAX else '')
         else:
             shown = r['numbers'][:TURN_MAX]
@@ -837,7 +945,7 @@ def render(model: dict, age_minutes: int | None = None, extra: list | tuple = ()
         top += [''] + notes if notes else []
         blocks.append(top)
     if part in ('both', 'detail'):
-        low = [_heading('作業中の詳細（いま動いているもの）')] + _running_lines(model)
+        low = [_heading('作業中の詳細（いま動いているもの）')] + _running_lines(model) + _engineer_lines(model)
         people = _people_lines(model)
         low += [''] + people if people else []
         notes = []

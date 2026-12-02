@@ -37,11 +37,11 @@ paths:
 
 ## PR
 
-- **1 PR = 1 feature**: 実装者は、1 つの feature（台帳の形は 1 つの task ファイル）の完了条件を 1 PR にする。差分が 500 行を超えるなら feature を割って下の PR から積み、FE と BE を同時に進めるときだけ層で PR を分ける ／ 例: 下の PR が squash で入ったら `hirai-pr-retarget <PR 番号> <既定ブランチ>`（土台の `bin/`。Bash ツールでは PATH に入る）で付け替えて CI を走らせ直す ／ 失効: なし
-- **本文に閉じる参照を入れる**: 実装者は、PR 本文にその feature の task の `Closes #<n>` を 1 行ずつ全部入れる（台帳の形は `task-<id>` を書く）。部分の PR は残りの完了条件を別 task へ移してから `Closes` にする ／ 例: `Closes #482`・`Closes #483` ／ 失効: なし
+- **1 PR = 1 feature（形は設定 `pr`）**: 実装者は、既定の `feature` では 1 つの feature（台帳の形は 1 つの task ファイル）の完了条件を 1 PR にし、`design-and-feature`（台帳の形では使わない）では 1 つの feature に設計の PR（base は機能の branch）と機能の PR（base は既定の branch）の 2 本を出す。差分が 500 行を超えるなら feature を割って下の PR から積み、FE と BE を同時に進めるときだけ層で PR を分ける ／ 例: 下の PR が squash で入ったら `hirai-pr-retarget <PR 番号> <既定ブランチ>`（土台の `bin/`。Bash ツールでは PATH に入る）で付け替えて CI を走らせ直す ／ 失効: なし
+- **本文に閉じる参照を入れる**: 実装者は、PR 本文にその feature の task の `Closes #<n>` を 1 行ずつ全部入れる（台帳の形は `task-<id>` を書く）。`feature` の形では Draft の PR を開いた時点では書かず、実装を積んでから足す（TL の番の「取り込み」は、本文の `Closes` と TL の Approve で数える）（`design-and-feature` の設計の PR には書かない）。部分の PR は残りの完了条件を別 task へ移してから `Closes` にする ／ 例: `Closes #482`・`Closes #483` ／ 失効: なし
 - **PR の本文は導入先の型で書く**: 実装者は、PR の本文を導入先の PR の雛形（`.github/`・`docs/`・直下・`PULL_REQUEST_TEMPLATE/`）の節の順のまま書く。雛形も検査も無いときだけ、頭の種別を 見える変更 / 見えない変更 / 設計・決定の文書 / release の 1 つにし、release のほかは「何のため・どう解決するか」と「基本設計の全体像のどこが変わるか」を埋める ／ 例: 「困っていること」に「担当者が一覧を開くたびに数え直す（週 3 回・#12）」と書く ／ 失効: なし
 - **画面は絵を貼る**: 実装者は、画面を変える PR に前後の絵を、画面が変わる設計の PR にこれからの絵を `hirai-pr-asset` で置いて貼る ／ 例: 一覧の前と後を左右に並べる ／ 失効: なし
-- **merge を頼む前に合格を見る**: メインエージェントは、`gh pr checks <n>` で必須の検査が全て pass、AI レビューが CRITICAL・HIGH 0 件で終わっていることを見てから、user に merge を頼む。止まっているときは手元で通した CI の結果を PR に書く ／ 例: `gh pr checks 482` が全行 pass ／ 失効: なし
+- **TL にレビューを頼む前に合格を見る**: メインエージェントは、`gh pr checks <n>` で必須の検査が全て pass、AI レビューが CRITICAL・HIGH 0 件で終わっていることを見てから、TL にレビューを頼む（`gh pr edit <n> --add-reviewer <TL>`。TL は設定 `TKM_HARNESS_TL`。承認は TL の Approve、取り込みは TL がする）。止まっているときは手元で通した CI の結果を PR に書く ／ 例: `gh pr checks 482` が全行 pass ／ 失効: なし
 
 ---
 背景・過去の経緯・事故記録: `docs/rules-reference/`

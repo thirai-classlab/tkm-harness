@@ -8,7 +8,7 @@ description: GitHub Project でやること（wave・feature・task の issue �
 `rules/tasks.md`（T1）の `paths:` は `docs/` の書類にしか当たらず、`hirai-task` と `gh` だけで進む作業では読まれない。そのため GitHub Project の形の規範はこの skill に置く（v2.7.0 で `tasks.md` から移した）。
 
 - **正本は Project**: メインエージェントは、やることの正本を GitHub の issue と Project に置き、着手前に `gh issue view <n>` で本文と依存を読む ／ 例: `hirai-task ready` で着手できる issue を出す ／ 失効: 外部トラッカー（Asana / Jira）に正本を移したとき
-- **3 段**: メインエージェントは、仕事を wave → feature → task の 3 段（項目「種別」と sub-issue）で組み、PR は feature ごとに 1 本にしてその feature の task を全部閉じる ／ 例: feature #10 の PR の本文に `Closes #11`・`Closes #12` を書く ／ 失効: なし
+- **3 段**: メインエージェントは、仕事を wave → feature → task の 3 段（項目「種別」と sub-issue）で組み、PR の形は設定 `pr`（`TKM_HARNESS_PR`）で決める。既定の `feature` は feature ごとに 1 本でその feature の task を全部閉じ、`design-and-feature` は 1 つの feature に設計の PR（base は機能の branch）と機能の PR（base は既定の branch）の 2 本を出す ／ 例: `feature` の形なら feature #10 の PR の本文に `Closes #11`・`Closes #12` を書く ／ 失効: なし
 - **Status は 8 値**: メインエージェントは、Status を次の 8 値で扱う。承認待ち / 着手可 / 判断待ち / 依存待ち / 進行中 / レビュー中 / 完了 / 保留。レビュー中と完了は原則として組込の自動化が動かす（進行中・レビュー中・空 のまま閉じた task は `today` が 完了 にする）。自動化が動かない PR（既定の branch 以外向け）のときだけ `hirai-task review <n>` で レビュー中 にする ／ 例: 既定の branch 向けの PR は出せばレビュー中になる ／ 失効: なし
 - **feature の着手可は人だけ**: メインエージェントは、feature の着手を人がボードで「着手可」にするまで待ち、自分では動かさない ／ 例: feature が着手可で、未完了の blocked by が無ければ（先の wave が出ていなくても。着手可が wave の門を越えてよいの意思表示）、子の task はあとから足したものも `hirai-task start` で着手してよい（feature が承認待ちの間は呼ばない） ／ 失効: なし
 - **完了条件は検証可能に**: メインエージェントは、issue の完了条件を再現コマンドか観察可能な事実で書く ／ 例: 「ログイン E2E が green」「`GET /health` が 200 を返す」 ／ 失効: なし
@@ -18,6 +18,8 @@ description: GitHub Project でやること（wave・feature・task の issue �
 - **見回りが出す警告**: メインエージェントは、today の orphans が出す種別なしの行に「直す: `hirai-task set <n> 種別 task（feature・wave・設計メモならその値）`」を見たら、その行が feature・wave・設計メモなら種別をその値にして打つ。`set`・`start` は相手の種別が空だと同じ直し方つきの stderr に警告 1 行（止めない）。直近 7 日の `no-issue` ラベルの merge（既定の branch 向け。設計の PR もここに数える）は、issue を付け忘れた PR が混じっていないかを見る ／ 例: `no-issue の merge（7 日）3 件: #11・#12・#13` ／ 失効: 正本を GitHub 以外へ移したとき
 
 ## 承認の場所とカード（v2.8.0）
+
+承認は 3 つに分かれる。設計の承認は PR の Approve（PR は Draft で出し、AI が `gh pr edit <n> --add-reviewer <TL>` で TL にレビューを頼み、TL が GitHub の Approve を押したら承認。TL は設定 `TKM_HARNESS_TL`。ラベルは使わない。実装を積んだら同じ TL にもう一度頼み、2 度目の Approve のあと TL が Ready for review にして squash で取り込む。作者が TL の PR は依頼を出せないので、TL が会話で承認し、AI が PR に「記録: …」で始まるコメントを残す）、着手の承認は承認ビュー（人が「着手可」に動かす）、取り込み（merge）は TL がする。取り込みは承認ではなく、AI は承認する・Draft を外す・`gh pr merge` を打つ、をしない。
 
 - **着手の承認は承認ビューで受ける**: メインエージェントは、承認待ちの feature の本文の先頭に承認カードを置き、`hirai-task card <n> --sync` で項目「ひとこと」「推奨」に写す ／ 例: 会話では「承認ビューに 3 件あります（推奨: 承認する 2・承認しない 1）」と件数を伝える ／ 失効: 承認を別の場（会議・外部の道具）に移したとき
 - **承認ビューの答えを拾う**: メインエージェントは、会話の最初に `hirai-task comments` で承認ビューの答え（承認しない・直して出し直す・条件つき）を拾い、カードと本文の承認の記録を直す ／ 例: 「直して出し直す: 範囲を画面 1 つに」→ カードを直して `--sync` ／ 失効: なし
@@ -45,7 +47,7 @@ description: GitHub Project でやること（wave・feature・task の issue �
 
 ### 会話の始まりに表が入る（コーディネーターの会話）
 
-親がいない会話（コーディネーター）には、会話の始まり・`/clear`・圧縮のあと（SessionStart の startup・resume・clear・compact）に、`hirai-task load --cached` の表が `additionalContext` として丸ごと入る（GitHub は叩かない。控えの古さを 1 行添える。控えが無ければ「進みの表の控えがありません（`hirai-task load` で作る）」の 1 行だけ）。担当の会話・GitHub Project で回さないリポ・親の有無を判定できないとき（1 行で断る）は入らない。`TKM_HARNESS_LOAD_ON_START=off`（settings.json の env）で止める（既定は入れる）。このほか、コーディネーターの会話では、振り出し（`orca orchestration worker-start`・`orca worktree set --issue`・`hirai-task` / `gh-task.sh` の `assign`・`start`）と完了（`done`・`after-merge`・`gh pr merge`）のあとに、hook が人の画面（systemMessage）と AI の context の両方へ必ず 1 回出す（段・担当・順番が hook の前回から動いていれば全体の 1 行と作業中の詳細、動いていなければ全体の 1 行だけ。`assign` や `start` が自分の出力に表を出したあとでも出る。AI が出力を切っても人の画面に出る。同じ表を貼り直さない。GitHub は叩かず、控えが無い・load が失敗・空・8 秒で返らないときは出ない）。このほかの時機は、上の表のとおり `assign`・`start`・`done`・`after-merge` の出力の最後と、担当からの知らせを受けたとき。
+親がいない会話（コーディネーター）には、会話の始まり・`/clear`・圧縮のあと（SessionStart の startup・resume・clear・compact）に、`hirai-task load --cached` の表が `additionalContext` として丸ごと入る（GitHub は叩かない。控えの古さを 1 行添える。控えが無ければ「進みの表の控えがありません（`hirai-task load` で作る）」の 1 行だけ）。担当の会話・GitHub Project で回さないリポ・親の有無を判定できないとき（1 行で断る）は入らない。`TKM_HARNESS_LOAD_ON_START=off`（settings.json の env）で止める（既定は入れる）。このほか、コーディネーターの会話では、振り出し（`orca orchestration worker-start`・`orca worktree set --issue`・`hirai-task` / `gh-task.sh` の `assign`・`start`）と完了（`done`・`after-merge`。人が取り込んだあとは `hirai-task after-merge`）のあとに、hook が人の画面（systemMessage）と AI の context の両方へ必ず 1 回出す（段・担当・順番が hook の前回から動いていれば全体のサマリー（wave の表を含む）と作業中の詳細、動いていなければ全体のサマリー（wave の表を含む）だけ。`assign` や `start` が自分の出力に表を出したあとでも出る。AI が出力を切っても人の画面に出る。同じ表を貼り直さない。GitHub は叩かず、控えが無い・load が失敗・空・8 秒で返らないときは出ない）。このほかの時機は、上の表のとおり `assign`・`start`・`done`・`after-merge` の出力の最後と、担当からの知らせを受けたとき。
 
 ### 担当を Orca で立てるとき（表の「担当」と「いまやっていること」の出どころ）
 
@@ -57,8 +59,8 @@ description: GitHub Project でやること（wave・feature・task の issue �
 
 ### 表の読み方
 
-- **2 つのかたまり（4.4.0）**: 表は「サマリー」（全体の進み・残りの内訳・セクションの表・あなたの番）と「作業中の詳細」（自分の担当・ほかの開発者・人ごと・担当の居ないもの）に分かれ、間は空行 2 つ。`hirai-task load --summary`・`--detail` で片方だけ出る。会話の最初の hook はサマリーだけ、振り出し・完了のあとの hook は詳細だけ（頭に全体の 1 行）。どの行も幅 120 桁以内。
-- **表の形**: 桁をそろえた平文（Markdown の表は使わない。全角は幅 2 で数える）。1 行目は `全体 完了/全体（%）`・保留を除いた %・期限の残り件数。次に セクションごとに 1 行（完了/全体と「次のタスク」＝そのセクションで着手順がいちばん若い開いている task 1 件と、だれの番か［進行中・レビュー中・着手可・人・判断・承認待ち・依存待ち・保留］と担当者）。その次が「いま動いている」（feature・task の番号・段の語・担当）、「人ごと（開いている task）」（担当者ごと・状態ごと）、「あなたの番」（取り込み待ちの PR・判断待ち・人の作業）、最後に担当の居ないもの
+- **2 つのかたまり（4.4.0）**: 表は「サマリー」（全体の進み・残りの内訳・セクションの表・あなたの番）と「作業中の詳細」（自分の担当・ほかの開発者・人ごと・担当の居ないもの）に分かれ、間は空行 2 つ。`hirai-task load --summary`・`--detail` で片方だけ出る。会話の最初の hook はサマリーだけ、振り出し・完了のあとの hook は詳細だけ（頭に全体のサマリー〔wave の表を含む〕）。どの行も幅 120 桁以内。
+- **表の形**: 桁をそろえた平文（Markdown の表は使わない。全角は幅 2 で数える）。1 行目は `全体 完了/全体（%）`・保留を除いた %・期限の残り件数。次に セクションごとに 1 行（完了/全体と「次のタスク」＝そのセクションで着手順がいちばん若い開いている task 1 件と、だれの番か［進行中・レビュー中・着手可・人・判断・承認待ち・依存待ち・保留］と担当者）。その次が「いま動いている」（feature・task の番号・段の語・担当）、「人ごと（開いている task）」（担当者ごと・状態ごと）、「あなたの番」（レビュー待ちの PR〔TL へのレビュー依頼が付いたもの。Draft でも〕・取り込み待ちの PR〔TL の最新のレビューが Approve で、そのあとに TL への依頼が無く、本文に `Closes` があるもの。TL の会話にだけ数える〕・判断待ち・人の作業。そのほかの Draft の PR はエンジニアの番、作者が TL の PR は「作業中（TL 自身）」として、どちらも「作業中の詳細」に出る。TL は設定 `TKM_HARNESS_TL` で、無ければ TL の番は数えない。base が既定の branch でない PR を設計の PR と見るのは `pr` が `design-and-feature` のときだけ）、最後に担当の居ないもの
 - 進捗は申告でなく実物で決まる（段の語は 着手＝20／draft＝50／ready＝60／CI 緑＝70／merge 済み＝90。止まりは CI 赤・衝突の語）: 0 着手前／20 進行中・レビュー中（PR なし）／50 draft の PR／60 ready で CI が走っているか赤・検査なし／70 CI 緑／90 merge 済みで issue が開いている（Status が 完了 の開いた issue も）／100 issue が閉じた。控えに無い（新しい）issue は 0% で、完了に数えない
 - **止まっているもの**: CI が赤・PR が衝突している task は、「いま動いている」の段の語（CI 赤・衝突）と、担当の居ないものの行の `#n（CI 赤）` に出る（draft の CI 赤は出さない）
 - **担当の列**: 自分の作業のセッションの名前と順番は手元の控え（git の管理ディレクトリの下の `hirai-task/load-assign.json`）から、ほかの人の行は GitHub の Assignees の名前から出す（Project に「担当」の項目は足さない）。閉じた task は割り振りの順番の後ろの 3 つだけ

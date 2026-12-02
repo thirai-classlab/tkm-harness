@@ -4,7 +4,8 @@
 
 - **完了の定義**: メインエージェントは、commit 前に build・test・lint を通す ／ 例: `npm run build && npm test && npm run lint` ／ 失効: CI が必ず同等の検査で落ちる構成になったら
 - **commit 粒度**: メインエージェントは、1 commit = 1 機能または 1 修正で切り、各 commit を単体でテストが通る状態に保つ ／ 例: 実装と無関係な整形は別 commit にする ／ 失効: なし
-- **承認が要る操作**: メインエージェントは、main への push / PR merge / 本番 deploy / DB migration / secrets 操作の前にユーザー承認を取る（頼み方は「承認はカードで求める」参照） ／ 例: `git push origin main` は提案して止まる（`settings.json` の `ask` でも止まる） ／ 失効: なし
+- **承認が要る操作**: メインエージェントは、main への push / 本番 deploy / DB migration / secrets 操作の前にユーザー承認を取る（頼み方は「承認はカードで求める」参照） ／ 例: `git push origin main` は提案して止まる（`settings.json` の `ask` でも止まる） ／ 失効: なし
+- **AI がしないこと**: メインエージェントとサブエージェントは、承認する・Draft を外す・取り込む（`gh pr merge`）・検査を緩める・承認なしに戻せない操作をする・秘密の値を出す、をせず、TL へのレビュー依頼（`gh pr edit <n> --add-reviewer <TL>`）で渡す ／ 例: 実装を積み終えたら TL にレビューを頼んで止まる ／ 失効: なし
 - **`loop`（自動で進む）のとき**: メインエージェントは、mode が `loop`（settings の `TKM_HARNESS_MODE`）のとき確認を求めず作業を続ける。
   止まるのは 3 つ — ユーザーの停止指示 / タスク完了 / 続けられないエラー。
   新しい設計の追加・決めた内容の変更・元に戻せない操作は、`loop` でも承認を取る ／ 例: 実装中の方式選択は自律、新しい設計メモの起案は承認 ／ 失効: なし

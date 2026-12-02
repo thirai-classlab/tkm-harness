@@ -6,7 +6,7 @@ set -uo pipefail
 ROOT="${1:-$(CDPATH= builtin cd -- "$(dirname "${BASH_SOURCE[0]}")/.." && builtin pwd -P)}"
 # 呼ぶ側の会話の値を持ち込まない
 unset CLAUDECODE CLAUDE_PROJECT_DIR CLAUDE_PLUGIN_ROOT CLAUDE_CONFIG_DIR ORCA_WORKTREE_ID HC_TASKS HC_WORKTREE HC_NOTIFY \
-  TKM_HARNESS_TASKS TKM_HARNESS_WORKTREE TKM_HARNESS_NOTIFY GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+  TKM_HARNESS_TASKS TKM_HARNESS_WORKTREE TKM_HARNESS_NOTIFY HC_PR TKM_HARNESS_PR GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
 
 T="$(mktemp -d)" && T="$(CDPATH= builtin cd -- "$T" && builtin pwd -P)" || exit 1
 trap 'rm -rf "$T"' EXIT
@@ -169,7 +169,7 @@ has "$o" '"deny"' lib-guard
 ss() { env HOME="$T/home" PATH="${1:+$1:}$BASE_PATH" CLAUDE_PLUGIN_ROOT="$ROOT" CLAUDE_PROJECT_DIR="$T/R" HARNESS_UPDATE_CHECK=off \
   bash "$ROOT/hooks/session-start.sh" 2>&1 </dev/null; }
 : > "$FAKE_LOG"
-cfg off orca; o="$(ss "$FN" | head -1)"; has "$o" 'notify: orca・Orca: 使える' line-notify
+cfg off orca; o="$(ss "$FN" | head -1)"; has "$o" 'notify: orca・pr: feature・Orca: 使える' line-notify
 cfg warn off; o="$(ss "$FN" | head -1)"; has "$o" 'Orca: 使える' line-warn
 cfg block off; o="$(ss "" | head -1)"
 has "$o" 'Orca: 見つからない（orca の CLI が無い。/tkm-harness:onboard）' line-missing
