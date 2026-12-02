@@ -2,10 +2,11 @@
 """
 hirai_progress.py — `hirai-task board --progress` が描く、進みの表（担当と「いまやっていること」つき）。
 
-計算は hirai_load.build を使い回す（全体の数・セクション・段・止まりを二重に作らない）。ここが足すのは次の 3 つ。
-  1. 担当: `orca worktree list --json` の作業ツリー（表示名・linkedIssue・linkedPR・comment）を第一の元にし、
-     worker-list・task-list・inbox で補う。Orca が無い（PATH に無い・exit が 0 でない・JSON が読めない）ときは
-     開いている PR の head の branch 名の頭の番号 → issue の Assignees の順で引く
+計算は hirai_load.build を使い回す（全体の数・セクション・段・止まりを二重に作らない）。担当は GitHub の Assignees だけで
+決める（hirai_load.build）。ここが足すのは次の 3 つ。
+  1. 作業ツリー: `orca worktree list --json` の作業ツリー（表示名・linkedIssue・linkedPR・comment）を第一の元にし、
+     worker-list・task-list・inbox で補う。どの task を作業ツリーが動かしているかと、その名前（行の注）だけを引く。
+     Orca が無い（PATH に無い・exit が 0 でない・JSON が読めない）ときは作業ツリーの様子を出さない
   2. いまやっていること: 作業ツリーの comment が第一。空のときだけ heartbeat の phase・最新の status か
      question の件名・最後の commit・PR と CI から 1 行に組む（引けないものは書かない）
   3. 「これから立てる」: Project で着手可なのに、どの作業ツリー・割り当て・PR にも無い task
@@ -24,11 +25,9 @@ import re
 import shutil
 import signal
 import subprocess
-import time
 
 ORCA_TIMEOUT_SECONDS = 20
 LOAD_ORCA_SECONDS = 3  # hirai-task load が作業ツリーの一覧を待つ時間（TKS-R6.1）
-OWNER_MAX = 30
 SUBJECT_MAX = 40
 COMMIT_SUBJECT_MAX = 40
 NOW_SEPARATOR = ' ／ '
@@ -38,7 +37,6 @@ _HEAD_NUMBERS_RE = re.compile(r'^\s*((?:#\d+\s*[・,、]?\s*)+)')
 _ISSUE_REF_RE = re.compile(r'#(\d+)')
 _TREE_NUMBER_RE = re.compile(r'(?<!\d)(\d{3,6})(?!\d)')
 _LEADING_NUMBER_RE = re.compile(r'^(\d{2,6})(?!\d)')
-_BRANCH_NUMBER_RE = re.compile(r'^(?:[^/\s]+/)?(\d+)(?!\d)')
 
 
 def one_line(text) -> str:
@@ -99,16 +97,6 @@ def linked_issue_numbers(value) -> list[int]:
     if isinstance(value, str) and value.strip().isdigit() and int(value) > 0:
         return [int(value)]
     return []
-
-
-def owner_name(title: str, numbers: list[int]) -> str:
-    """題から番号と飾りを外した 30 字まで。空になったら番号の並び。"""
-    plain = re.sub(r'PR\s*#\d+', ' ', title or '')
-    plain = re.sub(r'（\s*）', ' ', _ISSUE_REF_RE.sub(' ', plain))
-    plain = re.sub(r'指示書\s*[:：]', ' ', plain)
-    plain = re.sub(r'^[\s・:：、,\-—#]+', '', one_line(plain))
-    plain = one_line(plain)
-    return clip(plain, OWNER_MAX) if plain else '・'.join(f'#{n}' for n in numbers)
 
 
 def _json_payload(raw) -> dict:
@@ -208,7 +196,7 @@ def tree_issue_numbers(tree: dict) -> list[int]:
 
 def live_trees(trees: list, repo: str = '') -> list[tuple[int, dict]]:
     """作業ツリーの行のうち、担当を持ちうるもの（main・archived・path 無し・別のリポを除く）を (一覧での位置, 行) で返す。
-    collect（board --progress）と worktree_assign（load）が同じ読み方をする 1 本。"""
+    collect（board --progress）と worktree_info（load）が同じ読み方をする 1 本。"""
     out = []
     for index, tree in enumerate(t for t in trees if isinstance(t, dict)):
         if tree.get('isMainWorktree') or tree.get('isArchived') or not (tree.get('path') or ''):
@@ -239,26 +227,6 @@ def limited_runner(seconds: float):
     return run
 
 
-_LISTING_MEMO: dict = {'at': 0.0, 'listing': None}
-LISTING_MEMO_SECONDS = 10  # worktree_assign が引いた一覧を、worktree_numbers が引き直さずに使える長さ
-
-
-def worktree_assign(repo: str = '', runner=None, seconds: float = LOAD_ORCA_SECONDS) -> dict:
-    """load の担当（TKS-R6.1）: `orca worktree list --json` だけを seconds 秒で引き、issue を紐づけた作業ツリーの
-    表示名を担当にする。{番号: {'owner': 表示名, 'order': None}}。引けない（orca が無い・exit が 0 でない・JSON が読めない・
-    時間切れ）ときは空。GitHub には出ない。"""
-    listing = orca_json(['worktree', 'list'], runner or limited_runner(seconds))
-    _LISTING_MEMO.update(at=time.monotonic(), listing=listing)
-    if listing is None or not isinstance(listing.get('worktrees'), list):
-        return {}
-    out: dict[int, dict] = {}
-    for _index, tree in live_trees(listing['worktrees'], repo):
-        name = one_line(tree.get('displayName')) or os.path.basename(str(tree.get('path') or '').rstrip('/'))
-        for number in tree_issue_numbers(tree):
-            out.setdefault(number, {'owner': name, 'order': None})
-    return out
-
-
 def worktree_info(repo: str = '', runner=None, git_runner=None, seconds: float = LOAD_ORCA_SECONDS) -> dict:
     """作業ツリー（Orca の一覧と `git worktree list`）から {'numbers': 名前に現れる番号の集合, 'names': {番号: 作業ツリーの名前}}。
     numbers は担当の居ない行から「作業ツリーの担当が実際に動いている task」を外すのに、names は「いま動いている」の担当の列に使う。
@@ -270,11 +238,7 @@ def worktree_info(repo: str = '', runner=None, git_runner=None, seconds: float =
         for n in found:
             names.setdefault(n, name)
 
-    memo_fresh = _LISTING_MEMO['listing'] is not None and time.monotonic() - _LISTING_MEMO['at'] < LISTING_MEMO_SECONDS
-    if runner is None and memo_fresh:
-        listing = _LISTING_MEMO['listing']
-    else:
-        listing = orca_json(['worktree', 'list'], runner or limited_runner(seconds))
+    listing = orca_json(['worktree', 'list'], runner or limited_runner(seconds))
     if listing is not None and isinstance(listing.get('worktrees'), list):
         for _index, tree in live_trees(listing['worktrees'], repo):
             name = str(tree.get('displayName') or '')
@@ -306,19 +270,9 @@ def worktree_numbers(repo: str = '', runner=None, git_runner=None, seconds: floa
     return worktree_info(repo, runner, git_runner, seconds)['numbers']
 
 
-def merge_assign(orca: dict, saved: dict, known: set | None = None) -> dict:
-    """Orca の担当に、手元の控え（hirai-task assign）を補う。同じ番号は担当が Orca・順番が控え。
-    Orca だけの番号は known（板にある issue の番号）に載るものだけ（板に無い issue の行を出さない）。"""
-    merged = {n: dict(v) for n, v in saved.items()}
-    for number, entry in orca.items():
-        if number in merged or known is None or number in known:
-            merged[number] = {'owner': entry['owner'], 'order': (saved.get(number) or {}).get('order')}
-    return merged
-
-
 def collect(repo: str = '', runner=default_runner, git_runner=default_runner, tz=None) -> dict | None:
-    """Orca の読み取りだけで担当を組む。作業ツリーの一覧が引けなければ None（呼ぶ側は PR・Assignees の道へ落ちる）。
-    戻り: {'assignments': [...], 'assign': {番号: {owner, order}}, 'info': {番号: 担当}, 'tree_numbers': set}"""
+    """Orca の読み取りだけで作業ツリーの様子を組む（担当は組まない。担当は Assignees）。作業ツリーの一覧が引けなければ None。
+    戻り: {'assignments': [...], 'info': {番号: 作業ツリーの様子}, 'tree_numbers': set, 'tree_names': {番号: 作業ツリーの名前}}"""
     listing = orca_json(['worktree', 'list'], runner)
     if listing is None or not isinstance(listing.get('worktrees'), list):
         return None
@@ -343,11 +297,10 @@ def collect(repo: str = '', runner=default_runner, git_runner=default_runner, tz
         task = tasks.get((worker or {}).get('taskId')) or {}
         name = str(tree.get('displayName') or '')
         numbers = linked_issue_numbers(tree.get('linkedIssue')) or head_numbers(name)
-        title = name
         if not numbers:  # 表示名にも linkedIssue にも番号が無いときだけ、割り当ての題（無ければ spec の 1 行目）
             for candidate in (task.get('display_name'), task.get('task_title'), first_line(task.get('spec'))):
                 if one_line(candidate) and _ISSUE_REF_RE.search(str(candidate)):
-                    numbers, title = [int(n) for n in _ISSUE_REF_RE.findall(str(candidate))], str(candidate)
+                    numbers = [int(n) for n in _ISSUE_REF_RE.findall(str(candidate))]
                     break
         if not numbers:  # linkedIssue も表示名の番号も無い作業ツリーは、フォルダ名・branch の頭の番号で引く（`656-hardening-a`）
             numbers = tree_issue_numbers(tree)
@@ -366,31 +319,15 @@ def collect(repo: str = '', runner=default_runner, git_runner=default_runner, tz
             if commit:
                 live.append(commit)
         pr = linked_issue_numbers(tree.get('linkedPR'))
-        assignments.append({'owner': owner_name(title, numbers), 'numbers': sorted(set(numbers)), 'path': path,
+        assignments.append({'numbers': sorted(set(numbers)), 'path': path,
                             'state': _worker_state(worker, said), 'comment': comment, 'live': live,
                             'pr': pr[0] if pr else None, 'order': index})
-    assign, info = {}, {}
+    info = {}
     for a in sorted(assignments, key=lambda a: (STATE_RANK[a['state']], -a['order'])):  # 強い状態が後から上書きする
         for n in a['numbers']:
-            assign[n], info[n] = {'owner': a['owner'], 'order': a['order']}, a
+            info[n] = a
     tree_names = {n: tree_name(a['path']) for a in assignments for n in a['numbers']}
-    return {'assignments': assignments, 'assign': assign, 'info': info, 'tree_numbers': tree_numbers, 'tree_names': tree_names}
-
-
-# ── Orca が無いときの落ちる道 ─────────────────────────────────
-def fallback_assign(view: dict, prs: dict) -> dict:
-    """開いている PR の head の branch 名の頭の番号 → issue の Assignees の順。{番号: {owner, order}}"""
-    tasks = {i['number']: i for i in view['issues'] if (i.get('kind') or '') not in ('wave', 'feature', '設計メモ')}
-    assign: dict[int, dict] = {}
-    for pr in prs.get('open', []):
-        match = _BRANCH_NUMBER_RE.match(pr.get('head') or '')
-        if match and int(match.group(1)) in tasks:
-            assign.setdefault(int(match.group(1)), {'owner': clip(pr['head'], OWNER_MAX), 'order': None})
-    for number, logins in (prs.get('assignees') or {}).items():
-        n = int(number)
-        if n in tasks and n not in assign and logins:
-            assign[n] = {'owner': '・'.join(logins), 'order': None}
-    return assign
+    return {'assignments': assignments, 'info': info, 'tree_numbers': tree_numbers, 'tree_names': tree_names}
 
 
 # ── 表の材料 ──────────────────────────────────────────────────
@@ -428,11 +365,11 @@ def upcoming_rows(view: dict, prs: dict, taken: set[int], tree_numbers: set[int]
 
 
 def build(load, view: dict, prs: dict, settings: dict, orca: dict | None) -> dict:
-    """進みの表の材料（JSON にできる形）。orca が None なら PR・Assignees の道。"""
-    assign = orca['assign'] if orca else fallback_assign(view, prs)
+    """進みの表の材料（JSON にできる形）。担当は Assignees（load.build）。orca が None なら作業ツリーの様子（いまやっていること・名前）は出さない。"""
     info = orca['info'] if orca else {}
     tree_numbers = (orca or {}).get('tree_numbers', set())
-    model = load.build(view, prs, assign, settings, {'numbers': tree_numbers, 'names': (orca or {}).get('tree_names', {})})
+    tree_names = (orca or {}).get('tree_names', {})
+    model = load.build(view, prs, settings, {'numbers': tree_numbers, 'names': tree_names})
     rows = []
     for person in model['people']:
         for entry in person['tasks']:
@@ -443,9 +380,12 @@ def build(load, view: dict, prs: dict, settings: dict, orca: dict | None) -> dic
             for entry in (e for e in person['tasks'] if e['number'] in numbers and e['pct'] != 100):
                 if entry['now'] and entry['now'] not in nows:
                     nows.append(entry['now'])
+            trees = list(dict.fromkeys(tree_names[n] for n in numbers if n in tree_names))
             rows.append({'owner': person['owner'], 'section': run[0]['section'], 'groups': [
-                {'numbers': g['numbers'], 'pr': g['pr'], 'pct': g['pct']} for g in run], 'now': NOW_SEPARATOR.join(nows)})
-    taken = set(assign) | {n for pr in prs.get('open', []) for n in pr.get('closes') or []}
+                {'numbers': g['numbers'], 'pr': g['pr'], 'pct': g['pct']} for g in run], 'now': NOW_SEPARATOR.join(nows),
+                'trees': trees})
+    taken = {e['number'] for person in model['people'] for e in person['tasks']} | {
+        n for pr in prs.get('open', []) for n in pr.get('closes') or []}
     model['rows'] = rows
     model['running'] = load.running_rows(model)  # now を足したあとで組み直す
     model['upcoming'] = upcoming_rows(view, prs, taken, tree_numbers)
@@ -455,11 +395,11 @@ def build(load, view: dict, prs: dict, settings: dict, orca: dict | None) -> dic
 
 def render(load, model: dict, age_minutes: int | None = None) -> str:
     """load と同じ平文の 3 段。「いま動いている」の行に いまやっていること を添え、あとに「これから立てる」と
-    担当の引き方の断りを足す。"""
+    作業ツリーの引けなかった断りを足す。"""
     extra = []
     if model['upcoming']:
         extra.append('これから立てる（着手可で、作業ツリーも割り当ても無いもの）: ' + '、'.join(
             f"#{u['number']} {load.clip_width(u['title'], 30)}" for u in model['upcoming']))
     if model['source'] == 'fallback':
-        extra.append('担当は Orca から引けなかったので、PR の branch 名と Assignees から出しています。')
+        extra.append('作業ツリーの様子は Orca から引けなかったので、「いまやっていること」と作業ツリーの名前は出していません（担当は Assignees）。')
     return load.render(model, age_minutes, extra)

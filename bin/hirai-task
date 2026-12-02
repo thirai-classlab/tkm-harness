@@ -1419,6 +1419,9 @@ def cmd_ready() -> int:
             print(f"  #{i['number']:<4} [feature]{order_text} チェックリスト未完 {open_lines} 行 {i['title'][:64]}")
     for line in ready_warnings(items, extras):
         print(line)
+    for i in rows + feature_rows:
+        if len(i['assignees']) >= 2:  # 自分が入った 2 人以上の task（split_others_tasks は自分の入っていない行を外してある）
+            print(shared_task_note(i['number'], i['assignees']))
     taken = sorted(others_rows + others_features, key=lambda i: i['number'])
     if taken:
         people = _people_map()
@@ -1428,6 +1431,11 @@ def cmd_ready() -> int:
     if hint:
         print(hint)
     return 0
+
+
+def shared_task_note(number: int, logins: list[str]) -> str:
+    """2 人以上が担当の task の注 1 行（GHP-R1.11）。外すコマンドを添える。"""
+    return f'#{number} は {len(logins)} 人（{"・".join(logins)}）が担当。外すなら gh issue edit {number} --remove-assignee <login>'
 
 
 def split_others_tasks(rows: list[dict]) -> tuple[list[dict], list[dict]]:
@@ -1530,6 +1538,7 @@ query($owner:String!, $name:String!, $number:Int!) {{
         url
         body
         parent {{ number title }}
+        assignees(first: 10) {{ nodes {{ login }} }}
         blockedBy(first: 30) {{ totalCount nodes {{ number title state }} }}
 {_PROJECT_ITEM_FRAGMENT}
       }}
@@ -1576,6 +1585,7 @@ def cmd_show(number: int) -> int:
     if is_pr:
         return 0
 
+    print(f"  {'Assignees':<22} {'・'.join(_assignee_logins(node)) or '（なし）'}")
     parent = node.get('parent')
     if parent:
         print(f"  parent                 #{parent['number']} {parent.get('title', '')}")
@@ -2072,8 +2082,11 @@ def draft_approved_at(path: str) -> str | None:
     return match.group(1) if match else None
 
 
-def create_issue(title: str, body: str, *, label_bug: bool = False, milestone: int | None = None) -> dict:
+def create_issue(title: str, body: str, *, label_bug: bool = False, milestone: int | None = None,
+                 assignees: list[str] | None = None) -> dict:
     payload: dict = {'title': title, 'body': body}
+    if assignees:
+        payload['assignees'] = list(assignees)
     if label_bug:
         payload['labels'] = ['bug']
     if milestone is not None:
@@ -2330,6 +2343,7 @@ def new_issue(opts: dict) -> int:
         opts['title'], body,
         label_bug=opts.get('label_bug', False),
         milestone=opts.get('milestone'),
+        assignees=opts.get('assignees'),
     )
     number = created['number']
     print(f"#{number} {opts['title']}")
@@ -2560,8 +2574,13 @@ def plan_table_rows(rows: list[dict[str, str]], existing: dict[str, int]) -> tup
         if unresolved:
             skipped.append((row_id, f'止める依存を解けない: {unresolved}'))
             continue
+        try:
+            assignees = _split_logins(row.get('担当', ''))
+        except ValueError as exc:
+            skipped.append((row_id, f'担当の列を読めない: {exc}'))
+            continue
         fileable.append({
-            'id': row_id, 'kind': kind, 'title': title, 'stream': row.get('stream', ''),
+            'id': row_id, 'kind': kind, 'title': title, 'stream': row.get('stream', ''), 'assignees': assignees,
             'parent': parent, 'blockers': blockers, 'reqs': row.get('要件', ''),
             'done': row.get('完了条件', ''),
             'marks': [m for m in MARKS if has_mark(title, m)],
@@ -3537,7 +3556,8 @@ def cmd_new_from_table(argv: list[str]) -> int:
     print(f'起票する {len(issue_rows)} 件:')
     for r in issue_rows:
         blockers = ','.join(r['blockers']) or '—'
-        print(f'  {r["id"]} / {r["kind"]} / 親={r["parent"]} / blocked by={blockers} / 目印={"".join(r["marks"]) or "—"} / 読む束={len(bundle_of(r))} 件 / {r["title"]}')
+        print(f'  {r["id"]} / {r["kind"]} / 親={r["parent"]} / blocked by={blockers} / 目印={"".join(r["marks"]) or "—"} / 読む束={len(bundle_of(r))} 件'
+              + (f' / 担当={",".join(r["assignees"])}' if r['assignees'] else '') + f' / {r["title"]}')
         for note in _unresolved_notes(r['reqs'], header.get('domain', ''), slug, lines):
             print(f'    警告: {note}')
         for note in dropped_blocker_notes(r):
@@ -3588,7 +3608,7 @@ def cmd_new_from_table(argv: list[str]) -> int:
         blocked_by = [n for n in dict.fromkeys(number_of(b) for b in r['blockers']) if n != parent_number]
         created[r['id']] = new_issue({
             'title': r['title'], 'kind': r['kind'], 'parent': parent_number,
-            'blocked_by': blocked_by,
+            'blocked_by': blocked_by, 'assignees': r['assignees'],
             'body': table_issue_body(r, slug, src_pr, header.get('domain', ''), lines, card=card,
                                      checklist=checklist_of.get(r['id'], [])),
         })
@@ -4294,7 +4314,7 @@ def _parse_new_args(argv: list[str]) -> dict:
     if not argv:
         die('使い方: hirai-task new <title> --parent N [--kind task|feature|wave|設計メモ] '
             '[--body テキスト] [--body-file パス] [--blocked-by N,N,...] '
-            '[--label-bug] [--from-draft パス] [--milestone N]\n'
+            '[--label-bug] [--from-draft パス] [--milestone N] [--assignee <GitHub の名前>]...\n'
             '       hirai-task new --from-table <draft の path> [--dry-run]', 2)
     opts: dict = {'title': argv[0]}
     rest_args = argv[1:]
@@ -4325,6 +4345,8 @@ def _parse_new_args(argv: list[str]) -> dict:
             opts['from_draft'] = _next()
         elif a == '--milestone':
             opts['milestone'] = _int_arg(_next())
+        elif a == '--assignee':
+            opts.setdefault('assignees', []).append(_require_login(_next()))
         elif a == '--gate':
             die('--gate は無い（着手の前に済ませる番号は本文と blocked by へ）', 2)
         else:
@@ -5857,14 +5879,14 @@ def _board_snapshot(opts: dict) -> tuple[dict, str]:
 
 
 def cmd_board_progress(opts: dict) -> int:
-    """進みの表。計算は load と同じ（hirai_load.build）。担当と「いまやっていること」は Orca の読み取りから、
-    引けなければ PR の branch 名・Assignees から。読むだけ。"""
+    """進みの表。計算は load と同じ（hirai_load.build。担当は Assignees）。「いまやっていること」と作業ツリーの名前は
+    Orca の読み取りから（引けなければ出さない）。読むだけ。"""
     load, progress = _load_module(), _load_progress_module()
     snap, how = _board_snapshot_with_assignees(opts)
     view = board_view(snap, how)
     _apply_overlay(view, snap['fetched_epoch'])
     orca = progress.collect(REPO)
-    prs = fetch_load_prs(_assignee_candidates(view['issues'], orca['assign'] if orca else {}))
+    prs = fetch_load_prs(_assignee_candidates(view['issues']))
     settings = _load_settings(prs, network=True)
     model = progress.build(load, view, prs, settings, orca)
     if opts['json']:
@@ -5904,12 +5926,11 @@ def cmd_board(opts: dict) -> int:
 
 # ── load（全体の進みと、振っているタスクの順番・進捗率。描くのは scripts/hirai_load.py） ──
 # 板は board と同じ控え（10 分）を使い、板の取得は増やさない。PR・CI・Assignees は 1 回の GraphQL で引く。
-# だれの task かは GitHub の Assignees で持つ（Project に項目は足さない）。自分の作業のセッションの名前と順番は
-# 手元の控え（git の管理ディレクトリの下）で持つ。start・done の変更は、板の控えが追いつくまで重ねる。
+# だれの task かは GitHub の Assignees だけで決める（Project に項目は足さない）。順番は Project の「着手順」。
+# start・done・assign の変更は、板の控えが追いつくまで重ねる。
 LOAD_PR_CACHE = os.path.join(_shared_state_dir(), 'gh-load-prs.json')
 LOAD_STATE = os.path.join(_shared_state_dir(), 'load-last.json')  # コーディネーターに前回出した段・担当・順番（手で打つ load --changed が比べる）
 LOAD_HOOK_STATE = os.path.join(_shared_state_dir(), 'load-hook.json')  # hook（load --hook）が前回に出した分。コマンドは進めない
-LOAD_ASSIGN = os.path.join(_shared_state_dir(), 'load-assign.json')  # 自分の作業のセッションの割り振り（名前・順番）
 LOAD_REFETCH_RETRY_SECONDS = 60 * 60  # 控えの自動の取り直しに失敗したあと、繰り返さない間
 LOAD_OVERLAY = os.path.join(_shared_state_dir(), 'load-overlay.json')  # start・done の変更（板の控えが新しくなるまで重ねる）
 LOAD_PR_LIMIT = 50
@@ -5924,7 +5945,7 @@ LOAD_FETCH_SECONDS = 120  # 板の時刻は取得の終わり。取得中（1 �
 LOAD_POST_STEP_SECONDS = 25  # 書いたあとの表・Assignees の確かめで、gh 1 回を待つ上限（何度か呼ぶので、合計はこれより長くなりうる）
 LOAD_EXIT_UNCHANGED = 3  # --changed で動いた所が無い（表を 1 行も出さない）
 _LOAD_USAGE = '使い方: hirai-task load [--summary | --detail] [--json] [--changed] [--cached | --refresh] [--if-coordinator]'
-_ASSIGN_USAGE = '使い方: hirai-task assign <issue> <担当> [順] | hirai-task assign <issue> --clear'
+_ASSIGN_USAGE = '使い方: hirai-task assign <issue> <GitHub の名前> [順] [--add]'
 _LOAD_PR_NODE = '''number isDraft mergeable headRefName author { login }
         closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } }'''
 _LOAD_PR_QUERY = '''
@@ -6285,22 +6306,10 @@ def _load_settings(prs: dict | None, *, network: bool) -> dict:
     return settings
 
 
-def _load_assignments() -> dict:
-    """手元の控えにある、自分の作業のセッションの割り振り {番号: {owner（セッションの名前）, order}}。"""
-    table = _load_shared_json(LOAD_ASSIGN).get('assign')
-    out = {}
-    for key, value in (table if isinstance(table, dict) else {}).items():
-        if re.fullmatch(r'\d+', str(key)) and isinstance(value, dict) and str(value.get('owner') or '').strip():
-            order = value.get('order')
-            ok = isinstance(order, (int, float)) and not isinstance(order, bool) and math.isfinite(order)
-            out[int(key)] = {'owner': str(value['owner']), 'order': order if ok else None}
-    return out
-
-
-def _assignee_candidates(issues: list[dict], assign: dict) -> list[int]:
-    """Assignees を見る task: open で 進行中・レビュー中 の行のうち、手元の割り振りに無いもの。"""
+def _assignee_candidates(issues: list[dict]) -> list[int]:
+    """Assignees を引き直す task: open で 進行中・レビュー中 の行。"""
     return [i['number'] for i in issues if (i.get('kind') or '') not in EXCLUDE_KINDS and i.get('state') != 'CLOSED'
-            and i.get('status') in (IN_PROGRESS_STATUS, REVIEW_STATUS) and i['number'] not in assign]
+            and i.get('status') in (IN_PROGRESS_STATUS, REVIEW_STATUS)]
 
 
 def _read_any_board_cache() -> tuple[dict | None, str]:
@@ -6346,14 +6355,9 @@ def _apply_overlay(view: dict, fetched_epoch: float) -> None:
                 i['state'] = e['state']
 
 
-def _orca_assignments(progress) -> dict:
-    """Orca の作業ツリー（issue を紐づけたもの）の表示名 {番号: {owner, order}}。引けなければ空（控えだけで表を出す）。"""
-    return progress.worktree_assign(REPO)
-
-
 def _tree_info(progress) -> dict:
     """作業ツリー（Orca・git worktree）の {'numbers': 名前に現れる番号, 'names': {番号: 作業ツリーの名前}}。
-    numbers は担当の居ない行から作業ツリーの担当が動いている task を外し、names は「いま動いている」の担当の列に使う。"""
+    names は「いま動いている」の行の注にだけ使う（担当は Assignees）。"""
     return progress.worktree_info(REPO)
 
 
@@ -6362,16 +6366,14 @@ def _model_of(load, snap: dict, how: str, *, prs: dict | None, network: bool):
     view = board_view(snap, how)
     _apply_overlay(view, snap['fetched_epoch'])
     progress = _load_progress_module()
-    known = {i['number'] for i in view['issues'] if i.get('kind') != 'wave'}
-    assign = progress.merge_assign(_orca_assignments(progress), _load_assignments(), known)  # 担当は Orca・順番は控え（TKS-R6.1）
     if network:
-        prs = fetch_load_prs(_assignee_candidates(view['issues'], assign))
+        prs = fetch_load_prs(_assignee_candidates(view['issues']))
         settings = _load_settings(prs, network=True)
         prs['deadline_date'], prs['deadline_open'] = settings['deadline_date'], settings['deadline_open']
         _safe_write(LOAD_PR_CACHE, json.dumps(prs, ensure_ascii=False))
     else:
         settings = _load_settings(prs, network=False)
-    model = load.build(view, prs, assign, settings, _tree_info(progress))
+    model = load.build(view, prs, settings, _tree_info(progress))
     now = time.time()
     ages = [max(0, int((now - snap['fetched_epoch']) // 60)), max(0, int((now - prs['fetched_epoch']) // 60))]
     model['age_minutes'] = max(ages)
@@ -6679,6 +6681,8 @@ def ensure_assignee(number: int) -> bool:
             if others:
                 also = 'あなたも入っている。' if mine else '' if me else '動かしている GitHub ユーザーが分からないので、自分の task かは確かめられない。'
                 print(f'警告: #{number} は {"・".join(others)} の task（{also}Assignees {"・".join(logins)}{pr_note}）。上書きしない')
+                if mine:
+                    print(shared_task_note(number, logins))
                 return True
             if not logins and prs:
                 print(f'警告: #{number} の Assignees は空だが、ほかの人の開いている PR '
@@ -6706,47 +6710,79 @@ def ensure_assignee(number: int) -> bool:
         return False
 
 
-def _write_assignments(change) -> None:
-    """割り振りの控えを、ほかの会話と同時に書いても失わないように鍵を取って書き換える（change は表を受けて新しい表を返す）。"""
-    os.makedirs(os.path.dirname(LOAD_ASSIGN), exist_ok=True)
-    with open(LOAD_ASSIGN + '.lock', 'w', encoding='utf-8') as lock:
-        try:
-            import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX)
-        except (ImportError, OSError):
-            pass  # 鍵の無い機械でも、書き換え（_write_atomic）は途中で壊れない
-        table = _load_shared_json(LOAD_ASSIGN).get('assign')
-        _write_atomic(LOAD_ASSIGN, json.dumps({'assign': change(dict(table) if isinstance(table, dict) else {})}, ensure_ascii=False))
+# GitHub のログイン名の形（英数字とハイフン・39 字まで・先頭と末尾にハイフンを置かない・ハイフンは続けない）
+_GITHUB_LOGIN_RE = re.compile(r'[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}')
+
+
+def _require_login(text: str) -> str:
+    """GitHub の名前の形でなければ exit 2（何も書かない）。"""
+    if not _GITHUB_LOGIN_RE.fullmatch(text):
+        die(f'{text!r} は GitHub の名前の形でない（英数字とハイフンで 39 字まで。先頭と末尾にハイフンを置かない）', 2)
+    return text
+
+
+def _split_logins(text: str) -> list[str]:
+    """「担当」の列・引数の login の並び（「・」「,」「、」区切り）。空・「—」・「未定」は空。形の誤りは ValueError。"""
+    parts = [x.strip() for x in re.split(r'[・,、]', text or '') if x.strip() not in ('', '—', '-', '未定')]
+    bad = [x for x in parts if not _GITHUB_LOGIN_RE.fullmatch(x)]
+    if bad:
+        raise ValueError(f'{"・".join(bad)} は GitHub の名前の形でない')
+    return list(dict.fromkeys(parts))
+
+
+def _order_field_id(project_number: int):
+    """Project の項目「着手順」の id。無ければ None。項目の控えは古いことがあるので、順を書くときは毎回取り直して確かめる。"""
+    return (sync_fields_rest(project_number).get(ORDER_FIELD) or {}).get('id')
+
+
+def _require_assignable(login: str) -> None:
+    """GitHub がこのリポの担当に当てられると答える名前か（当てられないときは exit 2。何も書かない）。"""
+    result = rest('GET', f'repos/{REPO}/assignees/{login}', ok_fail=True)
+    if '_error' in result:
+        die(f'{login} は {REPO} の Assignees に当てられない（GitHub の答え: {result["_error"]}）。何も書いていない', 2)
+
+
+def _assign_args(argv: list[str]) -> tuple[int, str, float | None, bool]:
+    """assign の引数 → (番号, login, 順, --add か)。--clear は無くなった（exit 2 で案内）。"""
+    flags = [a for a in argv if a.startswith('--')]
+    args = [a for a in argv if not a.startswith('--')]
+    if '--clear' in flags and args:
+        number = _parse_issue_number(args[0])
+        die(f'手元の控えは無くなった。外すのは gh issue edit {number} --remove-assignee <login>', 2)
+    if len(args) not in (2, 3) or any(f != '--add' for f in flags) or len(flags) > 1:
+        die(_ASSIGN_USAGE, 2)
+    order = _parse_assign_order(args[2]) if len(args) == 3 else None
+    return _parse_issue_number(args[0]), _require_login(args[1]), order, bool(flags)
 
 
 def cmd_assign(argv: list[str]) -> int:
-    """task か feature（種別=feature。ADR-0815）に作業のセッションの名前と順番を割り振る。手元の控えに書き、Assignees が空なら自分を入れ、
-    ほかの人なら警告する（Project の項目は足さない・書かない）。--clear は割り振りを外す（Assignees は触らない）。"""
-    if len(argv) == 2 and argv[1] == '--clear':
-        number = _parse_issue_number(argv[0])
-        was = str(number) in (_load_shared_json(LOAD_ASSIGN).get('assign') or {})
-        _write_assignments(lambda t: {k: v for k, v in t.items() if k != str(number)})
-        print(f'#{number} の割り振りを手元の控えから外した' if was else f'#{number} の割り振りは手元の控えに無い')
-        print_load_after()
-        return 0
-    if len(argv) not in (2, 3):
-        die(_ASSIGN_USAGE, 2)
-    number = _parse_issue_number(argv[0])
-    owner = ' '.join(argv[1].split())
-    if not owner or owner.startswith('-') or len(owner) > LOAD_OWNER_MAX or not owner.isprintable():
-        die(f'担当は {LOAD_OWNER_MAX} 字までの 1 行で書く（- で始めない。空白を含むときは引用符で囲む）', 2)
-    order = _parse_assign_order(argv[2]) if len(argv) == 3 else None
+    """task か feature（種別=feature。ADR-0815）の担当を GitHub の Assignees に書く（既定は login だけに置き換え。--add で足す）。
+    順があれば Project の「着手順」に書く。書く前に、形・当てられるか・「着手順」の項目の有無を確かめ、だめなら何も書かずに exit 2。
+    書いた直後にその item を 1 件読み直して、Assignees と着手順を出す。"""
+    number, login, order, add = _assign_args(argv)
     project_number = discover_project_number()
     item = _require_item(project_number, number)
     _reject_wave_feature(item, number, 'assign', allow_feature=True)  # 割り振りの単位は feature（ADR-0815）。wave は断る
     _reject_closed(item, number, 'assign')
-    others = ensure_assignee(number)  # だれの task かを先に見せる（止めない）
-    _write_assignments(lambda t: {**t, str(number): {'owner': owner, 'order': order}})
-    print(f'#{number} {owner}' + (f'・順 {order:g}' if order is not None else '') + f'（手元の控え: {LOAD_ASSIGN}）')
-    if others:
-        print(f'（ほかの人の task の割り振りを外すとき: hirai-task assign {number} --clear）')
+    order_id = _order_field_id(project_number) if order is not None else None
+    if order is not None and order_id is None:
+        die(f'この Project に項目「{ORDER_FIELD}」が無いので順は書けない（何も書いていない。順を付けずに打つか、項目を足す）', 2)
+    _require_assignable(login)
+    written = (rest('POST', f'repos/{REPO}/issues/{number}/assignees', {'assignees': [login]}) if add
+               else rest('PATCH', f'repos/{REPO}/issues/{number}', {'assignees': [login]}))
+    if login.casefold() not in {a.get('login', '').casefold() for a in (written.get('assignees') or []) if isinstance(a, dict)}:
+        die(f'GitHub が {login} を #{number} の Assignees に入れなかった（このリポの書き込みの権限を確かめる）', 2)
+    if order is not None:
+        write_project_item_fields_rest(project_number, rest_item_id(project_number, number), [{'id': order_id, 'value': order}])
+    now = fetch_write_item(project_number, number)
+    print(_assign_result_line(number, now))
     print_load_after()
     return 0
+
+
+def _assign_result_line(number: int, item: dict) -> str:
+    order = (item.get('fields') or {}).get(ORDER_FIELD)
+    return f"#{number} Assignees={'・'.join(item.get('assignees') or []) or '（なし）'} {ORDER_FIELD}={f'{order:g}' if order is not None else '—'}"
 
 
 # ── カード（承認・判断・人の作業）。形の決まりは scripts/hirai_card.py、正本は approval-template.md ──

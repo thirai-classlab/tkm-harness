@@ -2,7 +2,7 @@
 """
 hirai_load.py — `hirai-task load` が描く、全体の進みと、振っているタスクの順番・進捗率。
 
-入口は bin/hirai-task の load（gh で取り、設定と割り振りを読んで渡す）。ここは渡された形を描くだけで、
+入口は bin/hirai-task の load（gh で取り、設定を読んで渡す）。担当は GitHub の Assignees だけで決め、順番は Project の「着手順」（view の issue の 'order'）。ここは渡された形を描くだけで、
 ネットワークにも gh にも出ない。標準ライブラリだけで動く。
 
 進捗率は担当の申告でなく、PR と issue の実物で決める:
@@ -12,8 +12,8 @@ hirai_load.py — `hirai-task load` が描く、全体の進みと、振って�
 渡される形:
   view: bin/hirai-task の board_view（issues・open_prs など。木の組み方は hirai_board.build と同じ）
   prs: {'open': [PR], 'merged': [PR], 'me': 自分の login, 'assignees': {番号: [login]}}（PR は bin の fetch_load_prs の形）
-  trees: {'numbers': 作業ツリー（Orca・git worktree）の名前に現れる番号（担当の居ない行から外す）, 'names': {番号: 作業ツリーの名前}}（無ければ空）
-  assign: {番号: {'owner': 自分の作業のセッションの名前, 'order': 順（数値か None）}}（手元の控え）
+  trees: {'numbers': 作業ツリー（Orca・git worktree）の名前に現れる番号（task が動いているかの印）, 'names': {番号: 作業ツリーの名前}}（無ければ空）。
+         作業ツリーの名前は「いま動いている」の行の注にだけ出し、担当には使わない
   settings: {'deadline_label': …, 'deadline_date': …, 'deadline_open': 件数か None, 'mainline': …, 'mainline_label': …,
              'people': {GitHub の名前（小文字）: 表示名}}
             （無い設定は '' か {} で、その行・印を出さない）
@@ -325,22 +325,20 @@ def _groups(entries: list, order: tuple, state_key: str = 'state') -> list[dict]
     return out
 
 
-def build(view: dict, prs: dict, assign: dict, settings: dict, trees: dict | None = None) -> dict:
-    """表の材料（JSON にできる形）を組む。"""
+def _same_person(logins: list[str], me_key: str) -> bool:
+    return bool(me_key) and me_key in {x.casefold() for x in logins}
+
+
+def build(view: dict, prs: dict, settings: dict, trees: dict | None = None) -> dict:
+    """表の材料（JSON にできる形）を組む。担当は GitHub の Assignees だけで決める（手元の控えと作業ツリーの名前は担当に使わない）。"""
     model = hirai_board.build(view)
-    # 担当の行は task と、控え（assign）に載った feature（割り振りの単位は feature。ADR-0815）。
-    # 全体の数（sections の total・done）は task だけで数え、feature を足して二重に数えない。
-    tasks = {i['number']: i for i in view['issues'] if hirai_board.is_task(i)}
-    tasks.update({i['number']: i for i in view['issues'] if i.get('kind') == 'feature' and i['number'] in assign})
-    ctx = {'tasks': tasks, 'prs_of': _pr_index(prs['open'], view['repo']),
-           'merged_of': {n: [p['number'] for p in ps] for n, ps in _pr_index(prs['merged'], view['repo']).items()}}
     not_ready = view.get('not_ready') or {}
     me, assignees = prs.get('me') or '', prs.get('assignees') or {}
     me_key = me.casefold()
     people_map = {str(k).casefold(): v for k, v in (settings.get('people') or {}).items()}
 
     def name_of(login: str) -> str:
-        return people_map.get(str(login).casefold(), login)
+        return plain(people_map.get(str(login).casefold(), login))
 
     by_number = {i['number']: i for i in view['issues']}
     live_issues = [i for i in view['issues'] if hirai_board.is_task(i) and hirai_board.is_open(i)]
@@ -355,6 +353,13 @@ def build(view: dict, prs: dict, assign: dict, settings: dict, trees: dict | Non
         if issue is not None and 'assignees' in issue:
             return [x for x in (issue['assignees'] or []) if x]
         return None
+
+    # 担当の行は task と、Assignees の入った feature（割り振りの単位は feature。ADR-0815）。
+    # 全体の数（sections の total・done）は task だけで数え、feature を足して二重に数えない。
+    tasks = {i['number']: i for i in view['issues'] if hirai_board.is_task(i)}
+    tasks.update({i['number']: i for i in view['issues'] if i.get('kind') == 'feature' and assignees_of(i['number'])})
+    ctx = {'tasks': tasks, 'prs_of': _pr_index(prs['open'], view['repo']),
+           'merged_of': {n: [p['number'] for p in ps] for n, ps in _pr_index(prs['merged'], view['repo']).items()}}
 
     sections = []
     for wave in model['waves']:
@@ -372,20 +377,17 @@ def build(view: dict, prs: dict, assign: dict, settings: dict, trees: dict | Non
                                    'tag': turn_tag(following, not_ready), 'assignees': logins,
                                    'assignee_names': [name_of(x) for x in logins]} if following else None)})
     total, done, held = (sum(s[k] for s in sections) for k in ('total', 'done', 'held'))
-    named = dict(assign)
-    others_of: dict[str, str] = {}
-    for n in list(named):  # 作業ツリーが手元に残っていても、Assignees が自分以外だけの task はその人の行に出す
-        if n in tasks and hirai_board.is_open(tasks[n]):
-            people_of = assignees_of(n) or []
-            if people_of and me_key not in {x.casefold() for x in people_of}:
-                others_of[n] = '・'.join(name_of(x) for x in people_of)
-                named[n] = {'owner': others_of[n], 'order': None}
+    named: dict[int, dict] = {}
+    others_of: dict[int, str] = {}
     for t in tasks.values():
         n = t['number']
-        if n in named or not hirai_board.is_open(t) or t.get('status') not in NO_OWNER_STATUSES:
+        if not hirai_board.is_open(t):
             continue
         people_of = assignees_of(n) or []
-        if people_of and me_key not in {x.casefold() for x in people_of}:
+        if _same_person(people_of, me_key):
+            if t.get('status') in NO_OWNER_STATUSES or t.get('order') is not None:  # 自分の行: 動いているもの、着手順を付けて並べたもの
+                named[n] = {'owner': name_of(me), 'order': t.get('order')}
+        elif people_of and t.get('status') in NO_OWNER_STATUSES:
             others_of[n] = '・'.join(name_of(x) for x in people_of)
             named[n] = {'owner': others_of[n], 'order': None}
     owners: dict[str, list[int]] = {}
@@ -467,8 +469,7 @@ def build(view: dict, prs: dict, assign: dict, settings: dict, trees: dict | Non
 
     stray = [t['number'] for t in tasks.values()
              if hirai_board.is_open(t) and t.get('status') in NO_OWNER_STATUSES and t['number'] not in named
-             and t['number'] not in other_numbers  # ほかの開発者の PR がある行は、担当の居ない行に出さない
-             and not has_worker(t['number'])]
+             and t['number'] not in other_numbers]  # ほかの開発者の PR がある行は、担当の居ない行に出さない
     stuck_tasks = [{'number': t['number'], 'stuck': t['stuck']} for p in people for t in p['tasks'] if t['stuck']]
     stray_rows = [(n, stage_of(n, ctx)[2]) for n in sorted(stray)]  # 担当の無い行の CI 赤・衝突も止まりに出す
     stuck_tasks += [{'number': n, 'stuck': mark} for n, mark in stray_rows if mark]
@@ -519,9 +520,6 @@ def group_rows(entries: list) -> list[list[dict]]:
     return runs
 
 
-_OWNER_PREFIX_RE = re.compile(r'^#\d+\s*')
-
-
 def join_owners(owners: list[str], width: int, sep: str = '・') -> str:
     """担当（task の番号も同じ）を sep（既定は「・」。順番のある行は「→」）でつなぐ。幅を超えるときは後ろを落として「・ほか N」にする。"""
     for shown in range(len(owners), 0, -1):
@@ -532,15 +530,15 @@ def join_owners(owners: list[str], width: int, sep: str = '・') -> str:
 
 
 def running_rows(model: dict) -> list[dict]:
-    """「いま動いている」の行。同じ feature の task は 1 行にまとめるが、自分の側（作業ツリー・控えの担当）とほかの開発者
+    """「いま動いている」の行。同じ feature の task は 1 行にまとめるが、自分の側（自分の Assignees の行）とほかの開発者
     （GitHub の名前。開発者ごと）は別の行にする。task の番号は「・」でつなぎ、段は行に入った task 自身の段（PR・CI から出した段）の
     うちいちばん遅れているもの（止まり〔CI 赤・衝突〕があればそれ）。feature の Status では決めない。task が 1 件も入らない行は出さない。
-    親の feature が分からない task は担当ごと。担当は作業ツリーの名前（無ければ控えの名前から先頭の `#番号 ` を落としたもの）。"""
+    親の feature が分からない task は担当ごと。担当は Assignees の名前。作業ツリーの名前は行の注（trees）にだけ入る。"""
     names = {int(k): v for k, v in (model.get('tree_names') or {}).items()}
     rows: list[dict] = []
     index: dict[tuple, dict] = {}
 
-    def add(side: str, owner: str, entry: dict, stages: dict, prs: dict | None = None) -> None:
+    def add(side: str, owner: str, entry: dict, stages: dict, prs: dict | None = None, trees: list | None = None) -> None:
         if not stages:
             return
         key = (entry.get('feature'), side if entry.get('feature') else owner)
@@ -548,7 +546,7 @@ def running_rows(model: dict) -> list[dict]:
         if row is None:
             row = index[key] = {'feature': entry.get('feature'), 'feature_title': entry.get('feature_title') or '',
                                 'numbers': [], 'stage': '', 'owner': '', 'owners': [], 'pct': 100, 'stuck': '',
-                                'prs': {}, 'order_of': {}, 'dev': side.startswith('dev:'),
+                                'prs': {}, 'order_of': {}, 'dev': side.startswith('dev:'), 'trees': [],
                                 'section_number': entry.get('section_number') or '', 'section_label': entry.get('section_label') or ''}
             if 'now' in entry:
                 row['now'] = ''
@@ -562,6 +560,7 @@ def running_rows(model: dict) -> list[dict]:
                 row['order_of'][str(k)] = entry['order']
         if owner and owner not in row['owners']:
             row['owners'].append(owner)
+        row['trees'] += [x for x in (trees or []) if x not in row['trees']]
         for pct, stuck in stages.values():
             if stuck and not row['stuck']:
                 row['stuck'], row['pct'] = stuck, pct
@@ -584,11 +583,9 @@ def running_rows(model: dict) -> list[dict]:
             else:
                 stages, numbers = {entry['number']: (entry['pct'], entry['stuck'])}, [entry['number']]
                 prs = {entry['number']: entry.get('pr')}
-            name = next((names[k] for k in [entry['number'], *numbers] if k in names), '') \
-                or _OWNER_PREFIX_RE.sub('', plain(person['owner'])) or plain(person['owner'])
-            if person.get('other'):
-                name = plain(person['owner'])
-            add('dev:' + name if person.get('other') else 'own', name, entry, stages, prs)
+            name = plain(person['owner'])
+            trees = [names[k] for k in dict.fromkeys([entry['number'], *numbers]) if k in names]
+            add('dev:' + name if person.get('other') else 'own', name, entry, stages, prs, trees)
     for o in model['others']:
         author = plain(o.get('author_name') or o['author'])
         add('dev:' + author, author, o, {o['number']: (o['pct'], o['stuck'])}, {o['number']: o.get('pr')})
@@ -823,7 +820,10 @@ def _running_lines(model: dict) -> list[str]:
     rows = model['running']
     own, dev = [r for r in rows if not r.get('dev')], [r for r in rows if r.get('dev')]
     out: list[str] = []
-    notes = lambda r: [f'        {clip_width(r["now"], 100)}'] if r.get('now') else []
+    def notes(r: dict) -> list[str]:
+        lines = [f'        {clip_width(r["now"], 100)}'] if r.get('now') else []
+        return lines + ([f'        作業ツリー: {clip_width("・".join(r["trees"]), 90)}'] if r.get('trees') else [])
+
     out.append(f'自分の担当 {len(own)}')
     if own:
         feats, tasks, stages, fw, tw, sw = _row_columns(own, OWN_TASKS_WIDTH)
