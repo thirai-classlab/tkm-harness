@@ -2505,6 +2505,8 @@ EOF
     [ "$gcase" = "$gwant" ] || bad="$bad [guard:${gname}] 期待=${gwant} 実際=${gcase}: ${gout}"
     if [ "$gwant" = deny ]; then
       printf '%s' "$gout" | grep -q 'orca worktree create' || bad="$bad [guard:${gname}] worktree の作り方が出ない"
+      printf '%s' "$gout" | grep -qF -- '--repo path:' || bad="$bad [guard:${gname}] 別のリポの案内（--repo path:）が出ない"
+      printf '%s' "$gout" | grep -qF 'git -C <dir> commit' && bad="$bad [guard:${gname}] 古い案内（git -C <dir> commit）が残っている"
     elif [ -n "$gout" ]; then bad="$bad [guard:${gname}] 通すのに出力がある: ${gout}"; fi
   done <<'EOF_GUARD'
 追跡ファイルの Edit|deny|main|no|block|{"tool_name":"Edit","cwd":"@D@","tool_input":{"file_path":"@D@/a.txt"}}
@@ -2536,6 +2538,10 @@ EOF_GUARD
   gout="$(printf '%s' "{\"tool_name\":\"Edit\",\"cwd\":\"$gm\",\"tool_input\":{\"file_path\":\"$gm/a.txt\"}}" \
         | env -u ORCA_WORKTREE_ID -u HC_WORKTREE HOME="$gw/home" CLAUDE_PROJECT_DIR="$gm" bash "$wg" 2>&1)"
   [ -z "$gout" ] || bad="$bad [guard:worktree の項目が無いのに止めた] ${gout}"
+  # 会話の始まり（orca-context.sh）も同じ 1 文を出す（R10.2）
+  gout="$(env -u ORCA_WORKTREE_ID HOME="$gw/home" CLAUDE_PROJECT_DIR="$gm" HC_WORKTREE=block bash "$HOOKS/../scripts/orca-context.sh" 2>&1)"
+  printf '%s' "$gout" | grep -qF -- '--repo path:' || bad="$bad [ctx:開始時の文に --repo path: が無い] ${gout}"
+  printf '%s' "$gout" | grep -qF 'git -C <dir> commit' && bad="$bad [ctx:開始時の文に古い案内が残っている]"
   git -C "$gm" worktree remove --force "$gl" 2>/dev/null
   rm -rf "$gw"
   # (c2) 守るリポの決め方・コマンド形の読み取り・jq 無し (1 巡目の直し)。block のリポ P と無印のリポ Q を置き、
