@@ -114,6 +114,9 @@ def clip_width(text, width: int) -> str:
     return out + '…'
 
 
+INGEST_CI = ('緑', '検査なし')  # 取り込みに数える CI の状態（検査の無い導入先も通す）
+
+
 def ci_state(pr: dict) -> str:
     """PR の CI の状態（緑・赤・実行中・検査なし）。検査の無いリポは 検査なし（70 に上げない）。"""
     checks = (pr.get('checks') or '').upper()
@@ -478,9 +481,10 @@ def build(view: dict, prs: dict, assign: dict, settings: dict, trees: dict | Non
                  'tree_names': {int(k): v for k, v in ((trees or {}).get('names') or {}).items()},
                  'signature': signature(people), 'fetched_at': view.get('fetched_at', ''), 'how': view.get('how', '')}
     model_out['running'] = running_rows(model_out)
-    model_out['turn'] = turn_rows(view, prs, tasks)
-    model_out['engineer'] = engineer_rows(prs, name_of)
-    model_out['self'] = engineer_rows(prs, name_of, TURN_SELF)
+    turns = pr_turns(prs)  # 1 回だけ数える
+    model_out['turn'] = turn_rows(view, prs, tasks, turns)
+    model_out['engineer'] = engineer_rows(prs, name_of, turns=turns)
+    model_out['self'] = engineer_rows(prs, name_of, TURN_SELF, turns)
     return model_out
 
 
@@ -639,13 +643,14 @@ def pr_turn(pr: dict, default_branch: str = '', tl: str = '', viewer: str = '', 
     engineer = TURN_ENGINEER if pr.get('draft') else ''
     if not tl:
         return engineer
+    design_pr = pr_form == PR_FORM_DESIGN_AND_FEATURE and bool(pr.get('base') and default_branch and pr['base'] != default_branch)
+    ingestable = (pr.get('closes') or design_pr) and ci_state(pr) in INGEST_CI and not pr.get('conflict')  # 検査が赤・実行中でなく、衝突が無い
     if _same_login(pr.get('author') or '', tl):  # 作者への依頼と自分の Approve は GitHub が受け付けない。承認は会話で、AI が「記録:」で残す
-        if pr.get('closes') and _record_is_latest(pr) and _same_login(viewer, tl):
+        if ingestable and _record_is_latest(pr) and _same_login(viewer, tl):
             return TURN_INGEST
         return TURN_SELF
     approved = _tl_review_state(pr, tl) == 'APPROVED' and _after_last_commit(pr, _tl_review(pr, tl).get('at') or '')
-    design_pr = pr_form == PR_FORM_DESIGN_AND_FEATURE and bool(pr.get('base') and default_branch and pr['base'] != default_branch)
-    if approved and (pr.get('closes') or design_pr):
+    if approved and ingestable:
         return TURN_INGEST if _same_login(viewer, tl) else ''
     return engineer
 
@@ -669,20 +674,20 @@ def turn_counts(prs: dict) -> dict[str, int]:
     return {'review': kinds.count(TURN_REVIEW), 'ingest': kinds.count(TURN_INGEST)}
 
 
-def engineer_rows(prs: dict, name_of=lambda x: x, kind: str = TURN_ENGINEER) -> list[dict]:
+def engineer_rows(prs: dict, name_of=lambda x: x, kind: str = TURN_ENGINEER, turns: dict | None = None) -> list[dict]:
     """エンジニアの番（Draft の PR）。作者ごと: [{'author', 'name', 'prs': [番号]}]。kind に TURN_SELF を渡すと TL 自身の作業中。"""
-    turns, by_author = pr_turns(prs), {}
+    turns, by_author = pr_turns(prs) if turns is None else turns, {}
     for pr in sorted(prs['open'], key=lambda p: p['number']):
         if turns.get(pr['number']) == kind:
             by_author.setdefault(pr.get('author') or '', []).append(pr['number'])
     return [{'author': a, 'name': name_of(a) or '—', 'prs': n} for a, n in sorted(by_author.items())]
 
 
-def turn_rows(view: dict, prs: dict, tasks: dict) -> list[dict]:
+def turn_rows(view: dict, prs: dict, tasks: dict, turns: dict | None = None) -> list[dict]:
     """「あなたの番」の行（いま材料が取れるものだけ。GitHub は叩かない）: レビュー・取り込み待ちの PR・判断待ち・人の作業。
     レビューは TL へのレビュー依頼がある PR（Draft でも）、取り込みは TL が Approve した PR（TL の会話だけ）。"""
     rows: list[dict] = []
-    turns = pr_turns(prs)
+    turns = pr_turns(prs) if turns is None else turns
     drafts = {pr['number']: bool(pr.get('draft')) for pr in prs['open']}
     design_prs = [{'number': n, 'draft': drafts[n]} for n in sorted(turns) if turns[n] == TURN_REVIEW]
     ready_prs = [{'number': n, 'draft': drafts[n]} for n in sorted(turns) if turns[n] == TURN_INGEST]

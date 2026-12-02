@@ -280,10 +280,10 @@ _harness_getenv() {
   eval "printf '%s' \"\${$1:-}\""
 }
 
-# _harness_item_file_first <項目> -> project・repo・load_*・nightly_ci (TKS-R1.3) なら rc 0。この 4 種は環境変数 TKM_HARNESS_* を使わず、打ったリポの settings の file を先に読む。
+# _harness_item_file_first <項目> -> project・repo・tl・load_*・nightly_ci (TKS-R1.3) なら rc 0。これらは環境変数 TKM_HARNESS_* を使わず、打ったリポの settings の file を先に読む。
 _harness_item_file_first() {
   case "${1:-}" in
-    project|repo|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0 ;;
+    project|repo|tl|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0 ;;
   esac
   return 1
 }

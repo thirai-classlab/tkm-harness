@@ -44,6 +44,7 @@ HARNESS_GHP_PROBE_INTERVAL_DEFAULT=86400
 # 削る (前回の枯渇は 1 時間に 2 回)。書き込み用の道具の直後 (now) は、その場の最新値が
 # 要るので間隔を空けずに毎回取る。
 HARNESS_GHP_COUNTS_STALE_DEFAULT=120
+HARNESS_GHP_TURN_SLACK_DEFAULT=60   # 件数の取得より番の数えがこの秒数を超えて古いとき、行に「（番は HH:MM 時点）」を添える
 
 # この file の置き場所（土台の scripts/tasks-path.sh を探す所）。source した時点で決める。
 HARNESS_GHP_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]:-}")" 2>/dev/null && pwd)"
@@ -116,6 +117,8 @@ harness_ghp_form() {
 # 形式: "N（承認 a・裁定 b・取り込み c）／進行中 d／待ち解け e（HH:MM 時点）"
 # 控えに TL の番の件数 (review・turn_ingest) があれば "N（承認 a・レビュー s・裁定 b・取り込み c）／…" にし、取り込みは
 # turn_ingest を使う (PR の状態から scripts/hirai_load.py の pr_turns が数えて `hirai-task line --refresh` が書く。ここでは数えない)。
+# 番の数えが件数の取得より HARNESS_GHP_TURN_SLACK 秒（既定 60）を超えて古いとき（書き込みのあとの now の取り直しは件数だけ新しくする）は末尾に「（番は HH:MM 時点）」を添える。
+# 番の時刻 (turn_hm) の無い古い控えは、番を出さず前の形に戻す。
 # 数が無い (TL 未設定・まだ数えていない) ときは "N（承認 a・裁定 b・取り込み c）／…" で、c は Project の開いている PR の項目の数。
 # form が ghp でない・控えが無い・件数 (a-d) が欠けている場合は空 + rc 1 を返す
 # (呼び出し側は台帳の形にフォールバックする)。gh は呼ばない (控えを読むだけ)。
@@ -137,13 +140,21 @@ harness_ghp_line() {
   e="$(harness_ghp_cache_get "$f" unblocked)" || e="—"
   hm="$(harness_ghp_cache_get "$f" fetched_hm)" || hm="—"
   s="$(harness_ghp_cache_get "$f" review)" || s=""
+  local tn=""   # 番が古いときの添え書き。番の数えは自分の時刻 (turn_epoch) を持ち、件数 (fetched_epoch) より先に古くなる
   if [ -n "$s" ]; then
     c="$(harness_ghp_cache_get "$f" turn_ingest)" || c=0
+    local fe te th
+    fe="$(harness_ghp_cache_get "$f" fetched_epoch)" || fe=0
+    te="$(harness_ghp_cache_get "$f" turn_epoch)" || te=0
+    th="$(harness_ghp_cache_get "$f" turn_hm)" || th=""
+    if [ "$(( ${fe:-0} - ${te:-0} ))" -gt "${HARNESS_GHP_TURN_SLACK:-$HARNESS_GHP_TURN_SLACK_DEFAULT}" ] 2>/dev/null; then
+      if [ -n "$th" ]; then tn="（番は ${th} 時点）"; else s=""; c="$(harness_ghp_cache_get "$f" ingest)" || c=0; fi   # 時刻が無い古い控えは前の形に戻す
+    fi
   fi
   n=$(( ${a:-0} + ${s:-0} + ${b:-0} + ${c:-0} )) 2>/dev/null || n="$a"
   if [ -n "$s" ]; then
-    printf '%s（承認 %s・レビュー %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）' \
-      "$n" "$a" "$s" "$b" "$c" "$d" "$e" "$hm"
+    printf '%s（承認 %s・レビュー %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）%s' \
+      "$n" "$a" "$s" "$b" "$c" "$d" "$e" "$hm" "$tn"
   else
     printf '%s（承認 %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）' \
       "$n" "$a" "$b" "$c" "$d" "$e" "$hm"
@@ -158,7 +169,7 @@ harness_ghp_line() {
 harness_ghp_write_probe() (
   set -uo pipefail
   local f="${1:?}" form="${2:?}" pid="${3:-}" pn="${4:-}"
-  local o_a o_b o_c o_d o_fe o_hm o_s o_i o_e
+  local o_a o_b o_c o_d o_fe o_hm o_s o_i o_e o_th
   mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
   o_a="$(harness_ghp_cache_get "$f" approve 2>/dev/null || true)"
   o_b="$(harness_ghp_cache_get "$f" arbitrate 2>/dev/null || true)"
@@ -169,10 +180,11 @@ harness_ghp_write_probe() (
   o_s="$(harness_ghp_cache_get "$f" review 2>/dev/null || true)"
   o_i="$(harness_ghp_cache_get "$f" turn_ingest 2>/dev/null || true)"
   o_e="$(harness_ghp_cache_get "$f" turn_epoch 2>/dev/null || true)"
+  o_th="$(harness_ghp_cache_get "$f" turn_hm 2>/dev/null || true)"
   [ -n "$pid" ] || pid="$(harness_ghp_cache_get "$f" project_id 2>/dev/null || true)"
   [ -n "$pn" ] || pn="$(harness_ghp_cache_get "$f" project_number 2>/dev/null || true)"
   harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$o_a" "$o_b" "$o_c" "$o_d" "$o_fe" "$o_hm" \
-    "$(date -u +%s 2>/dev/null || echo 0)" "$o_s" "$o_i" "$o_e"
+    "$(date -u +%s 2>/dev/null || echo 0)" "$o_s" "$o_i" "$o_e" "$o_th"
 )
 
 # harness_ghp_write_counts <file> <approve> <arbitrate> <ingest> <in_progress> [now_epoch] ->
@@ -181,7 +193,7 @@ harness_ghp_write_probe() (
 harness_ghp_write_counts() (
   set -uo pipefail
   local f="${1:?}" a="${2:-0}" b="${3:-0}" c="${4:-0}" d="${5:-0}" now_epoch="${6:-}"
-  local form pid pn o_pe hm s i e
+  local form pid pn o_pe hm s i e th
   form="$(harness_ghp_cache_get "$f" form 2>/dev/null || echo ghp)"
   pid="$(harness_ghp_cache_get "$f" project_id 2>/dev/null || true)"
   pn="$(harness_ghp_cache_get "$f" project_number 2>/dev/null || true)"
@@ -191,8 +203,9 @@ harness_ghp_write_counts() (
   s="$(harness_ghp_cache_get "$f" review 2>/dev/null || true)"
   i="$(harness_ghp_cache_get "$f" turn_ingest 2>/dev/null || true)"
   e="$(harness_ghp_cache_get "$f" turn_epoch 2>/dev/null || true)"
+  th="$(harness_ghp_cache_get "$f" turn_hm 2>/dev/null || true)"
   mkdir -p "$(dirname "$f")" 2>/dev/null || return 0
-  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$now_epoch" "$hm" "$o_pe" "$s" "$i" "$e"
+  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$now_epoch" "$hm" "$o_pe" "$s" "$i" "$e" "$th"
 )
 
 # harness_ghp_write_turns <root> <review> <turn_ingest> -> 番の数え (TL の番) を控えに書く。ほかの値は残す。
@@ -213,7 +226,7 @@ harness_ghp_write_turns() (
   hm="$(harness_ghp_cache_get "$f" fetched_hm 2>/dev/null || true)"
   pe="$(harness_ghp_cache_get "$f" probed_epoch 2>/dev/null || echo 0)"
   e="$(date -u +%s 2>/dev/null || echo 0)"
-  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$fe" "$hm" "$pe" "$s" "$i" "$e"
+  harness_ghp_write_raw "$f" "$form" "$pid" "$pn" "$a" "$b" "$c" "$d" "$fe" "$hm" "$pe" "$s" "$i" "$e" "$(date +%H:%M 2>/dev/null)"
 )
 
 # harness_ghp_turn_stale [root] -> 番の数えを取り直す時期なら rc 0 (form が ghp で、turn_epoch が無いか HARNESS_GHP_COUNTS_STALE 秒より古い)。
@@ -237,7 +250,7 @@ harness_ghp_turn_stale() (
 harness_ghp_write_raw() (
   set -uo pipefail
   local f="${1:?}" form="${2:?}" pid="${3:-}" pn="${4:-}" \
-        a="${5:-}" b="${6:-}" c="${7:-}" d="${8:-}" fe="${9:-}" hm="${10:-}" pe="${11:-0}" rv="${12:-}" ti="${13:-}" te="${14:-}" tmp
+        a="${5:-}" b="${6:-}" c="${7:-}" d="${8:-}" fe="${9:-}" hm="${10:-}" pe="${11:-0}" rv="${12:-}" ti="${13:-}" te="${14:-}" th="${15:-}" tmp
   tmp="$f.tmp.$$"
   {
     printf '{\n  "form": "%s",\n' "$form"
@@ -250,6 +263,7 @@ harness_ghp_write_raw() (
     [ -n "$rv" ] && printf '  "review": %s,\n' "$rv"
     [ -n "$ti" ] && printf '  "turn_ingest": %s,\n' "$ti"
     [ -n "$te" ] && printf '  "turn_epoch": %s,\n' "$te"
+    [ -n "$th" ] && printf '  "turn_hm": "%s",\n' "$th"
     [ -n "$fe" ] && printf '  "fetched_epoch": %s,\n' "$fe"
     [ -n "$hm" ] && printf '  "fetched_hm": "%s",\n' "$hm"
     printf '  "probed_epoch": %s\n}\n' "${pe:-0}"

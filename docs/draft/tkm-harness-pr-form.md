@@ -63,7 +63,7 @@ merged_into:
 - TKP-R2.4 Given 実装を積み終えた When AI が同じ TL にもう一度頼み、TL が Approve する Then 取り込み（Ready for review にして squash で merge）は TL がする。merge を承認と書かない
 - TKP-R2.5 Given 作者が TL の PR（TL が自分で AI を動かした PR） When 設計か実装を承認に回す Then AI は依頼を出さず（GitHub が作者への依頼を断る）、TL が会話で承認し、AI が PR に「記録: …」で始まるコメントを残す。`approved_at:` は `<日付>（PR #<n>。会話の承認の記録）`、§12 は `- <日付> 承認（PR #<n>。会話の承認の記録）`
 
-### 要件 TKP-R3: AI は、承認する・Draft を外す・取り込む・検査を緩める・戻せない操作をする・秘密の値を出す、をしない
+### 要件 TKP-R3: AI は、承認する・Draft を外す・取り込む・検査を緩める・承認なしに戻せない操作をする・秘密の値を出す、をしない
 - TKP-R3.1 Given 設計か実装を積み終えた When 確かめに回す Then AI は `gh pr edit <n> --add-reviewer <TL>` で TL に頼み、Draft は外さない（外すのは TL）
 - TKP-R3.2 Given 取り込める状態の PR When AI が見た Then `gh pr merge`・`gh pr ready`・`gh pr review --approve` を打たず、TL に頼む
 - TKP-R3.3 Given TL が未設定 When AI が依頼先を決められない Then 依頼を出さず、user に TL を聞いて `/tkm-harness:config tl <login>` を案内する

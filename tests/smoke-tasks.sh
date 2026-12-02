@@ -191,6 +191,19 @@ case_5() {
   HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_probe \"\$f\" ghp PVT_x 7; harness_ghp_write_counts \"\$f\" 2 1 0 3"
   out="$(run_line)"
   case "$out" in "12（承認 2・レビュー 4・裁定 1・取り込み 5）／"*) ;; *) fail 5 "見分け直しと件数の書き込みが番の数えを残す" "out=$out"; return ;; esac
+  # 書き込みのあとの now は件数の時刻だけ新しくする: 番の数えが件数より古ければ「（番は HH:MM 時点）」を添える（新しい番には添えない）
+  case "$out" in *"（番は "*) fail 5 "新しい番に「（番は HH:MM 時点）」を添えた" "out=$out"; return ;; esac
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_counts \"\$f\" 2 1 0 3 \$(( \$(date -u +%s) + 300 ))"
+  out="$(run_line)"
+  case "$out" in "12（承認 2・レビュー 4・裁定 1・取り込み 5）／進行中 3／待ち解け —（"??:??" 時点）（番は "??:??" 時点）") ;; *) fail 5 "番が件数より古いとき「（番は HH:MM 時点）」を添える" "out=$out"; return ;; esac
+  # 番の時刻（turn_hm）の無い古い控えは、古い番を出さず前の形に戻す
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; sed -i.bak '/\"turn_hm\"/d' \"\$f\""
+  out="$(run_line)"
+  case "$out" in "3（承認 2・裁定 1・取り込み 0）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "番の時刻の無い古い番は出さず前の形に戻す" "out=$out"; return ;; esac
+  # tl は project・repo と同じく、打ったリポの settings の file が先（会話のリポの環境変数 TKM_HARNESS_TL を持ち込まない）
+  d="$(mk)"; mkdir -p "$d/.claude"; printf '%s\n' '{"env":{"TKM_HARNESS_TL":"filetl"}}' > "$d/.claude/settings.json"
+  out="$(HOME="$h" TKM_HARNESS_TL=envtl bash -c ". \"$ROOT/scripts/tasks-path.sh\"; harness_tl \"$d\"")"
+  [ "$out" = "filetl" ] || { fail 5 "tl が環境変数を先に読んだ（file を先に読まない）" "out=$out"; return; }
   HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; harness_ghp_write_turns \"$r\" \"\" \"\""
   out="$(run_line)"
   case "$out" in "3（承認 2・裁定 1・取り込み 0）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "番の数えを空で書けば前の形の 1 行に戻る（TL 未設定）" "out=$out"; return ;; esac

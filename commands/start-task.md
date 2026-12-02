@@ -61,13 +61,14 @@ git rev-parse --abbrev-ref HEAD                 # 現在 branch を記録
 git status --porcelain                           # 出力が空でなければ 6 へ
 if [ "$(harness_pr_form "$PWD")" = design-and-feature ]; then
   git switch -c <type>/<slug> origin/<既定ブランチ> 2>/dev/null || git switch <type>/<slug>             # 機能の branch（設計の PR の base）
+  git push -u origin <type>/<slug>                                                                     # 設計の PR の base を remote に置く（無いと base に指せない）
   git switch -c <type>/<slug>-design 2>/dev/null || git switch <type>/<slug>-design                   # 設計用の branch
 else
   git switch -c <type>/<slug> 2>/dev/null || git switch <type>/<slug>                                  # feature（既定・設定なし）は 1 本
 fi
 ```
 
-`harness_pr_form` は上の「形の見分け」の塊で読んだ `tasks-path.sh` の関数。`design-and-feature` では、機能の branch と設計用の branch の 2 本を作り、設計用の branch（HEAD）で進める。終了条件の HEAD は設計用なら `<type>/<slug>-design`、それ以外は `<type>/<slug>`。
+`harness_pr_form` は上の「形の見分け」の塊で読んだ `tasks-path.sh` の関数。`design-and-feature` では、機能の branch を作って `git push -u origin <type>/<slug>` で押してから、設計用の branch を切り、設計用の branch（HEAD）で進める。終了条件の HEAD は設計用なら `<type>/<slug>-design`、それ以外は `<type>/<slug>`。
 
 `<type>` はタスクの性質で `feat` / `fix` / `refactor` / `docs` / `test` / `chore` から選ぶ。`<slug>` は task ファイル名の slug をそのまま使う。
 

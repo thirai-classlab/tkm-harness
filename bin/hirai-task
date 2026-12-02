@@ -5723,7 +5723,7 @@ def _write_atomic(path: str, text: str) -> None:
         raise
 
 
-def board_view(snap: dict, how: str) -> dict:
+def board_view(snap: dict, how: str, live: bool = False) -> dict:
     """描く側へ渡す形。ready と同じ判定（ready_block_reason）と wave が出たか（wave_has_exited）を
     ここで計算し、描く側は判定を持たない（ready と board の数をずらさない）。"""
     items, repo = snap['items'], snap['repo']
@@ -5776,7 +5776,7 @@ def board_view(snap: dict, how: str) -> dict:
         'rows_total': len(items), 'skipped': skipped, 'issues': issues,
         'blockers': {n: x.get('blocked_by_open_numbers') or [] for n, x in extras.items()},
         'open_prs': {n: x.get('open_pr_numbers') or [] for n, x in extras.items()},
-        'pr_turn': _pr_turns_from_cache(), 'tl': _pr_turn_settings()['tl'],
+        **_pr_turn_fields(live), 'tl': _pr_turn_settings()['tl'],
         'wave_blockers': {n: _blocking_wave_numbers(n, items_by_number, extras) for n in waves},
         'not_ready': not_ready,
         'ready': [i['number'] for i in ready_rows(issues, extras)] + [i['number'] for i in ready_feature_rows(issues, extras)],
@@ -5878,7 +5878,8 @@ def cmd_board(opts: dict) -> int:
     if opts['progress']:
         return cmd_board_progress(opts)
     board = _load_board_module()
-    data = board_view(*_board_snapshot(opts))
+    snap, how = _board_snapshot(opts)
+    data = board_view(snap, how, live=how != 'from')  # GitHub を読むときは PR の読みも新しくして数える
     if opts['text']:
         try:
             text = board.render_text(data, opts['scope'])
@@ -5916,7 +5917,7 @@ LOAD_OWNER_MAX = 40
 LOAD_ASSIGNEE_CHUNK = 50  # 1 回の問い合わせで Assignees を引く task の数（超えた分は次の問い合わせ）
 LOAD_ASSIGNEE_LIMIT = 500  # Assignees を引く task の上限（超えた分は表に 1 行で断る）
 LOAD_OVERLAY_SECONDS = 24 * 3600
-LOAD_PR_COMMENTS = 3  # PR の直近のコメントを何本まで読むか（番の数えは「記録:」で始まる最後のコメントだけ見る）
+LOAD_PR_COMMENTS = 1  # PR の直近のコメントを何本まで読むか（番の数えは最後の 1 本の「記録:」だけ見る。_record_is_latest）
 LOAD_PR_HEAD = 20  # コメントの本文を頭から何字まで控えに残すか（「記録:」で始まるかを見るだけ）
 LOAD_PR_REVIEWS = 20  # PR のレビュー依頼・各人の最新のレビューを何件まで読むか
 LOAD_FETCH_SECONDS = 120  # 板の時刻は取得の終わり。取得中（1 分前後）の変更も重ねるための余裕
@@ -5986,14 +5987,14 @@ _TEMP_OVERRIDES = {'project': 'HIRAI_TASK_PROJECT', 'repo': 'HIRAI_TASK_REPO'}  
 _NO_MODE_YML_KEYS = ('project', 'repo')  # mode.yml に項目が無い
 # 4 種（project・repo・load_*・nightly_ci）は、環境変数を使わず対象のリポの settings の file を先に読む（TKS-R1.3）。
 # 環境変数は Claude Code が会話のリポの settings から入れた値で、別のリポで打つと別のリポの Project を持ち込むため。
-_FILE_FIRST_KEYS = ('project', 'repo', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
+_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
 
 
 def _harness_setting_source(key: str) -> tuple[str, str]:
     """設定 1 項目の (値, どこから読んだか) を、土台の harness_setting と同じ順に引く:
     一時の上書き（HC_<KEY>・HIRAI_TASK_PROJECT・HIRAI_TASK_REPO）> 環境変数 TKM_HARNESS_<KEY> >
     settings の file の env > mode.yml（予備。project・repo は無い。load_* はプロジェクトだけ）。無ければ ('', '')。
-    ただし _FILE_FIRST_KEYS の 4 種は環境変数を読まない（一時の上書き > 対象のリポの settings の file > mode.yml。TKS-R1.3）。
+    ただし _FILE_FIRST_KEYS の項目は環境変数を読まない（一時の上書き > 対象のリポの settings の file > mode.yml。TKS-R1.3）。
     値の前後の空白は外す。mode.yml が読めないときは RuntimeError。"""
     up = key.upper()
     names = (['HC_' + up] if key in _HC_KEYS else []) + ([_TEMP_OVERRIDES[key]] if key in _TEMP_OVERRIDES else [])
@@ -6153,13 +6154,35 @@ def _pr_turn_settings() -> dict:
     return {'tl': tl, 'pr_form': form if form == 'design-and-feature' else 'feature'}
 
 
-def _pr_turns_from_cache() -> dict[int, str]:
-    """開いている PR の番（レビュー・取り込み・エンジニアの番ほか）。load が控えた PR の読みから数える（通信しない。控えが無ければ空）。"""
+def _fresh_load_prs() -> dict | None:
+    """PR の読みを打ち直して控えも書き直す（TL が未設定・読めないときは None。番の数えは補助なので board は出す）。"""
+    if not _pr_turn_settings()['tl']:
+        return None
     try:
-        prs = _cached_load_prs()
-        return _load_module().pr_turns(prs) if prs else {}
+        before = _cached_load_prs() or {}
+        prs = fetch_load_prs()
+        if before.get('deadline_date'):  # 期限の数は board では引かない。前の控えの値を引き継ぐ
+            prs['deadline_date'], prs['deadline_open'] = before['deadline_date'], before.get('deadline_open')
+        _safe_write(LOAD_PR_CACHE, json.dumps(prs, ensure_ascii=False))
+        return prs
+    except (Exception, SystemExit):  # noqa: BLE001 - 打ち直せなければ控えで数える（取得時刻を行に添える）
+        return None
+
+
+def _pr_turn_fields(live: bool) -> dict:
+    """board_view に渡す番の材料: pr_turn（番号 → 番の種類）・pr_cache（PR の読みがあるか。0 件と「読みが無い」を分ける）・
+    pr_note（控えで数えたときの取得時刻。新しく読んだときは空）。live のときは PR の読みを打ち直す。"""
+    prs, fresh = (_fresh_load_prs() if live else None), True
+    if prs is None:
+        prs, fresh = _cached_load_prs(), False
+    if prs is None:
+        return {'pr_turn': {}, 'pr_cache': False, 'pr_note': ''}
+    try:
+        turns = _load_module().pr_turns(prs)
     except Exception:  # noqa: BLE001 - 番の数えは補助。取れなければ board は出す
-        return {}
+        return {'pr_turn': {}, 'pr_cache': False, 'pr_note': ''}
+    note = '' if fresh else f"（PR の読みは {time.strftime('%H:%M', time.localtime(prs['fetched_epoch']))} 時点）"
+    return {'pr_turn': turns, 'pr_cache': True, 'pr_note': note}
 
 
 def _valid_pr_row(row) -> bool:
@@ -6967,6 +6990,16 @@ def refresh_board_counts() -> None:
         )
     except Exception:
         return
+    _spawn_line_worker()  # 番の数え（レビュー・取り込み）は件数と別の読みなので、背景の子で取り直す（2 分に 1 回の決まりは子が守る）
+
+
+def _spawn_line_worker() -> None:
+    """件数の取り直しの子（line --refresh-worker）を切り離して起こす。起こせなくても何も変えない。"""
+    try:
+        subprocess.Popen([sys.executable, os.path.realpath(__file__), 'line', '--refresh-worker'], stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _ghp_bash(script: str, *args: str, timeout: int) -> subprocess.CompletedProcess:
@@ -7016,11 +7049,7 @@ def cmd_line(tail: list[str]) -> int:
     sys.stdout.write(res.stdout)
     sys.stdout.flush()
     if '--refresh' in tail:
-        try:
-            subprocess.Popen([sys.executable, os.path.realpath(__file__), 'line', '--refresh-worker'], stdin=subprocess.DEVNULL,
-                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, close_fds=True)
-        except Exception:  # noqa: BLE001
-            pass
+        _spawn_line_worker()
     return 0
 
 

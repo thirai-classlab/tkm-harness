@@ -1143,6 +1143,73 @@ def _board_checks(t, tmp_dir: str) -> None:
 
         t('board: --text の --task は印を 1 行に付け、--wave・--feature はその下に絞り、決められない番号は exit 2', _text_scopes)
 
+        def _pr_turn_fields_fresh_read() -> None:
+            # board が GitHub を読むとき（--from でないとき）は、PR の読みも打ち直して数え、控えも書き直す。打てなければ控えで数えて取得時刻を添える
+            def prs_of(number: int, fetched: float) -> dict:
+                row = {'number': number, 'draft': False, 'author': 'eng', 'base': 'main', 'closes': [], 'checks': 'SUCCESS', 'conflict': False,
+                       'review_requests': ['me'], 'reviews': [], 'comments': [], 'last_commit_at': ''}
+                return {'open': [row], 'merged': [], 'fetched_epoch': fetched, 'me': 'me', 'default_branch': 'main', 'tl': 'me', 'pr_form': 'feature',
+                        'deadline_date': '2026-12-31', 'deadline_open': 4}
+            old_epoch = time.mktime((2026, 11, 28, 9, 5, 0, 0, 0, -1))
+            saved = (gh_task.fetch_load_prs, gh_task._cached_load_prs, gh_task._safe_write, gh_task._pr_turn_settings)
+            fetched, written, tl = [], [], {'tl': 'me'}
+            state = {'fetch': lambda: prs_of(900, time.time()), 'cache': prs_of(800, old_epoch)}
+
+            def fake_fetch(numbers=()):
+                fetched.append(1)
+                return state['fetch']()
+            gh_task.fetch_load_prs = fake_fetch
+            gh_task._cached_load_prs = lambda: state['cache']
+            gh_task._safe_write = lambda path, text: written.append((path, text))
+            gh_task._pr_turn_settings = lambda: {'tl': tl['tl'], 'pr_form': 'feature'}
+            try:
+                got = gh_task._pr_turn_fields(True)  # 新しく読めた: 古い控えの 800 でなく読み直した 900 で数え、控えを書き直し、期限の数を引き継ぐ
+                assert got == {'pr_turn': {900: 'レビュー'}, 'pr_cache': True, 'pr_note': ''}, got
+                assert len(written) == 1 and written[0][0] == gh_task.LOAD_PR_CACHE and '"number": 900' in written[0][1] and '"deadline_open": 4' in written[0][1], written
+                fetched.clear(), written.clear()
+                got = gh_task._pr_turn_fields(False)  # 読まないとき（--from）は打たず、控えの 800 を取得時刻つきで数える
+                assert not fetched and not written and got['pr_turn'] == {800: 'レビュー'} and got['pr_note'] == '（PR の読みは 09:05 時点）', got
+                state['fetch'] = lambda: gh_task.die('boom', 1)  # 打てない: 控えで数え、時刻を添える
+                got = gh_task._pr_turn_fields(True)
+                assert got['pr_turn'] == {800: 'レビュー'} and got['pr_note'] == '（PR の読みは 09:05 時点）' and not written, got
+                state['cache'] = None  # 控えも無い: 0 件と見分けられるよう pr_cache は False
+                got = gh_task._pr_turn_fields(True)
+                assert got == {'pr_turn': {}, 'pr_cache': False, 'pr_note': ''}, got
+                state['fetch'], tl['tl'] = (lambda: prs_of(900, time.time())), ''
+                fetched.clear()
+                gh_task._pr_turn_fields(True)  # TL が未設定なら読みに行かない
+                assert not fetched, 'TL 未設定なのに PR を読みに行った'
+            finally:
+                gh_task.fetch_load_prs, gh_task._cached_load_prs, gh_task._safe_write, gh_task._pr_turn_settings = saved
+
+        t('board: GitHub を読むときは PR の読みも打ち直して数え控えも書き直す（打てなければ控えで数えて取得時刻を添える・TL 未設定は読まない）', _pr_turn_fields_fresh_read)
+
+        def _load_pr_comments_and_docs() -> None:
+            assert gh_task.LOAD_PR_COMMENTS == 1 and 'comments(last: 1)' in gh_task._LOAD_PR_QUERY, 'PR のコメントは最後の 1 本だけ読む（_record_is_latest が見るのは最後の 1 本）'
+            root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            for name in ('commands/start-task.md', 'commands/commit.md'):  # design-and-feature: 機能の branch を押してから設計の branch を切る
+                with open(os.path.join(root, name), encoding='utf-8') as f:
+                    assert 'git push -u origin <type>/<slug>' in f.read(), f'{name} に機能の branch を押す手順が無い'
+            with open(os.path.join(root, 'rules/core.md'), encoding='utf-8') as f:
+                core = f.read()
+            assert '承認なしに戻せない操作をする' in core and '・戻せない操作をする' not in core, 'core.md の「AI がしないこと」が承認つきの戻せない操作（main への push など）とぶつかる'
+
+        t('PR のコメントは最後の 1 本だけ読む・機能の branch を押す手順・「承認なしに戻せない操作」の文言', _load_pr_comments_and_docs)
+
+        def _board_reads_prs_unless_from() -> None:
+            fresh()
+            seen = []
+            real_fields = gh_task._pr_turn_fields
+            gh_task._pr_turn_fields = lambda live: seen.append(live) or {'pr_turn': {}, 'pr_cache': True, 'pr_note': ''}
+            try:
+                _run_main(['board', '--summary'])
+                _run_main(['board', '--summary', '--from', gh_task.BOARD_CACHE])
+            finally:
+                gh_task._pr_turn_fields = real_fields
+            assert seen == [True, False], f'board が PR を読み直すのは --from でないときだけのはず: {seen}'
+
+        t('board: --from でないときだけ PR の読みを新しくする', _board_reads_prs_unless_from)
+
         def _summary_markdown() -> None:
             fresh()
             rc, out = _run_main(['board', '--summary'])
@@ -1157,23 +1224,32 @@ def _board_checks(t, tmp_dir: str) -> None:
             assert '<script>' not in out and '＜script＞' in out, '題名の < > を全角にしていない'
             fallback_merge = [x for x in out.splitlines() if x.startswith('レビュー中（PR の merge）')]
             assert fallback_merge, 'TL 未設定（控えも無い）ときに、レビュー中の task 全部へ戻っていない'
-            real_turns = gh_task._pr_turns_from_cache  # load の控えから board へのつなぎ: レビュー依頼中の PR を、全体像（board_view → render_summary_md）に出す
-            gh_task._pr_turns_from_cache = lambda: {777: 'レビュー'}
+            real_fields = gh_task._pr_turn_fields  # load の控えから board へのつなぎ: レビュー依頼中の PR を、全体像（board_view → render_summary_md）に出す
+            gh_task._pr_turn_fields = lambda live: {'pr_turn': {777: 'レビュー'}, 'pr_cache': True, 'pr_note': ''}
             try:
                 rc, with_turn = _run_main(['board', '--summary'])
             finally:
-                gh_task._pr_turns_from_cache = real_turns
+                gh_task._pr_turn_fields = real_fields
             assert rc == 0 and 'レビュー（PR の Approve 待ち） 1' in with_turn.splitlines() and '- PR #777' in with_turn.splitlines(), with_turn
             real_settings = gh_task._pr_turn_settings  # TL ありで番の数えがあれば、取り込みは PR の番号で出る（task は出ない）
             gh_task._pr_turn_settings = lambda: {'tl': 'me', 'pr_form': 'feature'}
             try:
-                gh_task._pr_turns_from_cache = lambda: {778: '取り込み', 779: 'エンジニアの番'}
+                gh_task._pr_turn_fields = lambda live: {'pr_turn': {778: '取り込み', 779: 'エンジニアの番'}, 'pr_cache': True, 'pr_note': ''}
                 rc, by_pr = _run_main(['board', '--summary'])
-                gh_task._pr_turns_from_cache = lambda: {779: 'エンジニアの番'}
+                gh_task._pr_turn_fields = lambda live: {'pr_turn': {779: 'エンジニアの番'}, 'pr_cache': True, 'pr_note': ''}
                 rc2, none_ready = _run_main(['board', '--summary'])
+                gh_task._pr_turn_fields = lambda live: {'pr_turn': {}, 'pr_cache': True, 'pr_note': ''}  # 控えはあるが番のある PR が 0 件
+                rc3, zero_turn = _run_main(['board', '--summary'])
+                gh_task._pr_turn_fields = lambda live: {'pr_turn': {}, 'pr_cache': False, 'pr_note': ''}  # 控えが無い: 前の形（レビュー中の task 全部）
+                rc4, no_cache = _run_main(['board', '--summary'])
+                gh_task._pr_turn_fields = lambda live: {'pr_turn': {778: '取り込み'}, 'pr_cache': True, 'pr_note': '（PR の読みは 09:05 時点）'}
+                rc5, noted = _run_main(['board', '--summary'])
             finally:
-                gh_task._pr_turns_from_cache = real_turns
+                gh_task._pr_turn_fields = real_fields
                 gh_task._pr_turn_settings = real_settings
+            assert rc3 == 0 and 'レビュー中（PR の merge）' not in zero_turn, f'控えがあって番が 0 件なのに、取り込みが 0 にならない:\n{zero_turn}'
+            assert rc4 == 0 and 'レビュー中（PR の merge）' in no_cache and '- #34 row 34（PR なし）' in no_cache, f'控えが無いのに前の形へ戻らない:\n{no_cache}'
+            assert rc5 == 0 and 'レビュー中（PR の merge）（PR の読みは 09:05 時点） 1' in noted, f'控えで数えたのに取得時刻が行に無い:\n{noted}'
             lines_by_pr = by_pr.splitlines()
             assert rc == 0 and rc2 == 0 and lines_by_pr[lines_by_pr.index('レビュー中（PR の merge） 1') + 1] == '- PR #778', by_pr
             assert 'レビュー中（PR の merge）' not in none_ready, none_ready
@@ -1607,6 +1683,13 @@ def _load_checks(t, tmp_dir: str) -> None:
                 + [dict(_load_rows()[6], number=64, id='I_64', status='着手可', owner='', order=None, title='[User] 手で打つ')]
             out2 = load.render(model_of(rows=rows))
             assert re.search(r'判断\s+#60・#61・#62 ほか 1', out2) and re.search(r'人の作業\s+#64', out2), out2
+            real_turns, counted = load.pr_turns, []
+            load.pr_turns = lambda prs: counted.append(1) or real_turns(prs)
+            try:
+                model_of(rows=rows)
+            finally:
+                load.pr_turns = real_turns
+            assert len(counted) == 1, f'build が番を {len(counted)} 回数えた（1 回だけ数えて 3 つの表に渡す）'
             nothing = load.render(model_of(prs={'open': [], 'merged': []}))
             assert 'あなたの番' not in nothing, '材料が無いのに あなたの番 を出した'
         t('load: いま動いている（feature・task・段の語・担当）と あなたの番（取り込み・判断・人の作業）を出す', _running_and_turn)
@@ -1647,6 +1730,21 @@ def _load_checks(t, tmp_dir: str) -> None:
                            307: 'レビュー', 308: '取り込み', 311: 'エンジニアの番', 312: 'エンジニアの番', 313: 'レビュー', 314: 'レビュー',
                            315: '取り込み', 316: 'エンジニアの番', 317: '取り込み', 318: '作業中（TL 自身）', 319: '取り込み', 320: '作業中（TL 自身）', 321: '作業中（TL 自身）'}, got
             assert 309 not in got and 310 not in got, got
+            # 取り込みは、検査が赤・実行中でなく、衝突が無いものだけ（検査が 1 本も無い導入先は通す。設計の PR は作者が TL でも数える）
+            gate = [
+                {**prow(322, reviews=approved, closes=[60]), 'checks': 'FAILURE'},                      # 検査が赤 → エンジニアの番
+                {**prow(323, reviews=approved, closes=[61]), 'checks': 'PENDING'},                      # 検査が実行中 → エンジニアの番
+                {**prow(324, reviews=approved, closes=[62]), 'checks': ''},                             # 検査が 1 本も無い → 取り込み
+                {**prow(325, reviews=approved, closes=[63]), 'conflict': True},                         # 衝突あり → エンジニアの番
+                {**prow(326, author='me', closes=[64], comments=['記録: 承認']), 'checks': 'FAILURE'},   # 作者が TL でも検査が赤なら → 作業中（TL 自身）
+                {**prow(327, author='me', closes=[65], comments=['記録: 承認']), 'conflict': True},      # 作者が TL でも衝突あり → 作業中（TL 自身）
+                prow(328, author='me', base='design/x', comments=['記録: 承認']),                        # 作者が TL の設計の PR（Closes なし）・記録あり
+            ]
+            gated = load.pr_turns({**base_prs, 'open': gate})
+            assert gated == {322: 'エンジニアの番', 323: 'エンジニアの番', 324: '取り込み', 325: 'エンジニアの番', 326: '作業中（TL 自身）',
+                             327: '作業中（TL 自身）', 328: '作業中（TL 自身）'}, gated
+            gated2 = load.pr_turns({**base_prs, 'open': gate, 'pr_form': 'design-and-feature'})
+            assert gated2[328] == '取り込み' and gated2[326] == '作業中（TL 自身）', gated2     # 設計の PR は 2 本の形のときだけ数える
             assert load.pr_turns({**base_prs, 'pr_form': 'design-and-feature'})[309] == '取り込み'      # 設計の PR は 2 本の形のときだけ
             assert load.pr_turns({**base_prs, 'pr_form': 'design-and-feature'})[308] == '取り込み'
             assert load.turn_counts(base_prs) == {'review': 5, 'ingest': 6}, load.turn_counts(base_prs)
@@ -4462,10 +4560,10 @@ def _settings_checks(t, tmp_dir: str) -> None:
             assert gh_task._harness_setting('project') == '7', '数値の 7 を黙って捨てた（TKS-R1.2）'
             assert gh_task._harness_setting('load_mainline') == '', 'bool は文字列にして読まない'
 
-    FILE_FIRST_ALL = ('project', 'repo', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
+    FILE_FIRST_ALL = ('project', 'repo', 'tl', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
 
     def _file_first_all() -> None:
-        """TKS-R1.3: 4 種の全項目（7 つ）で、環境変数を読まず file を読む。一覧が 1 項目でも欠ければ落ち、tasks-path.sh の一覧とも同じであること。"""
+        """TKS-R1.3: 対象の全項目（8 つ。tl を含む）で、環境変数を読まず file を読む。一覧が 1 項目でも欠ければ落ち、tasks-path.sh の一覧とも同じであること。"""
         assert set(gh_task._FILE_FIRST_KEYS) == set(FILE_FIRST_ALL), f'_FILE_FIRST_KEYS が 4 種の全項目でない: {gh_task._FILE_FIRST_KEYS}'
         text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tasks-path.sh'), encoding='utf-8').read()
         m = re.search(r'_harness_item_file_first\(\) \{\n  case "\$\{1:-\}" in\n    ([^)]*)\) return 0', text)
@@ -12340,12 +12438,18 @@ def main() -> int:
                 f.write(f'harness_ghp_refresh() {{\n  printf "%s|%s\\n" "$1" "$2" >> "{marker}"\n{function_body}\n}}\n')
             return root, marker
 
-        def _with_plugin_root(root: str, fn) -> None:
+        worker_spawns: list[int] = []  # 書き込みのあとに起こした背景の子（偽物。本物の子は起こさない）
+
+        def _with_plugin_root(root: str, fn, stub_spawn: bool = True) -> None:
             saved = os.environ.get('HIRAI_TASK_PLUGIN_ROOT')
+            saved_spawn = gh_task._spawn_line_worker
             os.environ['HIRAI_TASK_PLUGIN_ROOT'] = root
+            if stub_spawn:
+                gh_task._spawn_line_worker = lambda: worker_spawns.append(1)
             try:
                 fn()
             finally:
+                gh_task._spawn_line_worker = saved_spawn
                 if saved is None:
                     os.environ.pop('HIRAI_TASK_PLUGIN_ROOT', None)
                 else:
@@ -12359,6 +12463,18 @@ def main() -> int:
             assert lines == [f'now|{gh_task._root()}'], f'harness_ghp_refresh now <root> を 1 回呼ぶはず: {lines}'
 
         t('refresh_board_counts は ghp-path.sh の harness_ghp_refresh now <作業ツリー> を呼ぶ', _refresh_calls_now_with_root)
+
+        def _refresh_spawns_turn_worker_after_the_counts() -> None:
+            # 書き込みのあとの now は件数だけ新しくするので、番（レビュー・取り込み）は背景の子（line --refresh-worker）で取り直す
+            worker_spawns.clear()
+            root, marker = _fake_plugin('return 0')
+            _with_plugin_root(root, gh_task.refresh_board_counts)
+            assert worker_spawns == [1], f'件数を取り直したあとに背景の子を 1 回起こすはず: {worker_spawns}'
+            worker_spawns.clear()
+            _with_plugin_root(os.path.join(cache_tmp_dir, 'no-such-plugin'), gh_task.refresh_board_counts)
+            assert worker_spawns == [], '本体が無いのに子を起こした'
+
+        t('refresh_board_counts は件数を取り直したあと、番の取り直しの背景の子を起こす（本体が無ければ起こさない）', _refresh_spawns_turn_worker_after_the_counts)
 
         def _entry_refreshes_only_after_a_write() -> None:
             root, marker = _fake_plugin('return 0')
@@ -12456,7 +12572,7 @@ def main() -> int:
                 with redirect_stdout(out):
                     holder['rc'] = gh_task.main(['line'] + args)
 
-            _with_plugin_root(root, _call)
+            _with_plugin_root(root, _call, stub_spawn=False)  # line --refresh の子は、下で Popen を差し替えて見る
             return holder['rc'], out.getvalue()
 
         def _line_prints_the_cached_line_and_refreshes_only_with_flag() -> None:

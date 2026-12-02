@@ -1239,8 +1239,8 @@ printf '{"env":{"TKM_HARNESS_PROJECT":7.0}}\n' > "$P/.claude/settings.json"
 be="$(fn "$P" -- harness_setting project "$P" 2>&1 >/dev/null)"; bo="$(fn "$P" -- harness_setting project "$P" 2>/dev/null)"
 chk tks-badtype-warn "1/" "$(printf '%s\n' "$be" | grep -c '文字列か整数')/$bo"
 rm -f "$P/.claude/settings.json"
-# 4 種の一覧は tasks-path.sh と bin/hirai-task の 2 か所にある: 同じ 7 項目であること
-chk tks-4-lists-same "load_deadline load_deadline_label load_mainline load_mainline_label nightly_ci project repo/same" "$(python3 -I - "$S/bin/hirai-task" "$S/scripts/tasks-path.sh" <<'PYL'
+# 一覧は tasks-path.sh と bin/hirai-task の 2 か所にある: 同じ 8 項目（tl を含む）であること
+chk tks-4-lists-same "load_deadline load_deadline_label load_mainline load_mainline_label nightly_ci project repo tl/same" "$(python3 -I - "$S/bin/hirai-task" "$S/scripts/tasks-path.sh" <<'PYL'
 import re, sys
 b = open(sys.argv[1], encoding="utf-8").read(); t = open(sys.argv[2], encoding="utf-8").read()
 pk = set(re.findall(r"'([a-z_]+)'", re.search(r"_FILE_FIRST_KEYS = \(([^)]*)\)", b).group(1)))
@@ -1325,7 +1325,7 @@ chk tkp-tl-none "" "$(fn "$P" -- harness_tl "$P")"
 J TKM_HARNESS_TL tech-lead > "$P/.claude/settings.json"
 chk tkp-tl-file "tech-lead" "$(fn "$P" -- harness_tl "$P")"
 chk tkp-tl-hc "other-tl" "$(fn "$P" HC_TL=other-tl -- harness_tl "$P")"
-chk tkp-tl-env "env-tl" "$(fn "$P" TKM_HARNESS_TL=env-tl -- harness_tl "$P")"
+chk tkp-tl-env "tech-lead" "$(fn "$P" TKM_HARNESS_TL=env-tl -- harness_tl "$P")"   # tl は project・repo と同じく file が先（会話のリポの環境変数を持ち込まない）
 rm_cfg
 fn "$P" -- harness_settings_set tl Tech-Lead-1 "$P" >/dev/null 2>&1; rc1=$?
 chk tkp-set-tl "0/Tech-Lead-1" "$rc1/$(fn "$P" -- harness_tl "$P")"
@@ -1685,8 +1685,9 @@ tks-load-nohome|scripts/tasks-path.sh|s/^  case "\${2:-}" in load_\*) _HY_HOME="
 tks-migrate-existing|scripts/tasks-path.sh|s/^  if \[ -n "\$cur" \]; then$/  if false; then/
 tks-notice|hooks/session-start.sh|s/\$(harness_setting_from_yml_only "\$root" 2>\/dev\/null | sed .s\/ \/・\/g.)/zzz/
 tks-4-other-repo|scripts/tasks-path.sh|s/_harness_item_file_first "\$item" || first=0/first=0/
-tks-4-all-env-ignored|scripts/tasks-path.sh|s/project|repo|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0/project|repo|load_deadline|load_deadline_label|load_mainline|nightly_ci) return 0/
-tks-4-lists-same|bin/hirai-task|s/^_FILE_FIRST_KEYS = ('project', 'repo', 'load_deadline', /_FILE_FIRST_KEYS = ('project', 'repo', /
+tks-4-all-env-ignored|scripts/tasks-path.sh|s/project|repo|tl|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0/project|repo|tl|load_deadline|load_deadline_label|load_mainline|nightly_ci) return 0/
+tks-4-lists-same|bin/hirai-task|s/^_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'load_deadline', /_FILE_FIRST_KEYS = ('project', 'repo', 'tl', /
+tkp-tl-env|scripts/tasks-path.sh|s/project|repo|tl|load_deadline|load_deadline_label/project|repo|load_deadline|load_deadline_label/
 tks-badtype-warn|scripts/tasks-path.sh|s/^        print("tkm-harness: " + n + .*$/        pass/
 tks-yml-only-4env|scripts/tasks-path.sh|s/if _harness_item_file_first "\$item" \&\& command -v python3 >\/dev\/null 2>\&1; then :; else/if false; then :; else/
 tks-mode-env-over-file|scripts/tasks-path.sh|s/_harness_item_file_first "\$item" || first=0/first=1/
