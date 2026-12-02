@@ -165,7 +165,7 @@ emit_deny() {
 }
 
 deny() {
-  emit_deny "$1 このリポは worktree: block です（.claude/settings.json の env TKM_HARNESS_WORKTREE）。Orca の worktree で作業してください: orca worktree create --name <名前> --base-branch <基の branch> （作った worktree の会話で同じ操作をする）。$(orca_howto)別のリポへの commit は git -C <dir> commit で（cd では追えません）"
+  emit_deny "$1 このリポは worktree: block です（.claude/settings.json の env TKM_HARNESS_WORKTREE）。Orca の worktree で作業してください: orca worktree create --name <名前> --base-branch <基の branch> （作った worktree の会話で同じ操作をする）。$(orca_howto)"
   exit 0
 }
 
