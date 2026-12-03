@@ -60,6 +60,7 @@ merged_into:
 - GHP-R1.5 Given login が GitHub の名前の形でない、GitHub が当てられないと返す（Assignees に入らない）、または順を渡したのに Project に「着手順」の項目が無い（任意の項目。`docs/rules-reference/project-setup.md:56`） When `assign` Then 何も書かずに exit 2 で理由を出す
 - GHP-R1.6 Given どのコマンドでも When 動く Then `load-assign.json` を読まない・書かない（残っていても無視する）。`assign <n> --clear` は exit 2 で「手元の控えは無くなった。外すのは gh issue edit <n> --remove-assignee <login>」と出す
 - GHP-R1.11 Given Assignees が 2 人以上の task When `ready`・`start` Then 自分が入っていれば候補に出すが、「#n は 2 人（a・b）が担当」と 1 行出し、外すコマンドを添える
+- GHP-R1.12 Given Assignees の入った feature の子で、Assignees が空の 進行中・レビュー中 の task When `load` Then 「担当の居ないもの」に出さない（feature の担当が子も持つ。2026-12-03 利用者の決定〔レビューの P2-16 の案 A〕）
 - GHP-R1.7 Given When `hirai-task new <題> --assignee <login>`（くり返し可）、`new --from-table` の表に「担当」の列がある Then 作った issue の Assignees に入れる。担当の無い行は空のまま
 - GHP-R1.8 Given どの task でも When `hirai-task show <n>` Then Assignees の行を出す（AI が着手の前に欄から読めるように）
 - GHP-R1.9 Given Assignees の入った feature（子の task の有無を問わない） When `load` Then 担当の表にその feature の行を入れる（今は手元の控えに載った feature だけを入れる。`scripts/hirai_load.py:331-334`）
@@ -332,3 +333,4 @@ merged_into:
 - 2026-12-02 レビュー 2 本（コードとの突き合わせ・設計の穴）を受けて直した: 承認と draft を時刻でなく中身で比べる（R2）・前の形の承認を通す（R2.10。rmp-app の 37 件）・会話の承認を承認待ちから・TL の会話だけに限る（R3.9・R3.10）・着手可の `[操作]` を `ready` から外す（R3.11）・要判断は止めたうえで判断待ちを書く（R5。守りを緩めない）・重ねは残して読み直した値を入れる（R7）・`assign` は置き換えが既定（R1.4）・board と `board --progress` と `has_worker` を範囲に足した・PR を 3 本に分けた・§10 の grep を直した（`LOAD_ASSIGN` は `-w`、bin を対象に）
 - 2026-12-02 承認（PR #15。会話の承認の記録。head 787ba942。仮置き 7 点を含む）
 - 2026-12-02 実装に合わせて直した: R8.1（未設定の全文はやることの行に出す）・R8.2（`state save` は止めずに保存を続ける）。2 本目で仮置きした点: 自分の担当の行は Assignees に自分が居る開いた task のうち 進行中・レビュー中か着手順のあるもの・担当は 1 人 1 行・`assign` の前に GitHub へ当てられるかを確かめる。R7.5 のうち画面下の「(N 分前)」は 3 本目へ回した（`tests/smoke-tasks.sh` case 5 が行の末尾を完全一致で見ているため）。`board --cached` は今の版に無いので、board の出どころの行に取得の時刻を足した
+- 2026-12-03 利用者の決定で R1.12 を足した（担当のいる feature の子は「担当の居ないもの」に出さない。2 本目のレビューの P2-16 の案 A）

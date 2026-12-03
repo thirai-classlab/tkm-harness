@@ -7,7 +7,7 @@
 ## 4.8.1
 やることの正本を GitHub Project に一本化する設計（[docs/draft/tkm-harness-ghp-source.md](docs/draft/tkm-harness-ghp-source.md)）の 2 本目。担当を GitHub の Assignees だけで決め、古い板の控えを取り直し、書いた直後は GitHub を読み直す。
 
-- **担当は Assignees だけ**（GHP-R1）: `load`・`board --progress` の担当は Assignees だけで決める。手元の控え `load-assign.json` は読まず、書かない（`.git/hirai-task/load-assign.json` は消してよい。残っていても無視する）。Orca の作業ツリーの名前は「いま動いている」の行の注（作業ツリー: …）にだけ出す。Assignees が空の 進行中 は、作業ツリーに番号があっても「担当の居ないもの」に出る。Assignees の入った feature は担当の表に出る。担当の行は 1 人 1 行（以前の作業ツリーごとの行は無くなった。`board --progress` の rows も人 × セクションで 1 行）
+- **担当は Assignees だけ**（GHP-R1）: `load`・`board --progress` の担当は Assignees だけで決める。手元の控え `load-assign.json` は読まず、書かない（`.git/hirai-task/load-assign.json` は消してよい。残っていても無視する）。Orca の作業ツリーの名前は「いま動いている」の行の注（作業ツリー: …）にだけ出す。Assignees が空の 進行中 は、作業ツリーに番号があっても「担当の居ないもの」に出る。Assignees の入った feature は担当の表に出る。Assignees の入った feature の子は、子の Assignees が空でも「担当の居ないもの」に出さない（feature の担当が子も持つ）。担当の行は 1 人 1 行（以前の作業ツリーごとの行は無くなった。`board --progress` の rows も人 × セクションで 1 行）
 - **`hirai-task assign <n> <GitHub の名前> [順] [--add]`**: Assignees をその名前だけに置き換える（既定）。足すときは `--add`。順は Project の「着手順」へ書き、書いた直後に読み直した Assignees と着手順を出す。書く前に、その名前を当てられるかを GitHub に確かめる。名前の形が違う・GitHub が当てられないと返す・「着手順」の項目が無いのに順を渡した、のときは何も書かずに exit 2。`assign --clear` は無くなり、exit 2 で `gh issue edit <n> --remove-assignee <login>` を案内する
 - **起票と表示**: `new --assignee <login>`（くり返せる）と `new --from-table` の「担当」の列で、起票した issue の Assignees に入れる。`show` に Assignees の行を足した。自分を含む 2 人以上が担当の task は、`ready`・`start` が外すコマンドつきの 1 行を出す
 - **控えの取り直し**（GHP-R7）: 会話の始まりで板の控えが 10 分より古ければ、背景で取り直しを 1 回だけ起こし、古さの行に「背景で取り直しています」が付く。鍵と 10 分の間引きつきで、同時に何本開いても 1 回（内部のコマンド `load --cached --refetch`・`load-repair --stale`）。板の時刻は取得の始めの時刻になり、控えの file は鍵を取ってから置き換える。控えを読んで出す表と board は取得の時刻を添える

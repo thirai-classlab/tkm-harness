@@ -467,9 +467,14 @@ def build(view: dict, prs: dict, settings: dict, trees: dict | None = None) -> d
         counts = {state: sum(1 for e in free if e['state'] == state) for state in UNASSIGNED_ORDER}
         unassigned = {'count': len(free), 'states': [[state, counts[state]] for state in UNASSIGNED_ORDER if counts[state]]}
 
+    def feature_has_owner(n: int) -> bool:  # 親の feature に Assignees がいれば、子は feature の担当が持つ（GHP-R1.12）
+        feat = _ticket(model, n)['feature']
+        return bool(feat) and bool(assignees_of(feat))
+
     stray = [t['number'] for t in tasks.values()
              if hirai_board.is_open(t) and t.get('status') in NO_OWNER_STATUSES and t['number'] not in named
-             and t['number'] not in other_numbers]  # ほかの開発者の PR がある行は、担当の居ない行に出さない
+             and t['number'] not in other_numbers  # ほかの開発者の PR がある行は、担当の居ない行に出さない
+             and not feature_has_owner(t['number'])]
     stuck_tasks = [{'number': t['number'], 'stuck': t['stuck']} for p in people for t in p['tasks'] if t['stuck']]
     stray_rows = [(n, stage_of(n, ctx)[2]) for n in sorted(stray)]  # 担当の無い行の CI 赤・衝突も止まりに出す
     stuck_tasks += [{'number': n, 'stuck': mark} for n, mark in stray_rows if mark]
