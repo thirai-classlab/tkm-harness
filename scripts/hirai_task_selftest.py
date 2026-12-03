@@ -1598,6 +1598,15 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert 10 not in owners, f'Assignees の無い feature が出た: {owners}'
         t('GHP-R1.9 load: Assignees の入った feature は、手元の控えに無くても担当の表に出る', _feature_with_assignees_in_table)
 
+        def _child_of_assigned_feature_is_not_orphan() -> None:
+            rows = _load_rows()
+            feature = next(r for r in rows if r['number'] == 20)
+            feature['status'], feature['assignees'] = '進行中', ['other-dev']  # 親の feature に担当がいる
+            m = model_of(rows=rows)
+            assert 47 not in m['stray'], f'担当のいる feature の子（Assignees が空の 進行中）を担当の居ないものに出した: {m["stray"]}'
+            assert 47 in model_of()['stray'], '親の feature に担当がいないときは、担当の居ないものに出す'
+        t('GHP-R1.12 load: Assignees の入った feature の子は、子の Assignees が空でも「担当の居ないもの」に出さない', _child_of_assigned_feature_is_not_orphan)
+
         def _tree_name_is_a_note_only() -> None:
             rows = _load_rows()
             next(r for r in rows if r['number'] == 41)['assignees'] = ['me']
