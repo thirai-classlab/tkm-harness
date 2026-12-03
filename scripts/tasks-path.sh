@@ -440,7 +440,7 @@ harness_tasks_form() {
   return 0
 }
 
-# harness_pr_form [root] [files] -> feature / design-and-feature を stdout。空・未知の値は feature。tasks の形が ledger なら design-and-feature でも feature (台帳の形では 2 本の形を使わない)。常に rc 0。
+# harness_pr_form [root] [files] -> feature / design-and-feature を stdout。空・未知の値は feature。tasks の形が ledger か未設定なら design-and-feature でも feature (台帳の形・未設定では 2 本の形を使わない)。常に rc 0。
 harness_pr_form() {
   local root="${1:-${CLAUDE_PROJECT_DIR:-$PWD}}"
   case "$(harness_setting pr "$root" "${2:-}")" in
@@ -684,6 +684,17 @@ harness_tasks_slug() {
   return 0
 }
 
+# harness_tasks_pkg_yml [root] -> トップの下のパッケージ (<dir>/.claude/mode.yml) で tasks: を書いているものの path (トップからの相対) を 1 行ずつ stdout。無ければ空。常に rc 0。
+# トップの settings.json に tasks を書くと、settings は mode.yml より先に効くので、パッケージの tasks: も変わる。書く前に見る (init 手順 7・harness_tasks_migrate)。
+harness_tasks_pkg_yml() {
+  local top f
+  top="$(harness_top "${1:-${CLAUDE_PROJECT_DIR:-$PWD}}")"
+  git -C "$top" ls-files -co --exclude-standard -- '*/.claude/mode.yml' 2>/dev/null | while IFS= read -r f; do
+    if [ -n "$(harness_yml_file_value "$top/$f" tasks)" ]; then printf '%s\n' "$f"; fi
+  done
+  return 0
+}
+
 # harness_tasks_migrate [root] -> プロジェクトの settings.json の env に TKM_HARNESS_TASKS (と mode.yml の tasks:) が無いときだけ、1 度だけ書き込む
 # (/tkm-harness:update の手順 2b)。プロジェクト側にだけ書く (ホームには書かない。ホームの値は他のリポにも効くため)。
 # 2.x (hirai-lite-v2) の痕跡は、このリポの slug の控え (~/.claude/plugins/data/hirai-lite-v2-hirai-lite/
@@ -701,6 +712,11 @@ harness_tasks_migrate() {
   [ -n "$cur" ] || cur="$(harness_yml_file_value "$root/.claude/mode.yml" tasks)"
   [ -n "$cur" ] || cur="$(harness_yml_file_value "$top/.claude/mode.yml" tasks)"
   [ -z "$cur" ] || return 0
+  cur="$(harness_tasks_pkg_yml "$top" | head -3 | tr '\n' ' ')"
+  if [ -n "$cur" ]; then   # パッケージが tasks: を持つ。トップへ書くとそのパッケージの形も変わるので書かない
+    printf 'tasks: 書きませんでした (配下の %sに tasks: がある。トップに書くとそのパッケージの形も変わる。形は /tkm-harness:config tasks で選ぶ)\n' "$cur"
+    return 0
+  fi
   slug="$(harness_tasks_slug "$root")"
   cache=""
   [ -z "$slug" ] || cache="$HOME/.claude/plugins/data/hirai-lite-v2-hirai-lite/tasks-${slug}.json"

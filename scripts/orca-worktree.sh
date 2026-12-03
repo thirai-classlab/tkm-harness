@@ -28,6 +28,6 @@ in_orca_wt() {
 # orca_howto -> Orca の作業ツリーへ移るときの補足（guard の拒否の文と開始時の文が同じものを出す）
 orca_howto() {
   printf 'やりかけの変更は先に自分の端末で commit してから worktree を作る。'
-  printf '別のリポも Orca の作業ツリーで（orca worktree create --repo path:<登録の path> --name <名前>。登録の path は orca repo list）。'
+  printf '別のリポも Orca の作業ツリーで（orca worktree create --repo path:<登録の path> --name <名前>。登録の path は orca repo list。cd では別のリポの作業ツリーへ追えない。Orca に登録していないリポは orca repo add --path <dir> で登録する）。'
   command -v orca >/dev/null 2>&1 || printf 'orca が打てないときは、先に Orca を入れて（https://github.com/stablyai/orca）から作る。'
 }

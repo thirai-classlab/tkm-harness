@@ -115,7 +115,7 @@ claude plugin install tkm-harness@tkm-harness --scope project
 
 **`/tkm-harness:update`・`/tkm-harness:config`・`/tkm-harness:project-setup` は `disable-model-invocation: true` で Claude からは呼べない。`$P/commands/<名前>.md`（`update.md`・`config.md`・`project-setup.md`。`$P` は手順 0 の素材行）を Read し、その手順をこの場で実行する**（利用者に打ち直してもらわない。端末で打つ `claude plugin …` は利用者。承認は相手の手順のカードを使う）。
 
-`update.md` の手順を行う（画面下の `statusline.sh`・`tasks-path.sh`・`context-usage.sh` の写しを最新にし、`mode.yml` の項目を `env` へ移す）。**2.x の控えの形が `none` だったときは `TKM_HARNESS_TASKS` が自動では書かれない**ので、手順 4 で手で書く。
+`update.md` の手順を行う（画面下の `statusline.sh`・`tasks-path.sh`・`context-usage.sh` の写しを最新にし、`mode.yml` の項目を `env` へ移す）。**2.x の控えの形が `none` だったときは `TKM_HARNESS_TASKS` が自動では書かれない**（書かないと未設定で、台帳に進まず形を選ぶまで止まる）ので、手順 4 で手で書く。
 
 ## 手順 3b: .gitignore を整える（項目 11）
 

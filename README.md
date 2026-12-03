@@ -206,9 +206,9 @@ Claude Code で次の 2 行を順に実行します。
 - **mode.yml からの移行**: `mode.yml` にだけ値がある間は、会話の開始時に 1 行（settings の env へ移せます。mode は `settings.local.json` へ・ほかは `settings.json` へ）が出ます。`/tkm-harness:update` が `env` へ移します。`tasks`・`worktree`・`notify` は `mode.yml` の行を消し（`tasks`・`notify` は `hirai-task` のために残す）、mode・auto_sync・期限と本線・前夜の CI は `mode.yml` の行を残します（チームの `mode.yml` の `mode:` を消すと、`settings.local.json` を持たない人が normal に戻るため）
 - `settings.json` の `env` は、書くと同じ会話の次の Bash・hook から効きます（Claude Code が会話の途中の保存を環境変数に入れます。消したときだけ、開き直すまで古い値が残ります）
 
-| 項目 | 値（既定が先頭） | 効くこと |
+| 項目 | 値（`tasks` は既定なし。ほかは既定が先頭） | 効くこと |
 |---|---|---|
-| `tasks` | `ledger` ／ `github-project` | `ledger`: やることを `docs/tasks/list.md`（台帳）で持つ。`/tkm-harness:new-task`・`start-task`・`finish-task`・`state` は尋ねて止まらず、GitHub に通信しません。`github-project`: 同じコマンドが `hirai-task` を呼びます。プラグインの `hirai-task`（絶対 path）が見つからなければ「プラグインが壊れている」と `/plugin install tkm-harness@tkm-harness` での入れ直しを 1 行で示して止まります |
+| `tasks` | `ledger` ／ `github-project`（既定なし。書かないと未設定で、台帳に進まず形を選ぶまで止まる） | `ledger`: やることを `docs/tasks/list.md`（台帳）で持つ。`/tkm-harness:new-task`・`start-task`・`finish-task`・`state` は尋ねて止まらず、GitHub に通信しません。`github-project`: 同じコマンドが `hirai-task` を呼びます。プラグインの `hirai-task`（絶対 path）が見つからなければ「プラグインが壊れている」と `/plugin install tkm-harness@tkm-harness` での入れ直しを 1 行で示して止まります |
 | `worktree` | `off` ／ `warn` ／ `block` | Orca の worktree でない会話の扱い。`warn` は開始時に警告を 1 行出すだけ。`block` は Edit・Write・NotebookEdit と `git commit` を止める（MCP の書き込みの道具は止めません。下の節） |
 | `notify` | `off` ／ `orca` | Orca のコーディネーターへの知らせ（下の節） |
 

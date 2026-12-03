@@ -1,5 +1,5 @@
 ---
-description: 1 回目はプラグインの rules / settings / mode.yml / CLAUDE.md / statusline / draft・事故記録の置き場を、このプロジェクト (既定) または全プロジェクト共通 (user) へ冪等に配置する (確認は 3 問。ユーザー設定に statusLine があれば 4 問。やること管理は台帳が既定 — GitHub Project で回すリポは `tasks: github-project` にしてタスク管理の機能 を入れる)。2 回目は grilling skill で案件を伺い、CLAUDE.md と docs/ を埋める。既存ファイルは上書きしない。
+description: 1 回目はプラグインの rules / settings / mode.yml / CLAUDE.md / statusline / draft・事故記録の置き場を、このプロジェクト (既定) または全プロジェクト共通 (user) へ冪等に配置する (確認は 3 問。ユーザー設定に statusLine があれば 4 問。やること管理の形は `tasks: ledger`（台帳）か `tasks: github-project`（GitHub Project。タスク管理の機能を入れる）を書いて選ぶ。書かないと未設定)。2 回目は grilling skill で案件を伺い、CLAUDE.md と docs/ を埋める。既存ファイルは上書きしない。
 argument-hint: "[user]"
 disable-model-invocation: true
 ---
@@ -129,7 +129,7 @@ bash "$D/statusline.sh" </dev/null
 
 ## 7. 台帳・draft・事故記録を作る（このプロジェクトに入れるときだけ）
 
-**init は台帳を作るので、`.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=ledger` も書く（尋ねて止まらない。すでに `github-project` が書いてあれば台帳は作らず、そのままにする）。設定が無いままだと、会話の始まりに「tasks: 未設定」と出る。** GitHub Project で回すリポは、台帳を作ったあとで `/plugin install tkm-harness@tkm-harness` を入れ、`/tkm-harness:config` の項目 8 で `tasks: github-project` にし、`/tkm-harness:project-setup` を打ってもらう（Claude からは呼べない。Project の作成・リポへの紐づけ・項目を自動で行い、画面でしかできない分は URL つきで案内する）。
+**init は台帳を作るので、`.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=ledger` も書く（尋ねて止まらない。値が空のときだけ書く。すでに `github-project` が書いてあれば台帳は作らず、そのままにする。`gh` のような使えない値が書いてあれば上書きせず「使えない値」と言って台帳は作らない。トップの下のパッケージ（`<dir>/.claude/mode.yml`）が `tasks:` を持つなら、トップに書くとそのパッケージの形も変わるので書かず、見つけた path を言って台帳は作らない。書けなかったときもそう言って台帳は作らない）。設定が無いままだと、会話の始まりに「tasks: 未設定」と出る。** GitHub Project で回すリポは、台帳を作ったあとで `/plugin install tkm-harness@tkm-harness` を入れ、`/tkm-harness:config` の項目 8 で `tasks: github-project` にし、`/tkm-harness:project-setup` を打ってもらう（Claude からは呼べない。Project の作成・リポへの紐づけ・項目を自動で行い、画面でしかできない分は URL つきで案内する）。
 
 台帳 / 設計メモ / 事故記録は**プロジェクトごとの中身**なので、`user` 指定時は作らない。**置き場は常に `docs/`** で、無ければ作る (`docs/tasks/` `docs/draft/` `docs/rules-reference/` の 3 つ)。承認の型 (`docs/rules-reference/approval-template.md`) だけは**プロジェクトに依存しない参照資料**だが、各コマンドのポインタが**プロジェクト相対の `docs/rules-reference/`** を指すため、置き場はここに揃える（`user` 指定時は `docs/` を作らないので置かない。ポインタの 2 段目「プラグイン同梱の同名ファイル」で解決する）。ただし**旧レイアウト (`.claude/tasks/` などが残っている環境) では、ここでは何も作らず `/tkm-harness:update` の移行手順 (手順 2) に回す**。
 
@@ -138,7 +138,7 @@ P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&
 SCOPE=; [ "$SCOPE" = user ] || bash "$P/scripts/gitignore-sync.sh"  # .gitignore に無い行だけ足す
 if [ "$SCOPE" = user ]; then echo "skip 台帳 / 設計メモ / 記録帳 (全プロジェクト共通には作らない)"; elif ls -d .claude/tasks .claude/draft .claude/rules-reference 2>/dev/null | grep -q .; then echo "skip 旧レイアウト — .claude/ の書類を /tkm-harness:update で docs/ へ移してから作る"
 else BASE=docs; mkdir -p "$BASE/tasks" "$BASE/draft" "$BASE/rules-reference"; : > "$BASE/draft/.gitkeep"
-. "$P/scripts/tasks-path.sh"; [ "$(harness_tasks_form "$PWD")" = unset ] && harness_settings_set tasks ledger "$PWD" >/dev/null  # 台帳の 2 ファイルは tasks: が ledger のときだけ作る (github-project のリポには作らない)。未設定なら台帳を作るので ledger を書く (GHP-R8.5)
+. "$P/scripts/tasks-path.sh"; TR="$(harness_setting tasks "$PWD")"; TP="$(harness_tasks_pkg_yml "$PWD" | head -3 | tr '\n' ' ')"; if [ "$(harness_tasks_form "$PWD")" = unset ]; then if [ -n "$TR" ]; then echo "tasks: 書いてある値「${TR}」は使えない値です（ledger か github-project）。上書きせず、台帳は作りません。/tkm-harness:config tasks で直してください"; elif [ -n "$TP" ]; then echo "tasks: 配下の ${TP}に tasks: があるので、トップに ledger を書きません（書くとそのパッケージの形も変わります）。台帳は作りません。形は /tkm-harness:config tasks で選んでください"; else harness_settings_set tasks ledger "$PWD" >/dev/null || echo "tasks: ledger を書けません（.claude/settings.json が JSON として読めない・python3 が無い）。台帳は作りません"; fi; fi
 if [ "$(harness_tasks_form "$PWD")" = ledger ]; then
 [ -e "$BASE/tasks/list.md" ] || printf '# タスク台帳\n\nstatus は 未着手 / 進行中 / 完了 の 3 種。\n\n| # | status | タスク | 概要 | 依存先 | 詳細 |\n|---|--------|-------|------|-------|------|\n' > "$BASE/tasks/list.md"
 [ -e "$BASE/tasks/parking-lot.md" ] || printf '# 保留タスク\n\n| # | 状態 | タスク | 保留理由 | 再開条件 | 元の設計 |\n|---|------|-------|---------|---------|---------|\n' > "$BASE/tasks/parking-lot.md"; fi

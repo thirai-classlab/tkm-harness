@@ -132,7 +132,7 @@ state ファイルは**次のセッションの最初の 1 手**を渡すもの�
 3. `git log --oneline -1` を実行し、HEAD を突き合わせる。state の HEAD と一致しなければ、`git log --oneline <state の hash>..HEAD` で state 保存後に積まれた commit を列挙し、チャットに提示する。
 
 4. 形は `.claude/settings.json` の `env`（`TKM_HARNESS_TASKS`。4.x の間は mode.yml の `tasks:` も読む） が決める（`. "$P/scripts/tasks-path.sh"; harness_tasks_form "$PWD"` が `ledger`・`github-project`・`unset`（未設定）のどれかを返す。`$P` の探し方は `start-task` の「形の見分け」と同じ）。`unset` なら台帳を読まず、「tasks 未設定のため、タスクの突き合わせはしない」と 1 行で報告して 5 へ進む。`github-project` のとき、`HT="$(harness_pm_task_bin)"`（`hirai-task` の絶対 path。PATH に頼らない）を引いて `"$HT" show <n>` で state の issue の Status と開閉を確かめる。進行中でない・閉じているなら「state より GitHub 側が新しい」と報告し、GitHub 側を正とする。`harness_pm_task_bin` が空なら「hirai-task が見つからない（プラグインが壊れている。`/plugin install tkm-harness@tkm-harness` で入れ直す）」と報告して 5 へ進む。`ledger`（`TKM_HARNESS_TASKS=ledger` のときだけ）のとき、台帳を Read し、state の「進行中タスク」の id が今も `進行中` かを確認する。`完了` になっていれば「state より台帳が新しい」と報告し、台帳側を正とする。
-5. 4 で読んだ issue の本文（台帳の形では完了条件の列）から、まだ満たしていない完了条件を 1 つ選ぶ。
+5. 4 で読んだ issue の本文（台帳の形では完了条件の列）から、まだ満たしていない完了条件を 1 つ選ぶ。tasks が未設定で読んでいないときは、進行中を「—（tasks 未設定）」、次の完了条件を「—」と書く。
 6. 再開サマリを次の書式で 1 回だけ出す。
 
 ```

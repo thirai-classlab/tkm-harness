@@ -170,7 +170,9 @@ if command -v harness_pr_form >/dev/null 2>&1; then
   pr_raw="$(harness_setting pr "$root" 2>/dev/null || true)"
 fi
 pr_part="pr: ${cfg_pr:-feature}"
-if [ "$pr_raw" = "design-and-feature" ] && [ "${cfg_pr:-feature}" = "feature" ]; then pr_part="pr: feature（台帳の形では 2 本の形を使わない）"; fi
+if [ "$pr_raw" = "design-and-feature" ] && [ "${cfg_pr:-feature}" = "feature" ]; then
+  if [ "$tasks_form" = "unset" ]; then pr_part="pr: feature（tasks が未設定のあいだは 2 本の形を使わない）"; else pr_part="pr: feature（台帳の形では 2 本の形を使わない）"; fi
+fi
 settings_tasks="$tasks_form"; [ "$tasks_form" = "unset" ] && settings_tasks="未設定"
 settings_line="tkm-harness ${plugin_version:+v${plugin_version}・}tasks: ${settings_tasks}・worktree: ${cfg_worktree:-off}・notify: ${cfg_notify:-off}・${pr_part}"
 # Orca を使う設定のリポだけ、CLI が在るかを足す。hook は時間が短いので command -v だけ（一覧は引かない）
