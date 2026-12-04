@@ -16,7 +16,7 @@
 # どちらに置いたかを決め打ちすると、片方に置いた利用者に対して黙って外れる。**在る側**を選ぶ。
 #   進め方   : harness_setting mode (一時の上書き HC_MODE > env TKM_HARNESS_MODE > settings の file の env > mode.yml の mode [パッケージ > toplevel > ホーム。移行用の予備] > normal)
 #   入れ替え : harness_setting auto_sync (HC_AUTO_SYNC > env TKM_HARNESS_AUTO_SYNC > settings の file の env > mode.yml の auto_sync > off。既定は入れ替えない)
-#   形       : harness_setting (下記「機能の切り替え」) の tasks (ledger / github-project) > ledger
+#   形       : harness_setting (下記「機能の切り替え」) の tasks (ledger / github-project)。無い・空・未知の値は unset (台帳へ落とさない)
 #   ルール   : HARNESS_RULES_DIR > <dir>/.claude/rules > <root>/.claude/rules > $HOME/.claude/rules > <root>/.claude/rules
 #
 # file-top に set -e / set -o pipefail を書かない。source 元の shell flags を汚染し、
@@ -250,7 +250,7 @@ harness_auto_sync() {
 #      → toplevel の settings.json → ~/.claude/settings.json の env.TKM_HARNESS_<項目> (python3 が無ければ飛ばす)。
 #      Claude Code の中でも 2 が空なら読む (開いたあとに書いた値と、移す前に開いた会話で既定に戻らないため)
 #   4. .claude/mode.yml の <項目>: (移行用の予備。4.x の間だけ読む。project・repo は無い)
-#   5. 既定 (mode=normal・auto_sync=off・tasks=ledger・worktree=off・notify=off・pr=feature・ほかは空)。未知の値は読む側が既定に倒す
+#   5. 既定 (mode=normal・auto_sync=off・tasks=unset (未設定)・worktree=off・notify=off・pr=feature・ほかは空)。未知の値は読む側が既定に倒す
 
 # _harness_item_up <項目> -> env の名前の後ろ (TKM_HARNESS_ の次) を stdout。知らない項目は何も出さず rc 1。名前の組み立てはここだけ。
 _harness_item_up() {
@@ -430,16 +430,17 @@ harness_setting_from_yml_only() {
   printf '%s' "$out"
 }
 
-# harness_tasks_form [root] -> ledger / github-project を stdout。常に rc 0。項目が無い・空・未知の値は ledger (台帳。1.x と同じ動き)。
+# harness_tasks_form [root] -> ledger / github-project / unset を stdout。常に rc 0。項目が無い・空・未知の値は unset (台帳へ落とさない。決まっていないと言って止まる。GHP-R8)。
 harness_tasks_form() {
   case "$(harness_setting tasks "${1:-${CLAUDE_PROJECT_DIR:-$PWD}}")" in
     github-project) printf 'github-project' ;;
-    *) printf 'ledger' ;;
+    ledger) printf 'ledger' ;;
+    *) printf 'unset' ;;
   esac
   return 0
 }
 
-# harness_pr_form [root] [files] -> feature / design-and-feature を stdout。空・未知の値は feature。tasks の形が ledger なら design-and-feature でも feature (台帳の形では 2 本の形を使わない)。常に rc 0。
+# harness_pr_form [root] [files] -> feature / design-and-feature を stdout。空・未知の値は feature。tasks の形が ledger か未設定なら design-and-feature でも feature (台帳の形・未設定では 2 本の形を使わない)。常に rc 0。
 harness_pr_form() {
   local root="${1:-${CLAUDE_PROJECT_DIR:-$PWD}}"
   case "$(harness_setting pr "$root" "${2:-}")" in
@@ -683,13 +684,23 @@ harness_tasks_slug() {
   return 0
 }
 
+# harness_tasks_pkg_yml [root] -> トップの下のパッケージ (<dir>/.claude/mode.yml) で tasks: を書いているものの path (トップからの相対) を 1 行ずつ stdout。無ければ空。常に rc 0。
+# トップの settings.json に tasks を書くと、settings は mode.yml より先に効くので、パッケージの tasks: も変わる。書く前に見る (init 手順 7・harness_tasks_migrate)。
+harness_tasks_pkg_yml() {
+  local top f
+  top="$(harness_top "${1:-${CLAUDE_PROJECT_DIR:-$PWD}}")"
+  git -C "$top" ls-files -co --exclude-standard -- '*/.claude/mode.yml' 2>/dev/null | while IFS= read -r f; do
+    if [ -n "$(harness_yml_file_value "$top/$f" tasks)" ]; then printf '%s\n' "$f"; fi
+  done
+  return 0
+}
+
 # harness_tasks_migrate [root] -> プロジェクトの settings.json の env に TKM_HARNESS_TASKS (と mode.yml の tasks:) が無いときだけ、1 度だけ書き込む
 # (/tkm-harness:update の手順 2b)。プロジェクト側にだけ書く (ホームには書かない。ホームの値は他のリポにも効くため)。
 # 2.x (hirai-lite-v2) の痕跡は、このリポの slug の控え (~/.claude/plugins/data/hirai-lite-v2-hirai-lite/
 # tasks-<slug>.json) だけで見る (機械全体で見ない。別のリポの控えで書かない)。
 #   控えの form が ghp                 -> github-project を書く
-#   控えが在り form が ghp 以外        -> ledger を書く。ただしプロジェクトに .claude/settings.json か mode.yml が無いときは書かない
-#                                         (ledger は既定と同じ。新しい .claude/ を作ると設定の置き場がそこへ移る)
+#   控えが在り form が ghp 以外        -> ledger を書く (ledger は既定でなくなったので、設定の無いリポにも書く)
 #   控えが無い                          -> 書かない
 # 出力は 1 行 (書いたら "tasks: <値> を <パス> に書きました (<理由>)"、書かなければ "tasks: 書きませんでした (<理由>)")。
 # プロジェクト側にすでに tasks の値があれば何もしない (無出力・rc 0)。書けなかったら rc 1。以後は自動で見分けない。
@@ -701,21 +712,22 @@ harness_tasks_migrate() {
   [ -n "$cur" ] || cur="$(harness_yml_file_value "$root/.claude/mode.yml" tasks)"
   [ -n "$cur" ] || cur="$(harness_yml_file_value "$top/.claude/mode.yml" tasks)"
   [ -z "$cur" ] || return 0
+  cur="$(harness_tasks_pkg_yml "$top" | head -3 | tr '\n' ' ')"
+  if [ -n "$cur" ]; then   # パッケージが tasks: を持つ。トップへ書くとそのパッケージの形も変わるので書かない
+    printf 'tasks: 書きませんでした (配下の %sに tasks: がある。トップに書くとそのパッケージの形も変わる。形は /tkm-harness:config tasks で選ぶ)\n' "$cur"
+    return 0
+  fi
   slug="$(harness_tasks_slug "$root")"
   cache=""
   [ -z "$slug" ] || cache="$HOME/.claude/plugins/data/hirai-lite-v2-hirai-lite/tasks-${slug}.json"
   if [ -z "$cache" ] || [ ! -f "$cache" ]; then
-    printf 'tasks: 書きませんでした (2.x の Project の控えが無い。tasks が無ければ ledger で動く。GitHub Project にするなら /tkm-harness:config の項目 8)\n'
+    printf 'tasks: 書きませんでした (2.x の Project の控えが無い。形は自動では見分けない。/tkm-harness:config tasks ledger か github-project で選ぶ)\n'
     return 0
   fi
   if grep -Eq '"form"[[:space:]]*:[[:space:]]*"ghp"' "$cache" 2>/dev/null; then
     val="github-project"; why="2.x の Project の控え ($cache) が ghp のため"
   else
     val="ledger"; why="2.x の控え ($cache) が ghp ではないため"
-    if [ ! -f "$top/.claude/settings.json" ] && [ ! -f "$top/.claude/mode.yml" ]; then
-      printf 'tasks: 書きませんでした (ledger は既定と同じで、このリポに .claude/settings.json も mode.yml も無い。新しく作らない)\n'
-      return 0
-    fi
   fi
   wrote_to="$(harness_settings_set tasks "$val" "$top")" || return 1
   printf 'tasks: %s を %s の env に書きました (%s)\n' "$val" "$wrote_to" "$why"

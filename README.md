@@ -1,6 +1,6 @@
 # tkm-harness
 
-Claude Code に「AI が守る決まりごと（ルール）」をひとそろい配る、小さな追加パーツです。あわせて、mode（進め方）の設定・やること（ファイルの一覧表 list.md が既定。GitHub の issue と Project で回すリポは、`TKM_HARNESS_TASKS=github-project` で選ぶ）・取り返しのつかない操作の前の確認・statusLine（画面下部の情報表示）が手に入ります。
+Claude Code に「AI が守る決まりごと（ルール）」をひとそろい配る、小さな追加パーツです。あわせて、mode（進め方）の設定・やること（ファイルの一覧表 list.md は `TKM_HARNESS_TASKS=ledger`、GitHub の issue と Project で回すリポは `TKM_HARNESS_TASKS=github-project` で選ぶ。書かないと「tasks: 未設定」と出て止まる）・取り返しのつかない操作の前の確認・statusLine（画面下部の情報表示）が手に入ります。
 
 いちばんの特徴は、**決まりごとが増えすぎないように上限を決めて管理する**こと。ルールを足すときは必ず決まった手順を通すので、AI が毎回読む文章が際限なく膨らんで肝心なことが埋もれる、という状態を防げます。
 
@@ -174,7 +174,7 @@ Claude Code で次の 2 行を順に実行します。
 |---|---|---|---|---|
 | mode（進め方） | `TKM_HARNESS_MODE` | `normal` ／ `loop` | `normal` | `settings.local.json`（Claude Code が最初に読むもの。worktree の会話からは本体の checkout の） |
 | auto_sync（更新後の入れ替え） | `TKM_HARNESS_AUTO_SYNC` | `on` ／ `off` | `off` | `settings.json` |
-| tasks・worktree・notify | `TKM_HARNESS_TASKS`・`_WORKTREE`・`_NOTIFY` | 下の表 | `ledger`・`off`・`off` | `settings.json` |
+| tasks・worktree・notify | `TKM_HARNESS_TASKS`・`_WORKTREE`・`_NOTIFY` | 下の表 | 未設定（tasks）・`off`・`off` | `settings.json` |
 | pr（PR の形。4.7.0） | `TKM_HARNESS_PR` | `feature`（feature ごとに 1 本）／ `design-and-feature`（設計の PR と機能の PR の 2 本。`tasks: github-project` のときだけ） | `feature` | `settings.json`（`/tkm-harness:config pr <値>`）。設計の承認は PR の Approve（TL が押す）で受け、merge は TL がする（AI は打たない）。[設計メモ](docs/draft/tkm-harness-pr-form.md) |
 | tl（テックリード。4.7.0） | `TKM_HARNESS_TL` | TL の GitHub の login（英数字とハイフン） | 無し（番の数えで TL を見分けない） | `settings.json`（`/tkm-harness:config tl <login>`）。PR のレビューを頼む相手で、承認と取り込みをする人。一時の上書きは `HC_TL`。[設計メモ](docs/draft/tkm-harness-pr-form.md) |
 | project（GitHub Project の番号） | `TKM_HARNESS_PROJECT` | 正の整数 | 無し（リポに紐づいた Project を探す） | `settings.json` |
@@ -201,14 +201,14 @@ Claude Code で次の 2 行を順に実行します。
 }
 ```
 
-- **読む順（上が先）**: 上の「設定の置き場と効く順」と同じです。**同じ名前ならシェルの値より settings の値が勝つ**ので（Claude Code 2.1.312 で実測）、一時の上書きは別の名前の `HC_*` にしてあります。Claude Code の中でも、②が空のときは settings の file を直に読みます（開いたあとに書いた値と、移す前に開いた会話のため）。未知の値は既定（`ledger`・`off`・`off`）に倒します
+- **読む順（上が先）**: 上の「設定の置き場と効く順」と同じです。**同じ名前ならシェルの値より settings の値が勝つ**ので（Claude Code 2.1.312 で実測）、一時の上書きは別の名前の `HC_*` にしてあります。Claude Code の中でも、②が空のときは settings の file を直に読みます（開いたあとに書いた値と、移す前に開いた会話のため）。未知の値は既定（tasks は未設定・`off`・`off`）に倒します
 - **自分だけ変える**: `.claude/settings.local.json`（git に入りません）の `env` に同じ名前で書きます。チームの `settings.json` より先に効きます
 - **mode.yml からの移行**: `mode.yml` にだけ値がある間は、会話の開始時に 1 行（settings の env へ移せます。mode は `settings.local.json` へ・ほかは `settings.json` へ）が出ます。`/tkm-harness:update` が `env` へ移します。`tasks`・`worktree`・`notify` は `mode.yml` の行を消し（`tasks`・`notify` は `hirai-task` のために残す）、mode・auto_sync・期限と本線・前夜の CI は `mode.yml` の行を残します（チームの `mode.yml` の `mode:` を消すと、`settings.local.json` を持たない人が normal に戻るため）
 - `settings.json` の `env` は、書くと同じ会話の次の Bash・hook から効きます（Claude Code が会話の途中の保存を環境変数に入れます。消したときだけ、開き直すまで古い値が残ります）
 
-| 項目 | 値（既定が先頭） | 効くこと |
+| 項目 | 値（`tasks` は既定なし。ほかは既定が先頭） | 効くこと |
 |---|---|---|
-| `tasks` | `ledger` ／ `github-project` | `ledger`: やることを `docs/tasks/list.md`（台帳）で持つ。`/tkm-harness:new-task`・`start-task`・`finish-task`・`state` は尋ねて止まらず、GitHub に通信しません。`github-project`: 同じコマンドが `hirai-task` を呼びます。プラグインの `hirai-task`（絶対 path）が見つからなければ「プラグインが壊れている」と `/plugin install tkm-harness@tkm-harness` での入れ直しを 1 行で示して止まります |
+| `tasks` | `ledger` ／ `github-project`（既定なし。書かないと未設定で、台帳に進まず形を選ぶまで止まる） | `ledger`: やることを `docs/tasks/list.md`（台帳）で持つ。`/tkm-harness:new-task`・`start-task`・`finish-task`・`state` は尋ねて止まらず、GitHub に通信しません。`github-project`: 同じコマンドが `hirai-task` を呼びます。プラグインの `hirai-task`（絶対 path）が見つからなければ「プラグインが壊れている」と `/plugin install tkm-harness@tkm-harness` での入れ直しを 1 行で示して止まります |
 | `worktree` | `off` ／ `warn` ／ `block` | Orca の worktree でない会話の扱い。`warn` は開始時に警告を 1 行出すだけ。`block` は Edit・Write・NotebookEdit と `git commit` を止める（MCP の書き込みの道具は止めません。下の節） |
 | `notify` | `off` ／ `orca` | Orca のコーディネーターへの知らせ（下の節） |
 
@@ -216,7 +216,7 @@ Claude Code で次の 2 行を順に実行します。
 
 追加で入れるものはありません。タスク管理の機能（`hirai-task`・`/tkm-harness:board`・`/tkm-harness:project-setup`・skill `github-project`・コーディネーターの会話だけで働く hook 1 本）は tkm-harness の中に入っています。
 
-- 使うリポは、`.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=github-project` を書きます（`/tkm-harness:config` の項目 8）。書かなければ台帳（`ledger`）のままで、GitHub には通信しません
+- 使うリポは、`.claude/settings.json` の `env` に `TKM_HARNESS_TASKS=github-project` を書きます（`/tkm-harness:config` の項目 8）。書かなければ「tasks: 未設定」で、台帳にも GitHub にも進みません（4.8.0 から。台帳で回すなら `TKM_HARNESS_TASKS=ledger`）
 - `hirai-task` は、プラグインの `bin/` から呼ばれます（hook と画面下には `bin/` が PATH に入らないので、`CLAUDE_PLUGIN_ROOT` → `installed_plugins.json` の `tkm-harness` の行 → キャッシュ `~/.claude/plugins/cache/*/tkm-harness/` の最大版の順に絶対 path で探します。配布元の名前は決め打ちしません）
 
 ### タスク管理の機能に入っているもの
@@ -264,7 +264,7 @@ Claude Code で次の 2 行を順に実行します。
   - `local-ci.sh` の `lci-*` と Workflow の `.claude/worktrees` の `agent-*`・`wf_*` も一覧に出ます（外しません）。使用中の判定（(2)(3)(5)）に当たれば `残す` です。
   - exit code は 0（一覧が出た）・2（git のリポでない・使い方の誤り。`--orca` で `orca` が無いときも 2）。`hirai-task after-merge` の出力の末尾と、`hirai-notify done` の本文の末尾に、1 本以上あるときだけ「消してよい worktree: N 本（うち退避が要る M 本。`hirai-worktrees list` で見る）」の 1 行を足します（0 本なら出しません）。`hirai-notify done` の 1 行は `hirai-worktrees list --json` を打つので、GitHub の PR の確かめ（`gh`）と最大 15 秒の待ちが増えます。15 秒を超えたときは「消してよい worktree: 数えられなかった（`hirai-worktrees list` で見る）」と出します。`hirai-notify done` が数える未コミットから `.tmp/`・`.claude/state/` の行は除きます
 - **`worktree: block` の限界（止める範囲を広げません。`_meta.md` 条 5 は止めすぎを避ける）**:
-  - `cd <別のリポ> && git commit` は `cd` を追わず、**会話の cwd のリポ**で判定します。別のリポへ commit するときは `git -C <dir> commit` を使ってください（拒否の文言にも 1 行出します）
+  - `cd <別のリポ> && git commit` は `cd` を追わず、**会話の cwd のリポ**で判定します。別のリポの作業も、そのリポの Orca の作業ツリーで行ってください（`orca worktree create --repo path:<登録の path> --name <名前>`。登録の path は `orca repo list`。拒否の文言と会話の始まりにも同じ 1 文を出します）
   - `git -C` の引数に変数やコマンド置換（`$DIR`・`$(...)`）を含む形は、値を解決できないので**通します**
   - **読み切れないコマンドは、止める側に倒さず通します**（`_meta.md` 条 5 の例外は編集と commit だけ）。通る例: 二重引用符の中のバッククォートの `git commit`（`echo "`git commit -m x`"`）、`bash -c $'git commit -m x'`、`git -C "$DIR" commit`（`-C` の先が変数）、`$GIT commit`（コマンド名が変数）、heredoc や pipe で bash に渡す `git commit`（`bash <<'EOF'`）、別の道具（スクリプト）が中で打つ `git commit`。`eval "git commit …"`・`bash -c 'git commit …'`・`$(…)` の中の `git commit` は中身を調べて止めます
   - **見張り（`worktree-guard.sh`）の制限は 30 秒**です（`hooks/hooks.json` の `timeout`。Claude Code の既定は 600 秒）。超えると Claude Code が hook を打ち切って出力を捨て、**打ち切られた操作は通ります**（`PreToolUse` の時間切れは止めません。[hooks の「Timeouts」](https://code.claude.com/docs/en/hooks#timeouts)）。普段は 0.1 秒ほどで終わりますが、負荷の平均が 269（16 コア）の機械で 6.3 秒かかり、3.0.0 の 5 秒では Write が止まらずに通りました（2026-11-24）。**環境変数 `HC_WORKTREE`・`TKM_HARNESS_WORKTREE`・ホームと対象の dir とその祖先の `settings.json`・`settings.local.json`・`mode.yml` のどこにも `block` の字が無ければ、`python3` も `git` もコマンドの読み取り（`awk`）も呼ばずに抜けます**（`git -C`・`--git-dir`・`--work-tree` のあるコマンドだけは、対象を知るために読み取ってから、`git` の前に抜けます。`core.worktree` でよその dir を作業ツリーにしたリポと、submodule の git dir〔`.git/modules/<名>`〕の中からの操作では、その先の `mode.yml` を見ません）。会話の開始の 1 行（`session-start.sh`）の制限も 30 秒です。時間切れを止める側に倒す形（`onFailure: "block"`・Claude Code 2.1.295 以上）は入れていません
@@ -277,7 +277,7 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 
 ## やること管理（GitHub Project）・コンソール・スマートフォン
 
-この節は**`TKM_HARNESS_TASKS=github-project` のリポだけ**の話です。やることを GitHub の issue と Project（wave → feature → task、Status 8 値）で持ち、読み書きは `hirai-task` が行います（プラグインの `bin/` が Bash の PATH に入ります）。台帳の形（既定）のリポは読まなくて構いません。
+この節は**`TKM_HARNESS_TASKS=github-project` のリポだけ**の話です。やることを GitHub の issue と Project（wave → feature → task、Status 8 値）で持ち、読み書きは `hirai-task` が行います（プラグインの `bin/` が Bash の PATH に入ります）。台帳の形（`TKM_HARNESS_TASKS=ledger`）のリポは読まなくて構いません。
 
 ### 新しいプロジェクトで立ち上げる（`/tkm-harness:project-setup`、v2.7.0）
 

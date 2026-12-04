@@ -62,7 +62,7 @@ P="${CLAUDE_PLUGIN_ROOT}"; [ -d "$P" ] || P="$(command -v python3 >/dev/null 2>&
 . "$P/scripts/tasks-path.sh"; harness_tasks_form "$PWD"
 ```
 
-- 「正本を GitHub に移したら」（タスクの規範にある失効条件の例）→ 上の bash の `harness_tasks_form "$PWD"` が `github-project` なら成立。`ledger` なら未成立。プラグイン本体が見つからない（exit 2）ときは「判定できない」と報告する（成立と読まない）。**`docs/tasks/list.md` の有無だけでは判定しない** — GitHub Project の形へ移ったあとも古い台帳ファイルが物理的に残っていることがあるため。形は `.claude/mode.yml` の `tasks:` が決める。
+- 「正本を GitHub に移したら」（タスクの規範にある失効条件の例）→ 上の bash の `harness_tasks_form "$PWD"` が `github-project` なら成立。`ledger` なら未成立。`unset`（tasks が未設定）なら台帳の枝へは進まず、「tasks 未設定」と報告する（成立と読まない）。プラグイン本体が見つからない（exit 2）ときは「判定できない」と報告する（成立と読まない）。**`docs/tasks/list.md` の有無だけでは判定しない** — GitHub Project の形へ移ったあとも古い台帳ファイルが物理的に残っていることがあるため。形は `.claude/settings.json` の `env`（`TKM_HARNESS_TASKS`。4.x の間は mode.yml の `tasks:` も読む）が決める。
 - 「CI で必ず落ちる構成になったら」→ `ls .github/workflows/*.yml` が exit 0 なら成立。
 - `失効:` の記載が無い行は、それ自体を欠陥として一覧に載せる。
 
