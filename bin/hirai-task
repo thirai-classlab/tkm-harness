@@ -31,7 +31,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   末尾に ` [旧い形]` を付ける（読む束を出せない issue。#829）。
   pending は承認待ちの feature、blocked は判断待ち・依存待ち・保留の task を出す。
   着手可の feature で、開いた blocked by が無く、子に開いた「コードの task」（`[操作]`・`[User]` の無い task）が
-  無いものも `[feature]` の行で出す（作業が本文のチェックリストにある feature。未完の行数つき。HM-R4.2）。
+  無いものも `[feature]` の行で出す（作業の単位は feature。本文のチェックリストの未完の行数は添えない。HM-R4.2・GHP-R9.2）。
   board の「着手できる」もこの feature を数え、ready と同じ数にする。
 
   Project の在り処は Repository.projectsV2 から引く。0 件なら「無し」、
@@ -104,7 +104,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   coverage は目印の rows= の id を起票済みと数える（HM-R4.4）。
 
   approve は廃止: 「approve は廃止。feature をボードで着手可に」と出して
-  exit 2。feature の承認待ち→着手可は人だけが動かす（着手可の feature の子の承認待ちは
+  exit 2。feature の承認待ち→着手可は、人がボードで動かすか TL の会話の承認を受けて set … --approved（着手可の feature の子の承認待ちは
   align が動かすか、start が進行中へ進める）。
 
   set・start・review・done・reopen の守り: 種別=wave は動かさない（align・close-parents か、ボードの役目）。
@@ -1681,7 +1681,7 @@ def _write_status(project_number: int, number: int, status: str) -> None:
 
 # ── approve は廃止。承認はボードで feature を着手可にすること。
 # 着手可になった feature の子の承認待ち（目印なし）は、align が着手可（か依存待ち）へ
-# そろえるか、start が進行中へ進める。feature の承認待ち→着手可は人だけが動かす。
+# そろえるか、start が進行中へ進める。feature の承認待ち→着手可は、人がボードで動かすか TL の会話の承認を受けて set … --approved。
 def cmd_approve(number: int) -> int:
     die(
         'approve は廃止。feature をボードで着手可に'

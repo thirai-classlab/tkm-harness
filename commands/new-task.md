@@ -25,11 +25,11 @@ exit code が 2 (プラグイン本体が見つからない) なら、その場�
 
 台帳は読まない・作らない・書かない。`$HT` が `なし` なら「hirai-task が見つからない（プラグインが壊れている。`/plugin install tkm-harness@tkm-harness` で入れ直す）」と 1 行で報告して終了する（台帳の手順にもフォールバックしない）。題名が無ければ聞き返して停止する。
 
-`hirai-task new` は issue を作るだけで、親の決め方や依存の張り方は決めない。決めてから `new` を呼ぶ。判定はここで、書き込みは `hirai-task` で行う。設計の PR が PR の上で承認されたら（`status: 承認`・`approvals:`・`approved_at:` が書かれたら）、merge を待たずに起票してよい。feature を着手可にするのは人（承認ビュー）。
+`hirai-task new` は issue を作るだけで、親の決め方や依存の張り方は決めない。決めてから `new` を呼ぶ。判定はここで、書き込みは `hirai-task` で行う。設計の PR が PR の上で承認されたら（TL の Approve か、作者が TL の PR では TL の「記録:」。`status: 承認`・`approvals:`・`approved_at:` はその写し）、merge を待たずに起票してよい。`hirai-task new --from-table`・`--from-draft` は承認を PR から読み、承認した時点の draft と今の draft が（写しの欄と §12 を除いて）同じときだけ起票する（PR 番号が無い・`TKM_HARNESS_TL` が無い・承認のあとで中身が変わった、では理由を出して断る。読み方は skill `github-project` の「承認の場所とカード」）。feature の着手可は、人が承認ビューで動かすか、TL の会話の承認を受けて `set … --approved` で書く。
 
 ### 書式
 
-- **1 issue = ゴール 1 文 + 手順 + 完了条件**: 本文にこの 3 つを書く。draft から起こすなら `--from-draft <パス>` で渡す（承認済み、つまり `approved_at:` のある draft だけ通る）
+- **1 issue = ゴール 1 文 + 手順 + 完了条件**: 本文にこの 3 つを書く。draft から起こすなら `--from-draft <パス>` で渡す（承認済みの draft だけ通る。承認は `approved_at:` の写しでなく PR から読む）
 - **1 issue = 1 セッション**: 変更ファイルが 10 を超えるか、完了条件が 7 コマンドを超えるか、参照点が 8 箇所を超えるときは、同じ feature の子として task を分ける（task の下にはさらに子を作らない。親子は wave → feature → task の 3 段まで）
 - **完了条件はコマンドで書く**: 「`<テストコマンド>` が exit 0」のように、実行できるコマンドと期待する結果で書く
 - **参照は path:line で書く**: 本文に正本の `path:line` と、元 draft の相対 path・節を書き、会話の文脈に依存させない
@@ -41,7 +41,7 @@ task と feature は親が必須。親は feature（task の場合）か wave（
 
 親が無いときは、`new` で作る（1 件ずつ・作った直後に承認待ちで出る）。
 
-- **feature が無い**: `hirai-task new <題名> --kind feature --parent <wave の番号>`。承認待ちで作られ、「ボードで着手可にする」と 1 行で知らされる。着手可にするのは人（AI は動かさない）
+- **feature が無い**: `hirai-task new <題名> --kind feature --parent <wave の番号>`。承認待ちで作られ、「ボードで着手可にする」と 1 行で知らされる。着手可へは、人がボードで動かすか、TL の会話の承認を受けて `hirai-task set <n> Status 着手可 --approved "<出どころ>"`（それ以外で AI は着手可に書かない）。本文の承認カードが雛形でなければ、`new` がその決めること・推奨を項目「ひとこと」「推奨」にも書く（項目が正。本文は資料）
 - **親の feature が着手可のとき**: 目印の無い task は、あとから足したものでも、未完了の blocked by が無ければ（先の wave は見ない）`hirai-task start <番号>` で着手できる。`new` は、`start` が通る形のときだけ「親 #N は着手可。`hirai-task start <番号>` で着手できる」と 1 行で知らせ、通らない形では「いまは着手できない: <理由>」と出す（本文には何も足さない。通らない task は align が依存待ちへ動かす）
 - **wave が無い**: `hirai-task new <題名> --kind wave`。wave の issue の本文の「まだ作っていない wave」の節にあるものだけ作れる。節の書式は 1 行 1 件で、`- P3 基盤の部品・着手順 4・blocked by P1・目的と条件`（名前は最初の「・」まで。blocked by は `#番号` か短い ID）。作ったあと、節の blocked by が張られ、「並び順をボードで直してください」と知らされる。節に無い wave は作らず exit 2
 
@@ -54,7 +54,7 @@ task と feature は親が必須。親は feature（task の場合）か wave（
 
 題名の先頭に付ける。
 
-- `[操作]`: 人の資格・権限が要るが AI が行う task。実行の前に 1 件ずつ**承認カード**で承認を取る（本文の先頭にカードを置く）。`hirai-task start <n> --approved <出どころ>` でだけ承認待ちから進行中に進められる（親の feature が着手可でも、`--approved` なしの `start` は断られる。v2.8.0 から、`--approved` でも親の feature の承認・blocked by は見る。先の wave は見ない）
+- `[操作]`: 人の資格・権限が要るが AI が行う task。実行の前に 1 件ずつ**承認カード**で承認を取る（本文の先頭にカードを置き、決めること・推奨は項目「ひとこと」「推奨」にも置く）。承認待ちから着手可へは、人がボードで動かすか、TL の会話の承認を受けて `hirai-task set <n> Status 着手可 --approved "<出どころ>"`（親の feature と blocked by の判定を通るときだけ。先の wave は見ない）。着手可の `[操作]` は `ready` に出ず、`hirai-task start <n>` で番号を指したときだけ進行中に進む（承認待ちのままなら「着手可になってから」と断られる）
 - `[User]`: 人が手を動かす task。本文の先頭に**人の作業カード**（やること・誰が・手順・終わったら・これで動くもの）を置く。`hirai-task ready` にも align にも出ない。`hirai-task today` が番号で出す
 
 ### bug の親
@@ -65,7 +65,7 @@ task と feature は親が必須。親は feature（task の場合）か wave（
 
 ### 設計と issue の突き合わせ
 
-設計（新しい形の draft）から起票した task は、本文の先頭の `rmp-task` の目印で設計と結ばれている。起票のあとと設計 PR の merge のあとに `hirai-task coverage` を回すと、承認済みの提案の表にあって issue が無い行（起票漏れ）、提案の承認が進んだのに古い版を指している open の issue、失効した提案を指す open の issue が出る。設計の「位置と前後」（11-1）の `#番号` の状態は `hirai-task impact <draft>` で引く。設計が実装されたあと、差分を現在形（`docs/4-domains/<領域>/README.md`）に当てるのは `hirai-task design-merge <draft>`（承認は要らない。結果は PR で見える）。
+設計（新しい形の draft）から起票した task は、本文の先頭の `rmp-task` の目印で設計と結ばれている。起票のあとと設計 PR の merge のあとに `hirai-task coverage` を回すと、承認済みの提案の表にあって issue が無い行（起票漏れ）、提案の承認が進んだのに古い版を指している open の issue、失効した提案を指す open の issue が出る（承認は起票と同じく PR から読む。TL 未設定・PR 番号の無い前の形・確かめられなかったものは起票漏れに数えず 1 行で出す。feature の `rows=` の行は「起票済み（#N の行。進みは #N の Status: <値>）」、読む束に要判断がある task は「判断待ちにする: hirai-task set <n> Status 判断待ち」と出る）。設計の「位置と前後」（11-1）の `#番号` の状態は `hirai-task impact <draft>` で引く。設計が実装されたあと、差分を現在形（`docs/4-domains/<領域>/README.md`）に当てるのは `hirai-task design-merge <draft>`（承認は要らない。結果は PR で見える）。
 
 判定できる終了条件: `hirai-task new` が exit 0 で、作った issue 番号を報告できたこと。成立しなければ原因を 1 行で報告して停止する。
 
