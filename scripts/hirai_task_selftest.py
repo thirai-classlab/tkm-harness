@@ -1192,10 +1192,15 @@ def _board_checks(t, tmp_dir: str) -> None:
             def it(number, **extra):
                 return {'number': number, 'type': 'Issue', 'kind': 'feature', 'status': gh_task.PENDING_STATUS, 'state': 'OPEN',
                         'title': f'F{number}', 'parent_number': None, 'repo': gh_task.REPO, **extra}
-            items = [it(21, headline='項目の決めること', recommend='条件つき'), it(22), it(23)]
-            snap = {'items': items, 'repo': gh_task.REPO, 'extras': {}, 'bodies': {21: card, 22: card}, 'project': 1,
+            skeleton = gh_task._load_card_module().skeleton('approval', {})
+            items = [it(21, headline='項目の決めること', recommend='条件つき'), it(22), it(23), it(24), it(25, recommend='条件つき')]
+            snap = {'items': items, 'repo': gh_task.REPO, 'extras': {}, 'bodies': {21: card, 22: card, 24: skeleton}, 'project': 1,
                     'fetched_at': 'x', 'fetched_epoch': 0}
             cards = gh_task.board_view(snap, 'test')['cards']
+            # 雛形のまま（形に問題がある）カードには --sync を案内しない（--sync は形の問題で断る）
+            assert cards[24]['decide'].startswith('ひとこと未記入（本文のカードを埋めてから card 24 --sync'), cards[24]
+            # 項目「推奨」だけが入っていても、カード無しとは言わない
+            assert cards[25]['has_card'] is True and cards[25]['recommend'] == '条件つき', cards[25]
             assert (cards[21]['decide'], cards[21]['recommend']) == ('項目の決めること', '条件つき'), cards[21]
             assert cards[22]['decide'] == 'ひとこと未記入（card 22 --sync で本文から写せる）' and cards[22]['recommend'] == '', cards[22]
             assert '本文の決めること' not in str(cards), cards
@@ -1216,8 +1221,11 @@ def _board_checks(t, tmp_dir: str) -> None:
             snap = {'items': items, 'repo': gh_task.REPO, 'extras': {}, 'bodies': {2: body}, 'project': 1,
                     'fetched_at': 'x', 'fetched_epoch': 0}
             board_mod = gh_task._load_board_module()
-            row = board_mod.wave_row(board_mod.build(gh_task.board_view(snap, 'test')), 1)
+            view = gh_task.board_view(snap, 'test')
+            row = board_mod.wave_row(board_mod.build(view), 1)
             assert row['total'] == 3 and row['counts'] == {gh_task.IN_PROGRESS_STATUS: 2, gh_task.DONE_STATUS: 1}, row
+            # 要約の「task N」は task の一覧（feature を混ぜない）
+            assert 'task 2（open 1）' in board_mod.render_summary_md(view), board_mod.render_summary_md(view)[:300]
 
         t('GHP-R9.1 board・load の進み: 子の task の無い feature は feature 1 件の Status で数える（本文のチェックは数えない）',
           _progress_counts_childless_feature)
@@ -4092,6 +4100,48 @@ def _card_checks(t, tmp_dir: str) -> None:
         assert not [w for w in log if w[0] in ('item-update', 'graphql-update')], f'同じなのに書いた: {log}'
 
     t('GHP-R6.4 card --sync: 項目が空のときだけ書き、違うときは書かずに「本文のカードが項目と違う（項目が正。本文は資料）」', _card_sync_only_fills_empty_fields)
+
+    def _card_compare_ignores_stall_suffix() -> None:
+        # 項目の末尾の「（今は動かない: …）」の有無だけでは「違う」と言わない（前の --sync が書いた添え書き・new が書いた添え書きなし）
+        old = [dict(i, headline='画面をそろえる作業を始めるか（今は動かない: 子の作業が無い）', recommend='承認する')
+               if i['number'] == 809 else i for i in _card_items()]
+        log: list = []
+        use(old, log=log)
+        rc, out = _run_main(['card', '809', '--sync'])
+        assert rc == 0 and '項目は本文のカードと同じ' in out and not [w for w in log if w[0] == 'item-update'], f'exit {rc}: {out} {log}'
+        use(old)
+        rc, out = _run_main(['card', '--lint'])
+        assert not re.search(r'#809[^\n]*\n[^#]*本文のカードが項目と違う', out), f'添え書きだけの違いを「違う」とした: {out}'
+
+    t('card --sync・--lint: 項目の「（今は動かない: …）」の添え書きの有無だけでは本文と違うと言わない', _card_compare_ignores_stall_suffix)
+
+    def _new_card_field_failure_is_a_hint() -> None:
+        # 起票のあと項目の書き込みが落ちても、blocked by を張り終えてから 1 行の案内を出し、起票は成り立たせる（exit 0）
+        order: list = []
+        card = _CARD_APPROVAL.replace('#800', '#950')
+        saved = gh_task._write_card_fields, gh_task.add_blocked_by
+
+        def broken(*_a, **_k):
+            order.append('fields')
+            raise gh_task.GhError('偽の項目の書き込みの失敗', 1)
+        gh_task._write_card_fields, gh_task.add_blocked_by = broken, (lambda n, b: order.append('blocked'))
+        gh_task.run_gh = make_write_gh(
+            {950: dict(title='新しい feature', status=gh_task.PENDING_STATUS, kind=''), 900: dict(title='基盤', status='', kind='wave')},
+            field_defs=_card_field_defs(),
+            rest_handler=lambda m, p, b: (
+                {'number': 950, 'id': 950950} if (m, p) == ('POST', f'repos/{gh_task.REPO}/issues') else
+                {'sub_issues_summary': {'total': 1}} if (m, p) == ('GET', f'repos/{gh_task.REPO}/issues/900') else
+                {'milestone': None, 'body': ''} if (m, p) == ('GET', f'repos/{gh_task.REPO}/issues/950') else {}))
+        out = io.StringIO()
+        try:
+            with redirect_stdout(out):
+                rc = gh_task.cmd_new(['新しい feature', '--kind', 'feature', '--parent', '900', '--blocked-by', '901', '--body', card])
+        finally:
+            gh_task._write_card_fields, gh_task.add_blocked_by = saved
+        assert rc == 0 and order == ['blocked', 'fields'], (rc, order)
+        assert '項目に書けなかった（card 950 --sync で写せる）' in out.getvalue(), out.getvalue()
+
+    t('GHP-R6.3 new: 項目の書き込みは blocked by のあと。落ちても起票は成り立たせ、card <n> --sync を案内する', _new_card_field_failure_is_a_hint)
 
     def _new_writes_card_fields() -> None:
         # GHP-R6.3: new で feature・[操作] を起票するとき、本文のカードと同じ値を項目「ひとこと」「推奨」にも書く（雛形の値は書かない）
