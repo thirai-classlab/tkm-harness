@@ -532,9 +532,11 @@ def _legacy_pr_facts(number, cache):
 
 def make_approval_gh(*, author: str = 'example-tl', merged: bool = False, files=('docs/draft/apr.md',),
                      reviews=(), comments=(), contents: dict | None = None, fail: bool = False,
-                     calls: list | None = None):
-    """設計の承認を読む REST（pulls/<n>・files・reviews・issues/<n>/comments・contents?ref=）だけに答える偽 gh（GHP-R2）。
-    reviews は (login, state, commit_id)、comments は (login, body)、contents は {(repo 相対の path, oid): 中身}。"""
+                     calls: list | None = None, commits=('a' * 40, 'b' * 40), pr_missing: bool = False,
+                     contents_error: str = ''):
+    """設計の承認を読む REST（pulls/<n>・files・commits・reviews・issues/<n>/comments・contents?ref=）だけに答える偽 gh（GHP-R2）。
+    files は path か (path, status)、reviews は (login, state, commit_id)、comments は (login, body) か (login, body, 書き換えたか)、
+    contents は {(repo 相対の path, oid): 中身}。pr_missing は PR が 404、contents_error は contents の読みの失敗の文。"""
     contents = contents or {}
     base = f'repos/{gh_task.REPO}/'
 
@@ -550,15 +552,25 @@ def make_approval_gh(*, author: str = 'example-tl', merged: bool = False, files=
         if fail:
             return 1, '', 'HTTP 502: Bad Gateway'
         if re.fullmatch(re.escape(base) + r'pulls/\d+', path):
+            if pr_missing:
+                return 1, '', 'gh: Not Found (HTTP 404)'
             return 0, json.dumps({'user': {'login': author}, 'merged_at': '2026-12-02T00:00:00Z' if merged else None}), ''
         if re.fullmatch(re.escape(base) + r'pulls/\d+/files', path):
-            return 0, json.dumps([{'filename': f} for f in files]), ''
+            rows = [f if isinstance(f, tuple) else (f, 'modified') for f in files]
+            return 0, json.dumps([{'filename': f, 'status': st} for f, st in rows]), ''
+        if re.fullmatch(re.escape(base) + r'pulls/\d+/commits', path):
+            return 0, json.dumps([{'sha': c} for c in commits]), ''
         if re.fullmatch(re.escape(base) + r'pulls/\d+/reviews', path):
             return 0, json.dumps([{'user': {'login': u}, 'state': st, 'commit_id': c} for u, st, c in reviews]), ''
         if re.fullmatch(re.escape(base) + r'issues/\d+/comments', path):
-            return 0, json.dumps([{'user': {'login': u}, 'body': b} for u, b in comments]), ''
+            rows = [c if len(c) == 3 else (*c, False) for c in comments]
+            return 0, json.dumps([{'user': {'login': u}, 'body': b, 'created_at': '2026-12-02T00:00:00Z',
+                                   'updated_at': '2026-12-03T00:00:00Z' if edited else '2026-12-02T00:00:00Z'}
+                                  for u, b, edited in rows]), ''
         found = re.fullmatch(re.escape(base) + r'contents/(.+)\?ref=([0-9a-f]+)', path)
         if found:
+            if contents_error:
+                return 1, '', contents_error
             text = contents.get((urllib.parse.unquote(found.group(1)), found.group(2)))
             if text is None:
                 return 1, '', 'gh: Not Found (HTTP 404)'
@@ -8112,6 +8124,43 @@ def main() -> int:
 
         t('GHP-R2.1〜R2.5・R2.7・R2.8・R2.10・R2.11 承認は PR の TL の Approve か「記録:」の commit の時点の draft と、写しの欄と §12 を除いて同じときだけ',
           _approval_matrix)
+
+        def _approval_review_hardening() -> None:
+            # GHP-8 のレビュー: 「記録:」は 40 桁の oid で PR の commit を指し、書き換えていないものだけ。PR が無い・消した file・
+            # contents の 404 以外の失敗・login の大小・head の語の拾い方
+            record = f'記録: 2026-12-02 会話での承認（head {APR_A}）'
+            cases = [
+                ('短い oid の記録は数えない', APR_NOW, dict(comments=[('example-tl', '記録: 承認（head aaaaaaa）')], contents={(APR_REL, 'aaaaaaa'): APR_THEN}),
+                 'refused', 'Approve も「記録:」'),
+                ('PR の commit でない oid の記録は数えない', APR_NOW, dict(comments=[('example-tl', record)], contents=APR_THEN_AT_A, commits=(APR_B,)),
+                 'refused', 'Approve も「記録:」'),
+                ('書き換えた記録は数えない', APR_NOW, dict(comments=[('example-tl', record, True)], contents=APR_THEN_AT_A), 'refused', 'Approve も「記録:」'),
+                ('head の語を英語の語と取り違えず、後ろの 40 桁を読む', APR_NOW,
+                 dict(comments=[('example-tl', f'記録: head effaced のあと承認（head {APR_A}）')], contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('PR が無い（404）は GitHub の失敗でなく断る', APR_NOW, dict(pr_missing=True), 'refused', 'PR #9 が無い'),
+                ('PR で消した file は変えた file に数えない', APR_NOW, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A, files=((APR_REL, 'removed'),)),
+                 'refused', f'PR #9 の変えた file に {APR_REL} が無い'),
+                ('contents の 404 以外の失敗は確かめられない', APR_NOW,
+                 dict(reviews=TL_APPROVED_A, contents_error='HTTP 502: Bad Gateway (request 404ABC)'), 'error', '承認を確かめられなかった（GitHub）'),
+                ('合わない commit の Approve を飛ばし、次の Approve で通す', APR_NOW,
+                 dict(reviews=[('example-tl', 'APPROVED', APR_B)] + TL_APPROVED_A, contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+            ]
+            for label, now, spec, want, word in cases:
+                state, detail = _verify_in_tree(now, spec)
+                assert state == want and word in detail, f'{label}: ({state}, {detail})（期待 {want}・{word}）'
+            state, detail = _verify_in_tree(APR_NOW, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A), tl='Example-TL')
+            assert state == 'ok', f'login の大小で TL の Approve を落とした: {detail}'
+            # 比べる中身: コードの囲みの中の「## 12.」は §12 にせず、囲みの後ろの変更も比べる
+            fenced = ['# x', 'status: 承認', '## 1. 問題', '```', '## 12. 例の見出し', '```', '本文']
+            assert gh_task.approval_body(fenced) == ['# x', '## 1. 問題', '```', '## 12. 例の見出し', '```', '本文'], gh_task.approval_body(fenced)
+            # root を渡せば、_root() と違う置き場の draft も repo 相対で読む（coverage の root）
+            root = _ds_tree({APR_REL: APR_NOW})
+            with _real_approval(make_approval_gh(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A)):
+                state, detail = gh_task.verify_stage_approval(os.path.join(root, APR_REL), APR_NOW.splitlines(), 'task', {}, root=root)
+            assert state == 'ok', detail
+
+        t('GHP-R2 の固め: 記録は 40 桁の oid で PR の commit・書き換えていない物だけ。PR が無い・消した file・404 以外の失敗・login の大小・囲みの中の見出し',
+          _approval_review_hardening)
 
         def _approval_reads_each_pr_once() -> None:
             # R2.6: approvals の段ごとの PR を同じ判定で読み、1 回の実行で同じ PR は 1 回だけ引く
