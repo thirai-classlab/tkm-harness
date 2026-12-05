@@ -1413,7 +1413,7 @@ def cmd_ready() -> int:
     if not rows and not feature_rows:
         print('着手可の issue は 0 件')
     else:
-        # 「旧い形」の印と feature のチェックリストの未完の数のために、出す行の本文だけを引く（#829）
+        # 「旧い形」の印のために、出す行の本文だけを引く（#829）
         row_bodies = fetch_bodies([i['number'] for i in rows + feature_rows])
         print(f'着手可 {len(rows) + len(feature_rows)} 件')
         for i in rows:
@@ -1424,8 +1424,7 @@ def cmd_ready() -> int:
         for i in feature_rows:
             order = i.get('order')
             order_text = f' (着手順 {order:g})' if order is not None else ''
-            open_lines = checklist_open_count(row_bodies.get(i['number'], ''))
-            print(f"  #{i['number']:<4} [feature]{order_text} チェックリスト未完 {open_lines} 行 {i['title'][:64]}")
+            print(f"  #{i['number']:<4} [feature]{order_text} {i['title'][:64]}")  # 進みは feature の Status（GHP-R9.2）
     for line in ready_warnings(items, extras):
         print(line)
     for i in rows + feature_rows:
@@ -2457,6 +2456,11 @@ def new_issue(opts: dict) -> int:
         write_single_select(project_number, item['id'], KIND_FIELD, kind)
     else:
         print(f'  項目「{KIND_FIELD}」が無いため種別を書かなかった（orphans に出る）')
+
+    # 承認カードの決めること・推奨は項目が正。feature・[操作] の本文にカードがあれば同じ値を項目にも書く（雛形は書かない。GHP-R6.3）
+    card_values = _card_field_values(body) if kind == FEATURE_KIND or has_mark(opts['title'], OPERATION_MARK) else None
+    if card_values:
+        _write_card_fields(project_number, number, *card_values)
 
     for blocker in blocked_by:
         add_blocked_by(number, blocker)
@@ -3834,8 +3838,7 @@ def cmd_new_from_table(argv: list[str]) -> int:
                 and re.fullmatch(rf'(?:feature\s+)?{re.escape(r["id"])}', (x.get('親') or '').strip())]
             parent = number_of(r['parent'])
             stall = (STALL_BLOCKED if r['blockers'] else
-                     STALL_NO_TASK if not kids else
-                     STALL_HUMAN_ONLY if all(has_mark(x.get('title') or x.get('題名') or '') for x in kids) else '')
+                     STALL_HUMAN_ONLY if kids and all(has_mark(x.get('title') or x.get('題名') or '') for x in kids) else '')
             # 先の wave の注意は stall が空のときだけ足すので、stall があれば板を引かない
             waves_open = [] if stall else table_unresolved_waves(parent, wave_cache)
             card = table_feature_card(r, header, slug, lines, len(kids), stall, waves_open)
@@ -3973,6 +3976,7 @@ def coverage_findings(
     missing: slug → (起票漏れの行, 起票しない行と理由) / stale: 古い版を指す open の issue /
     expired: 失効した提案を指す open の issue / unknown: file の無い提案を指す open の issue。"""
     by_slug: dict[str, dict[str, int]] = {}
+    rows_of: dict[str, dict[str, tuple[int, str]]] = {}  # rows= の行 → (feature の番号, その Status)。GHP-R9.3
     for m in marks:
         src = _SRC_RE.match(m['mark'].get('src', ''))
         if src and m['mark'].get('id'):
@@ -3981,8 +3985,9 @@ def coverage_findings(
             for row_id in (r.strip() for r in m['mark'].get('rows', '').split(',')):
                 if row_id:
                     by_slug[src.group('slug')].setdefault(row_id, m['number'])
+                    rows_of.setdefault(src.group('slug'), {}).setdefault(row_id, (m['number'], m.get('status') or ''))
     result: dict[str, list] = {'missing': [], 'unreadable': [], 'stale': [], 'expired': [], 'unknown': [], 'rev_stale': [],
-                               'no_tl': [], 'no_pr': [], 'unverified': []}
+                               'no_tl': [], 'no_pr': [], 'unverified': [], 'rows_filed': []}
     base = root if root is not None else _root()
     tl, cache = _approval_tl(), {}
     for slug, lines in sorted(drafts.items()):
@@ -4020,6 +4025,8 @@ def coverage_findings(
             if used and row.get('id'):
                 existing.setdefault(row['id'], int(used.group(1)))
         fileable, skipped = plan_table_rows(rows, existing)
+        result['rows_filed'] += [(slug, row['id'], *rows_of[slug][row['id']])
+                                 for row in rows if row.get('id') in rows_of.get(slug, {})]
         result['missing'].append((
             slug, fileable, [(i, why) for i, why in skipped if not why.startswith('すでに起票済み')],
         ))
@@ -4044,6 +4051,12 @@ def coverage_findings(
             if newest is not None and newest > int(src.group('pr')):
                 result['stale'].append({**m, 'newest': newest})
     return result
+
+
+def coverage_rows_text(found: dict) -> list[str]:
+    """feature の目印の rows= にある表の行（GHP-R9.3）。進みはチェックでなく feature の Status で見る。"""
+    return [f'{slug}: {row_id} は起票済み（#{n} の行。進みは #{n} の Status: {status or "空"}）'
+            for slug, row_id, n, status in found.get('rows_filed', [])]
 
 
 def judgment_rows(items: list[dict], bodies: dict[int, str], root: str | None = None) -> list[str]:
@@ -4120,6 +4133,8 @@ def cmd_coverage() -> int:
             print(f'  {row["id"]} / {row["kind"]} / {row["title"]}')
         for row_id, why in skipped:
             print(f'  （起票しない行 {row_id}: {why}）')
+    for line in coverage_rows_text(found):
+        print(line)
     if not any(found[k] for k in ('missing', 'unreadable', 'no_tl', 'no_pr', 'unverified')):
         print('承認済みの提案（表あり）は 0 本')
     print(f'古い版を指す issue {len(found["stale"])} 件')
@@ -6099,7 +6114,14 @@ def board_view(snap: dict, how: str, live: bool = False) -> dict:
             continue
         card, problems = cards_mod.read_card(bodies.get(i['number'], ''), kind)
         decide, recommendation = (cards_mod.visible(x) for x in cards_mod.headline(card)) if card else ('', '')
-        cards[i['number']] = {'kind': kind, 'has_card': card is not None, 'decide': decide, 'recommend': recommendation,
+        if kind == 'approval':  # 承認カードの決めること・推奨は項目が正（本文は資料。GHP-R6.1・R6.2）
+            field_decide, field_rec = (i.get('headline') or '').strip(), (i.get('recommend') or '').strip()
+            if field_decide or field_rec:
+                decide, recommendation = cards_mod.visible(field_decide), cards_mod.visible(field_rec)
+            elif card is not None:
+                decide, recommendation = f"{CARD_HEADLINE_FIELD}未記入（card {i['number']} --sync で本文から写せる）", ''
+        has_card = card is not None or (kind == 'approval' and bool((i.get('headline') or '').strip()))
+        cards[i['number']] = {'kind': kind, 'has_card': has_card, 'decide': decide, 'recommend': recommendation,
                               'deadline': cards_mod.visible((card or {}).get('inline') or '') if kind == 'decision' else '',
                               'problems': problems}
     stalls = {}
@@ -7317,10 +7339,10 @@ CARD_HEADLINE_FIELD = 'ひとこと'  # 承認カードの「決めること」�
 CARD_RECOMMEND_FIELD = '推奨'  # 承認カードの「推奨」を写す項目（単一選択: 承認する・条件つき・承認しない）
 _CARD_USAGE = '使い方: hirai-task card <issue> [--sync] | hirai-task card --lint'
 STALL_BLOCKED = 'feature に未完了の blocked by がある'
-STALL_NO_TASK = '子の open の task が無い（閉じ忘れか、task がまだ無い）'
 STALL_HUMAN_ONLY = '子の open の task が人の作業・保留・判断待ちだけ'
 # カード・スマートフォンの 2 行目に出す短い言い方（カードには内部の語 task を出さない）
-STALL_SHORT = {STALL_BLOCKED: 'blocked by あり', STALL_NO_TASK: '子の作業が無い', STALL_HUMAN_ONLY: '子が人の作業だけ'}
+STALL_SHORT = {STALL_BLOCKED: 'blocked by あり', STALL_HUMAN_ONLY: '子が人の作業だけ'}
+CARD_BODY_DIFFERS = '本文のカードが項目と違う（項目が正。本文は資料）'
 
 
 def _load_card_module():
@@ -7373,7 +7395,7 @@ def approval_stall_reason(
     kids = [items_by_number[c] for c in children_of.get(number, []) if c in items_by_number]
     open_tasks = [k for k in kids if k.get('state') != 'CLOSED' and (k.get('kind') or '') not in EXCLUDE_KINDS]
     if not open_tasks:
-        return STALL_NO_TASK
+        return ''  # 子の task が無くても、作業の単位は feature なので feature 自体を進められる（GHP-R9.4）
     if all(k.get('status') in (HOLD_STATUS, JUDGMENT_STATUS) or has_mark(k.get('title') or '') for k in open_tasks):
         return STALL_HUMAN_ONLY
     return ''
@@ -7412,14 +7434,47 @@ def cmd_card(argv: list[str]) -> int:
     if item['fields'].get(KIND_FIELD, '') == FEATURE_KIND:
         stall = _stall_reason_for(project_number, number)
         decide = decide + (f'（今は動かない: {STALL_SHORT[stall]}）' if stall else '')
-    item_id = rest_item_id(project_number, number)
-    write_project_item_fields_rest(project_number, item_id, [
-        {'id': rest_field_id(project_number, CARD_HEADLINE_FIELD), 'value': decide},
-        {'id': rest_field_id(project_number, CARD_RECOMMEND_FIELD),
-         'value': rest_option_id(project_number, CARD_RECOMMEND_FIELD, option)},
-    ])
+    # 項目が正（本文は資料。GHP-R6.4）: 空の項目だけ書き、入っている項目が本文と違えば書かずに知らせる
+    now = {CARD_HEADLINE_FIELD: item['fields'].get(CARD_HEADLINE_FIELD, '') or '',
+           CARD_RECOMMEND_FIELD: item['fields'].get(CARD_RECOMMEND_FIELD, '') or ''}
+    want = {CARD_HEADLINE_FIELD: decide, CARD_RECOMMEND_FIELD: option}
+    if any(now[f] and now[f] != want[f] for f in want):
+        print(f'#{number} {CARD_BODY_DIFFERS}')
+        return 1
+    if all(now[f] for f in want):
+        print(f'#{number} 項目は本文のカードと同じ（書いていない）')
+        return 0
+    _write_card_fields(project_number, number, decide, option, only=[f for f in want if not now[f]])
     print(f'#{number} 「{CARD_HEADLINE_FIELD}」={decide}・「{CARD_RECOMMEND_FIELD}」={option}')
     return 0
+
+
+def _card_field_values(body: str) -> tuple[str, str] | None:
+    """本文の承認カードの (決めること, 推奨の選択肢)。カードが無い・雛形のまま（<…>）・推奨が読めないなら None（GHP-R6.3）。"""
+    cards = _load_card_module()
+    card, _problems = cards.read_card(body or '', 'approval')
+    if card is None:
+        return None
+    decide, recommendation = cards.headline(card)
+    option = cards.normalize_recommendation(recommendation)
+    if not decide or '<' in decide or not option:
+        return None
+    return decide, option
+
+
+def _write_card_fields(project_number: int, number: int, decide: str, option: str, *, only: list[str] | None = None) -> None:
+    """項目「ひとこと」「推奨」を REST で書く（only があればその項目だけ）。項目が Project に無ければ書かずに 1 行出す。"""
+    missing = [f for f in (CARD_HEADLINE_FIELD, CARD_RECOMMEND_FIELD) if not field_exists(project_number, f)]
+    if missing:
+        print(f'  項目「{"」「".join(missing)}」が無いため、承認カードの値を項目に書かなかった（`hirai-task setup` で足せる）')
+        return
+    fields = []
+    if only is None or CARD_HEADLINE_FIELD in only:
+        fields.append({'id': rest_field_id(project_number, CARD_HEADLINE_FIELD), 'value': decide})
+    if only is None or CARD_RECOMMEND_FIELD in only:
+        fields.append({'id': rest_field_id(project_number, CARD_RECOMMEND_FIELD),
+                       'value': rest_option_id(project_number, CARD_RECOMMEND_FIELD, option)})
+    write_project_item_fields_rest(project_number, rest_item_id(project_number, number), fields)
 
 
 def _stall_reason_for(project_number: int, number: int) -> str:
@@ -7477,10 +7532,9 @@ def cmd_card_lint() -> int:
         if card and kind == 'approval':
             decide, recommendation = cards.headline(card)
             want = decide + (f'（今は動かない: {STALL_SHORT[stall]}）' if stall else '')
-            if i.get('headline') and i['headline'] != want:
-                problems.append(f'項目「{CARD_HEADLINE_FIELD}」が本文のカードと違う（`hirai-task card {i["number"]} --sync` で写し直す）')
-            if i.get('recommend') and i['recommend'] != cards.normalize_recommendation(recommendation):
-                problems.append(f'項目「{CARD_RECOMMEND_FIELD}」が本文のカードと違う（`hirai-task card {i["number"]} --sync` で写し直す）')
+            if ((i.get('headline') and i['headline'] != want)
+                    or (i.get('recommend') and i['recommend'] != cards.normalize_recommendation(recommendation))):
+                problems.append(CARD_BODY_DIFFERS)  # 項目が正。本文は資料（GHP-R6.4）
             if stall and cards.normalize_recommendation(recommendation) == '承認する':
                 warnings.append(f'承認しても動かない（{STALL_SHORT[stall]}）のに推奨が「承認する」')
         if card and kind == 'decision':

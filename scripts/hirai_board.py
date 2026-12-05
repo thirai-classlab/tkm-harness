@@ -138,7 +138,9 @@ def wave_levels(model: dict) -> tuple[dict, set]:
 
 
 def wave_tasks(model: dict, wave: int) -> list:
-    return [t for f in model['feats_of'].get(wave, []) for t in model['tasks_of'][f['number']]]
+    """wave の進みに数える行: feature の子の task。子の task の無い feature は feature 1 件をその Status で数える
+    （作業の単位は feature。本文のチェックリストは数えない。GHP-R9.1）。"""
+    return [t for f in model['feats_of'].get(wave, []) for t in (model['tasks_of'][f['number']] or [f])]
 
 
 def locate(model: dict, number: int) -> tuple:
