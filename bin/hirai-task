@@ -274,6 +274,7 @@ board（全体像のコンソール）:
 """
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import json
@@ -2081,23 +2082,6 @@ def cmd_reopen(number: int, status: str) -> int:
 
 
 # ── new（REST でいちから作る） ─────────────────────────
-_APPROVED_AT_RE = re.compile(r'^approved_at:\s*(\d{4}-\d{2}-\d{2})', re.MULTILINE)
-# 日付の前に強調（`**`）が付く書き方を許す。
-_APPROVED_TABLE_RE = re.compile(r'^\|\s*approved\s*\|\s*\**\s*(\d{4}-\d{2}-\d{2})', re.MULTILINE)
-
-
-def draft_approved_at(path: str) -> str | None:
-    """draft の承認は、frontmatter の `approved_at:` と、表の `| approved |` の
-    2 つの形で読む。"""
-    try:
-        with open(path, encoding='utf-8') as f:
-            text = f.read()
-    except OSError as exc:
-        die(f'{path} を読めなかった: {exc}', 2)
-    match = _APPROVED_AT_RE.search(text) or _APPROVED_TABLE_RE.search(text)
-    return match.group(1) if match else None
-
-
 def create_issue(title: str, body: str, *, label_bug: bool = False, milestone: int | None = None,
                  assignees: list[str] | None = None) -> dict:
     payload: dict = {'title': title, 'body': body}
@@ -2321,9 +2305,11 @@ def new_issue(opts: dict) -> int:
     if opts.get('milestone') is not None and kind != 'feature':
         die('--milestone は種別 feature の issue にだけ渡せる', 2)
     if opts.get('from_draft'):
-        approved = draft_approved_at(opts['from_draft'])
-        if not approved:
-            die(f"{opts['from_draft']} は未承認（approved_at か表の | approved | に日付が無い）", 2)
+        draft_path = opts['from_draft']
+        state, detail = verify_stage_approval(draft_path, _read_draft(draft_path), None, {}, check_status=False)
+        if state != 'ok':  # GHP-R2: 承認は PR の TL の Approve か「記録:」から読む
+            die(f'{draft_path} は未承認: {detail}' if state == 'refused' else f'{draft_path} の承認: {detail}',
+                1 if state == 'error' else 2)
 
     project_number = discover_project_number()
     if field_exists(project_number, KIND_FIELD):
@@ -2517,25 +2503,146 @@ def _stage_of(section: str) -> str | None:
     return next((stage for stage, names in STAGE_SECTIONS.items() if section in names), None)
 
 
-def _stage_approval(header: dict[str, str], stage: str) -> tuple[bool, str]:
-    """段の承認を (承認されているか, 出どころ or 理由) で返す。
-    status が「承認」で approved_at が日付か PR で始まり、approvals に段の指定が無ければ（既定）全段が承認。
-    approvals に段の指定があるときは、その段の `<段>=PR #n` が要る。"""
-    names = '・'.join(STAGE_SECTIONS[stage])
-    if not header.get('status', '').startswith(_APPROVAL_STATUS):
-        return False, f'status が「{header.get("status") or "空"}」（承認ではない）'
-    approved_at = header.get('approved_at', '')
-    if not (re.match(r'^\d{4}-\d{2}-\d{2}', approved_at) or approved_at.startswith('PR')):
-        return False, f'approved_at が空か、承認の書き方でない（{approved_at or "空"}）'
+# ── 設計の承認を GitHub の PR から読む（GHP-R2） ───────────────────
+# 承認と draft の前後は時刻で比べない。承認した commit の時点の draft と今の draft を、承認の写しの欄
+# （status・approved_at・approvals・merged_into）と §12 履歴を除いて比べる。draft の approved_at は写し。
+_APPROVAL_COPY_FIELD_RE = re.compile(r'^(?:status|approved_at|approvals|merged_into):')
+_HISTORY_SECTION_RE = re.compile(r'^##\s+12\.')
+_RECORD_HEAD_RE = re.compile(r'head\s+([0-9a-f]{7,40})\b')
+_LEGACY_MERGE_APPROVAL = 'の merge で承認'  # 4.8.0 より前の形（merge が承認だった。R2.10）
+APPROVAL_NO_TL = 'TL が未設定なので承認を読めない（/tkm-harness:config tl <login>）'
+APPROVAL_NO_PR = '承認の PR が無い。PR に Approve か『記録:』を残してから'
+APPROVAL_GH_ERROR = '承認を確かめられなかった（GitHub）'
+
+
+def _approval_tl() -> str:
+    """設計の承認を読む TL の GitHub の名前（TKM_HARNESS_TL。無ければ ''）。"""
+    return _pr_turn_settings()['tl']
+
+
+def approval_body(lines: list[str]) -> list[str]:
+    """承認と比べる draft の中身: 先頭の写しの欄と §12 履歴の節を除く（行末の空白と末尾の空行は比べない）。"""
+    out: list[str] = []
+    in_header, in_history = True, False
+    for line in lines:
+        if line.startswith('## '):
+            in_header, in_history = False, bool(_HISTORY_SECTION_RE.match(line))
+        if in_history or (in_header and _APPROVAL_COPY_FIELD_RE.match(line)):
+            continue
+        out.append(line.rstrip())
+    while out and not out[-1]:
+        out.pop()
+    return out
+
+
+def _approval_pr_number(header: dict[str, str], stage: str | None) -> tuple[int | None, str]:
+    """承認を読む PR の番号と、無いときの理由。approvals に段の指定があればその段の PR（R2.6）、無ければ approved_at の PR。"""
     approvals = header.get('approvals', '')
-    staged = [k for k in _STAGE_KEYS if k + '=' in approvals]
-    if not staged:
-        pr = _TABLE_PR_RE.search(approved_at)
-        return True, f'PR #{pr.group(1)}' if pr else approved_at
-    match = re.search(rf'{stage}=(PR\s*#\d+)', approvals)
-    if not match:
-        return False, f'approvals に {stage} の段の承認（{stage}=PR #n）が無い（「{names}」の節の段）'
-    return True, match.group(1)
+    if stage and any(k + '=' in approvals for k in _STAGE_KEYS):
+        match = re.search(rf'{stage}=PR\s*#(\d+)', approvals)
+        if not match:
+            names = '・'.join(STAGE_SECTIONS[stage])
+            return None, f'approvals に {stage} の段の承認（{stage}=PR #n）が無い（「{names}」の節の段）'
+        return int(match.group(1)), ''
+    match = _TABLE_PR_RE.search(header.get('approved_at', ''))
+    return (int(match.group(1)), '') if match else (None, APPROVAL_NO_PR)
+
+
+def _pr_approval_facts(number: int, cache: dict) -> dict:
+    """PR #number の承認を読む材料（作者・merge 済みか・変えた file・レビュー全部・コメント）。開いた PR・merge 済み・閉じた
+    PR を同じに番号で引く（R2.7）。1 回の実行で同じ PR は 1 回だけ引く（R2.6。cache）。落ちたら GhError。"""
+    key = ('pr', number)
+    if key not in cache:
+        pr = rest('GET', f'repos/{REPO}/pulls/{number}')
+        files = rest_paginated(f'repos/{REPO}/pulls/{number}/files')
+        reviews = rest_paginated(f'repos/{REPO}/pulls/{number}/reviews')
+        comments = rest_paginated(f'repos/{REPO}/issues/{number}/comments')
+        login = _login_of
+        cache[key] = {
+            'author': login(pr),
+            'merged': bool(isinstance(pr, dict) and pr.get('merged_at')),
+            'files': {f.get('filename') for f in files if isinstance(f, dict)},
+            'reviews': [(login(r), r.get('state') or '', r.get('commit_id') or '') for r in reviews if isinstance(r, dict)],
+            'comments': [(login(c), c.get('body') or '') for c in comments if isinstance(c, dict)],
+        }
+    return cache[key]
+
+
+def _login_of(row) -> str:
+    """REST の行（PR・レビュー・コメント）の user.login（無ければ ''）。"""
+    return ((row.get('user') or {}).get('login') or '') if isinstance(row, dict) else ''
+
+
+def _draft_at(oid: str, rel: str, cache: dict) -> list[str] | None:
+    """oid の時点の draft の行（GitHub の contents API。手元に commit が無くてもよい。R2.7）。その時点に無い・読めない中身なら None。"""
+    key = ('draft', oid, rel)
+    if key not in cache:
+        got = rest('GET', f'repos/{REPO}/contents/{urllib.parse.quote(rel)}?ref={oid}', ok_fail=True)
+        if '_error' in got:
+            if '404' not in got['_error'] and 'Not Found' not in got['_error']:
+                die(f'gh api GET contents（{rel}@{oid[:7]}）が失敗した: {got["_error"]}', 1)
+            cache[key] = None
+        else:
+            try:
+                raw = got.get('content') or ''
+                text = base64.b64decode(raw).decode('utf-8') if got.get('encoding') == 'base64' else raw
+                cache[key] = text.splitlines()
+            except ValueError:
+                cache[key] = None
+    return cache[key]
+
+
+def _repo_relative(path: str) -> str:
+    return os.path.relpath(os.path.realpath(path), os.path.realpath(_root())).replace(os.sep, '/')
+
+
+def _approval_oids(facts: dict, tl: str) -> list[str]:
+    """承認の commit: TL の APPROVED のレビュー全部の commit（最新の 1 件に限らない。R2.1）と、作者が TL の PR に TL が書いた
+    「記録:」の `head <oid>`（R2.2。TL 以外の記録は数えない。R2.8）。"""
+    oids = [oid for who, state, oid in facts['reviews'] if who == tl and state == 'APPROVED' and oid]
+    if facts['author'] == tl:
+        for who, body in facts['comments']:
+            found = _RECORD_HEAD_RE.search(body) if who == tl and body.lstrip().startswith('記録:') else None
+            if found:
+                oids.append(found.group(1))
+    return list(dict.fromkeys(oids))
+
+
+def verify_stage_approval(
+    path: str, lines: list[str], stage: str | None, cache: dict, *, check_status: bool = True,
+) -> tuple[str, str]:
+    """段（stage。None なら approved_at の PR）の承認を GitHub の PR から読む（GHP-R2）。('ok', 'PR #n…')・('refused', 理由)・
+    ('error', 理由) を返す。起票・coverage・design-merge が同じ判定を使う（R2.9）。"""
+    header = _draft_header(lines)
+    if check_status and not header.get('status', '').startswith(_APPROVAL_STATUS):
+        return 'refused', f'status が「{header.get("status") or "空"}」（承認ではない）'
+    number, why = _approval_pr_number(header, stage)
+    if number is None:
+        return 'refused', why
+    tl = _approval_tl()
+    if not tl:
+        return 'refused', APPROVAL_NO_TL
+    rel = _repo_relative(path)
+    try:
+        facts = _pr_approval_facts(number, cache)
+        if rel not in facts['files']:
+            return 'refused', f'PR #{number} の変えた file に {rel} が無い'
+        if _LEGACY_MERGE_APPROVAL in header.get('approved_at', ''):
+            if facts['merged']:
+                return 'ok', f'PR #{number}（merge で承認・前の形）'
+            return 'refused', f'PR #{number} は merge されていない（「merge で承認」の形は merge が承認）'
+        oids = _approval_oids(facts, tl)
+        if not oids:
+            return 'refused', f'PR #{number} に TL（{tl}）の Approve も「記録:」（head <oid>）も無い'
+        now = approval_body(lines)
+        for oid in oids:
+            then = _draft_at(oid, rel, cache)
+            if then is not None and approval_body(then) == now:
+                return 'ok', f'PR #{number}（{oid[:7]} の承認）'
+    except GhError as exc:
+        return 'error', f'{APPROVAL_GH_ERROR}: {exc}'
+    return 'refused', (f'PR #{number} の承認のあとで {rel} の中身が変わった。'
+                       f'TL にもう一度頼む（gh pr edit {number} --add-reviewer {tl}）')
 
 
 def _resolve_table_ref(cell: str, known: dict[str, str], prefixes: tuple[str, ...] = ()) -> tuple[str, str]:
@@ -3534,11 +3641,11 @@ def cmd_new_from_table(argv: list[str]) -> int:
     if stage is None:
         print(f'起票 0 件: 表を持つ節「{section}」がどの段（要件・設計・task）にも当たらない')
         return 2
-    approved, detail = _stage_approval(header, stage)
-    if not approved:
+    state, detail = verify_stage_approval(path, lines, stage, {})
+    if state != 'ok':
         names = '」「'.join(STAGE_SECTIONS[stage])
         print(f'起票 0 件: {stage} の段（「{names}」）が承認されていない: {detail}')
-        return 2
+        return 1 if state == 'error' else 2
     pr = _TABLE_PR_RE.search(detail)
     src_pr = f'PR{pr.group(1)}' if pr else ''
     existing = {} if opts['dry_run'] else existing_table_marks(slug)
@@ -3773,7 +3880,10 @@ def coverage_findings(
             for row_id in (r.strip() for r in m['mark'].get('rows', '').split(',')):
                 if row_id:
                     by_slug[src.group('slug')].setdefault(row_id, m['number'])
-    result: dict[str, list] = {'missing': [], 'unreadable': [], 'stale': [], 'expired': [], 'unknown': [], 'rev_stale': []}
+    result: dict[str, list] = {'missing': [], 'unreadable': [], 'stale': [], 'expired': [], 'unknown': [], 'rev_stale': [],
+                               'no_tl': [], 'no_pr': [], 'unverified': []}
+    base = root if root is not None else _root()
+    tl, cache = _approval_tl(), {}
     for slug, lines in sorted(drafts.items()):
         header = _draft_header(lines)
         # 起票漏れを数えるのは承認の提案だけ（取り込み済み・失効は status が承認でないので、ここで外れる。DS-R3.3）。
@@ -3783,8 +3893,16 @@ def coverage_findings(
         section, rows = table
         stage = _stage_of(section)
         if stage is not None:
-            approved, why = _stage_approval(header, stage)
-            if not approved:
+            # GHP-R2.5・R2.10・R2.11: TL 未設定・PR 番号の無い前の形・確かめられない承認は、起票漏れに数えない
+            number, why = _approval_pr_number(header, stage)
+            if not tl or (number is None and why == APPROVAL_NO_PR):
+                result['no_tl' if not tl else 'no_pr'].append(slug)
+                continue
+            state, why = verify_stage_approval(os.path.join(base, DRAFT_DIR_RELATIVE, slug + '.md'), lines, stage, cache)
+            if state == 'error':
+                result['unverified'].append((slug, why))
+                continue
+            if state != 'ok':
                 result['unreadable'].append((slug, f'{stage} の段の承認が読めない／無い: {why}'))
                 continue
         if not any(line.strip() == TABLE_HEADING for line in lines):
@@ -3886,6 +4004,14 @@ def cmd_coverage() -> int:
     missing_total = 0
     for slug, why in found['unreadable']:
         print(f'{slug}: 照合できない（{why}）')
+    if found['no_tl']:
+        print(f'TL 未設定（承認を読めないので、承認済みの提案 {len(found["no_tl"])} 本を起票漏れに数えない。'
+              '/tkm-harness:config tl <login>）')
+    if found['no_pr']:
+        print(f'前の形の承認（PR 番号なし）{len(found["no_pr"])} 件（起票漏れに数えない。起票するときは承認を PR に残し直す）: '
+              + '・'.join(found['no_pr']))
+    for slug, why in found['unverified']:
+        print(f'{slug}: 承認を確かめられなかった（起票漏れに数えない）: {why}')
     for slug, fileable, skipped in found['missing']:
         missing_total += len(fileable)
         print(f'{slug}: 起票漏れ {len(fileable)} 件')
@@ -3893,7 +4019,7 @@ def cmd_coverage() -> int:
             print(f'  {row["id"]} / {row["kind"]} / {row["title"]}')
         for row_id, why in skipped:
             print(f'  （起票しない行 {row_id}: {why}）')
-    if not found['missing'] and not found['unreadable']:
+    if not any(found[k] for k in ('missing', 'unreadable', 'no_tl', 'no_pr', 'unverified')):
         print('承認済みの提案（表あり）は 0 本')
     print(f'古い版を指す issue {len(found["stale"])} 件')
     for m in found['stale']:
@@ -4306,9 +4432,9 @@ def cmd_design_merge(argv: list[str]) -> int:
         die(f'{path} は既に {MERGED_STATUS}（merged_into: {header.get("merged_into") or "空"}）', 2)
     if not status.startswith(_MERGEABLE_STATUSES):
         die(f'{path} の status が「{status or "空"}」で、承認済み（{"・".join(_MERGEABLE_STATUSES)}）でない', 2)
-    approved, detail = _stage_approval({**header, 'status': _APPROVAL_STATUS}, '要件')
-    if not approved:
-        die(f'{path} の要件の段が承認されていない: {detail}', 2)
+    state, detail = verify_stage_approval(path, lines, '要件', {}, check_status=False)
+    if state != 'ok':
+        die(f'{path} の要件の段が承認されていない: {detail}', 1 if state == 'error' else 2)
     domain = header.get('domain', '')
     if not _DOMAIN_NAME_RE.match(domain):
         die(
