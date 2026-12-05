@@ -278,7 +278,7 @@ def summary_rows(model: dict) -> list:
         ('進行中', by_status['進行中'], '', 0),
         ('レビュー中（merge 待ち）', by_status['レビュー中'], f'うち open の PR が無い {no_pr}', 0),
         ('承認待ちの feature（人がボードで着手可にする）', pending_feats, '子の task はこの feature が着手可になるまで ready に出ない', 0),
-        ('うち承認しても動かない', len(data.get('stalls') or {}), 'blocked by・子が人の作業と保留だけ・子が無い', 1),
+        ('うち承認しても動かない', len(data.get('stalls') or {}), 'blocked by・子が人の作業と保留だけ', 1),
         ('うちカード無し・形の問題', sum(1 for c in (data.get('cards') or {}).values() if c['kind'] == 'approval' and c['problems']),
          '承認カード（hirai-task card --lint）', 1),
         ('承認待ちの task', by_status['承認待ち'], '', 0),
@@ -457,7 +457,8 @@ def short(text, width: int = MD_TITLE_WIDTH) -> str:
 
 def ordered_tasks(model: dict) -> list:
     """task を木の順（wave → feature）で。木に入らない task は最後。"""
-    tasks = [t for w in model['waves'] for t in wave_tasks(model, w['number'])]
+    # 一覧は task だけ（進みの数え〔wave_tasks〕は子の task の無い feature も 1 件に数えるが、task の一覧には混ぜない）
+    tasks = [t for w in model['waves'] for f in model['feats_of'].get(w['number'], []) for t in model['tasks_of'][f['number']]]
     tasks += [t for f in model['orphan_feats'] for t in model['tasks_of'][f['number']]]
     return tasks + [i for i, _why in model['untreed'] if is_task(i)]
 
