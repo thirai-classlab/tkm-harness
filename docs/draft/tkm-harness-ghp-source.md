@@ -60,6 +60,7 @@ merged_into:
 - GHP-R1.5 Given login が GitHub の名前の形でない、GitHub が当てられないと返す（Assignees に入らない）、または順を渡したのに Project に「着手順」の項目が無い（任意の項目。`docs/rules-reference/project-setup.md:56`） When `assign` Then 何も書かずに exit 2 で理由を出す
 - GHP-R1.6 Given どのコマンドでも When 動く Then `load-assign.json` を読まない・書かない（残っていても無視する）。`assign <n> --clear` は exit 2 で「手元の控えは無くなった。外すのは gh issue edit <n> --remove-assignee <login>」と出す
 - GHP-R1.11 Given Assignees が 2 人以上の task When `ready`・`start` Then 自分が入っていれば候補に出すが、「#n は 2 人（a・b）が担当」と 1 行出し、外すコマンドを添える
+- GHP-R1.12 Given Assignees の入った feature の子で、Assignees が空の 進行中・レビュー中 の task When `load` Then 「担当の居ないもの」に出さない（feature の担当が子も持つ。2026-12-03 利用者の決定〔レビューの P2-16 の案 A〕）
 - GHP-R1.7 Given When `hirai-task new <題> --assignee <login>`（くり返し可）、`new --from-table` の表に「担当」の列がある Then 作った issue の Assignees に入れる。担当の無い行は空のまま
 - GHP-R1.8 Given どの task でも When `hirai-task show <n>` Then Assignees の行を出す（AI が着手の前に欄から読めるように）
 - GHP-R1.9 Given Assignees の入った feature（子の task の有無を問わない） When `load` Then 担当の表にその feature の行を入れる（今は手元の控えに載った feature だけを入れる。`scripts/hirai_load.py:331-334`）
@@ -126,7 +127,7 @@ merged_into:
 - GHP-R7.1 Given 板の控えが 10 分より古い When 会話の始まり（`hooks/session-start.sh`） Then 背景で板の取り直しを 1 回起こし、今ある「控えは N 分前の数です」の行に「背景で取り直しています」を足す（行は増やさない）。ほかの会話がすでに取り直している（共有の鍵がある）か、直近の取り直しの始まりから 10 分たっていなければ起こさない（Orca で担当を何本同時に開いても取り直しは 1 本）
 - GHP-R7.2 Given 板の控えを取り直す When 控えに書く Then 時刻（`fetched_epoch`）は取得の始めの時刻にし（今は終わり。`bin/hirai-task:5640-5664`）、file は鍵を取ってから置き換える（今は鍵なし。`:5855`。控えは作業ツリーをまたいで 1 つ。`:734-740`）
 - GHP-R7.3 Given `start`・`done`・`set`・`review`・`reopen`・`after-merge`・`assign` が GHP に書いた When 書いた直後 Then その item を GHP から 1 件読み直し、読み直した値を手元の重ね（`load-overlay.json`）に入れる（今は書いた値を入れる）。重ねの行は、その行より後に始まった板の取得が届いたら外す（今の `LOAD_FETCH_SECONDS` の考えのまま）
-- GHP-R7.4 Given 読み直しが書く前の値を返す（反映の遅れ） When 2 秒おきに 3 回まで読み直しても同じ Then 書いた値を重ねに入れ（今までどおり）、「GitHub の反映を確かめられなかった: #n（次の load で入る）」と 1 行出す。書き込みの結果（exit）は変えない（書き込みは最大 6 秒遅くなる。CHANGELOG に書く）
+- GHP-R7.4 Given 読み直しが書く前の値を返す（反映の遅れ） When 2 秒おきに 3 回まで読み直しても同じ Then 書いた値を重ねに入れ（今までどおり）、「GitHub の反映を確かめられなかった: #n（次の load で入る）」と 1 行出す。書き込みの結果（exit）は変えない（眠る時間は合わせて 6 秒。読み直し全体に 15 秒の締め切りを付け、Project の番号は 1 回だけ引く。CHANGELOG に書く）
 - GHP-R7.5 Given 控えを読んで出す所のうち、時刻を出していない所（`hooks/coordinator-load.sh`・`board --cached`） When 出す Then 取得の時刻を添える（`scripts/statusline.sh` は 10 分より古いときだけ「(N 分前)」）
 
 ### 要件 GHP-R8: システムは、`tasks` の設定が無いとき台帳の形に落ちず、決まっていないと言って止まる
@@ -243,7 +244,7 @@ merged_into:
 | `TKM_HARNESS_TL` の無い導入先（rmp-app） | 起票が「TL が未設定」で断られる | §9 の手当て（`/tkm-harness:config tl <login>`）。`coverage` は 1 行で知らせ、起票漏れに数えない（R2.5） |
 | 承認のあとに draft の本文を直すと、起票が断られる（R2.3） | `new --from-table` が「承認した時点から draft が変わった」で exit 2 | 出力に「TL にもう一度頼む（gh pr edit <n> --add-reviewer <TL>）」を添える。誤字の直しでも同じに扱う（どこまでを軽い直しとするかを道具は決めない）。写しの欄と §12 だけの直しは断らない |
 | 承認の読みが GitHub への問い合わせを増やす | draft が多いリポで `coverage` が数秒以上 | 1 回の実行で同じ PR は 1 回だけ引く。落ちたら「確かめられなかった」と出し、起票漏れに数えない（R2.11） |
-| 書いた直後の読み直しが、反映の遅れで古い値を返す（R7.4） | 書き込みが最大 6 秒遅くなる | 2 秒おきに 3 回まで。だめなら書いた値を重ねに入れて 1 行出す（今までどおりの動き） |
+| 書いた直後の読み直しが、反映の遅れで古い値を返す（R7.4） | 書き込みが遅くなる（眠る 6 秒＋全体の締め切り 15 秒） | 2 秒おきに 3 回まで。だめなら書いた値を重ねに入れて 1 行出す（今までどおりの動き） |
 | `start` が要判断で Status=判断待ちを書く（R5.1） | 読む束の書き誤りで、着手可の task が判断待ちになる | 出力に path・行を出す。戻すのは人がボードで着手可へ（AI の `--approved` では戻せない） |
 | 導入先の画面下と会話の始まりが食い違う | ai-trainer-x・rmp-app は画面下に写しの `.claude/statusline.sh`・`tasks-path.sh` を使う（rmp-app は auto_sync が off）。`/tkm-harness:update` まで R7.5・R8.4 が届かない | CHANGELOG と §9 に「`/tkm-harness:update` で写しも入れ替える」を書く |
 | 仮置き: wave を閉じる人（R4.5） | 子が全部閉じた wave が開いたまま残る | 「人がボードで完了にする」（今の `exit 0` の行の門を、人の判断に置き換える）。子が閉じたら道具が閉じる案は、出る条件の確かめが無くなるので採らない。承認のとき TL が決め直せる |
@@ -332,3 +333,4 @@ merged_into:
 - 2026-12-02 レビュー 2 本（コードとの突き合わせ・設計の穴）を受けて直した: 承認と draft を時刻でなく中身で比べる（R2）・前の形の承認を通す（R2.10。rmp-app の 37 件）・会話の承認を承認待ちから・TL の会話だけに限る（R3.9・R3.10）・着手可の `[操作]` を `ready` から外す（R3.11）・要判断は止めたうえで判断待ちを書く（R5。守りを緩めない）・重ねは残して読み直した値を入れる（R7）・`assign` は置き換えが既定（R1.4）・board と `board --progress` と `has_worker` を範囲に足した・PR を 3 本に分けた・§10 の grep を直した（`LOAD_ASSIGN` は `-w`、bin を対象に）
 - 2026-12-02 承認（PR #15。会話の承認の記録。head 787ba942。仮置き 7 点を含む）
 - 2026-12-02 実装に合わせて直した: R8.1（未設定の全文はやることの行に出す）・R8.2（`state save` は止めずに保存を続ける）。2 本目で仮置きした点: 自分の担当の行は Assignees に自分が居る開いた task のうち 進行中・レビュー中か着手順のあるもの・担当は 1 人 1 行・`assign` の前に GitHub へ当てられるかを確かめる。R7.5 のうち画面下の「(N 分前)」は 3 本目へ回した（`tests/smoke-tasks.sh` case 5 が行の末尾を完全一致で見ているため）。`board --cached` は今の版に無いので、board の出どころの行に取得の時刻を足した
+- 2026-12-03 利用者の決定で R1.12 を足した（担当のいる feature の子は「担当の居ないもの」に出さない。2 本目のレビューの P2-16 の案 A）

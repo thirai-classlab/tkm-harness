@@ -369,13 +369,13 @@ FAKETASK
     { [ "$rc" = 0 ] && ctx > "$s/ctx" 2>/dev/null; } || { bad="$bad [$src] additionalContext の JSON でない(rc=$rc out=$out);"; continue; }
     { grep -q 'TABLE-ROW' "$s/ctx" && grep -q '（控え: 3 分前）' "$s/ctx" && grep -q 'hirai-task load --detail' "$s/ctx"; } || bad="$bad [$src] 表と控えの古さが入っていない;"
     [ "$(head -n "$(printf '%s\n' "$plain" | wc -l | tr -d ' ')" "$s/ctx")" = "$plain" ] || bad="$bad [$src] 開始時の今の行が変わった;"
-    grep -qx 'load --cached --summary' "$s/log" || bad="$bad [$src] load --cached --summary を呼んでいない($(tr '\n' '|' < "$s/log"));"
+    grep -qx 'load --cached --summary --refetch' "$s/log" || bad="$bad [$src] load --cached --summary --refetch を呼んでいない($(tr '\n' '|' < "$s/log"));"
     { ! grep -q 'GH\|load --refresh\|^load$' "$s/log"; } || bad="$bad [$src] GitHub を叩く呼び方をした;"
   done
   run8 "$s/gp" startup FAKE_LOAD_RC=3
   { ctx > "$s/ctx" 2>/dev/null && grep -q '進みの表の控えがありません（`hirai-task load` で作る）' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx"; } || bad="$bad 控えが無いときの 1 行が出ない(out=$out);"
   run8 "$s/gp" startup FAKE_ROLE_RC=3
-  { ctx > "$s/ctx" 2>/dev/null && grep -q '判定できなかった' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx" && ! grep -qx 'load --cached --summary' "$s/log"; } || bad="$bad 判定できないとき 1 行で断らず表を入れた(out=$out);"
+  { ctx > "$s/ctx" 2>/dev/null && grep -q '判定できなかった' "$s/ctx" && ! grep -q 'TABLE-ROW' "$s/ctx" && ! grep -qx 'load --cached --summary --refetch' "$s/log"; } || bad="$bad 判定できないとき 1 行で断らず表を入れた(out=$out);"
   t8="$(date +%s)"
   run8 "$s/gp" startup FAKE_SLEEP=6 HARNESS_LOAD_LIMIT_SEC=1
   e8=$(( $(date +%s) - t8 ))
@@ -404,7 +404,7 @@ case_8() {
   d="$(mk)"
   sed 's#\[ "$(harness_setting load_on_start "$lroot" 2>/dev/null || true)" != "off" \] || return 0#true#' "$hook" > "$d/no-off.sh"
   sed 's#is-coordinator >/dev/null || rc=\$?#is-coordinator >/dev/null || rc=0#' "$hook" > "$d/no-role.sh"
-  sed 's#"\$task" load --cached --summary)#"$task" load --summary)#' "$hook" > "$d/no-cached.sh"
+  sed 's#"\$task" load --cached --summary --refetch)#"$task" load --summary)#' "$hook" > "$d/no-cached.sh"
   for m in no-off no-role no-cached; do
     cmp -s "$hook" "$d/$m.sh" && { fail 8 "壊した写し $m を作れた" "sed が当たらず元と同じ"; return; }
     [ -n "$(check8 "$d/$m.sh")" ] || { fail 8 "壊した写し $m で検査が FAIL する" "壊したのに通った"; return; }
@@ -787,28 +787,92 @@ case_13() {
 mk14() { # mk14 <dir> <プラグインの root>
   mkdir -p "$1/home" "$1/repo/.claude" "$1/fake"; git -C "$1/repo" init -q
   printf '%s\n' '{"env":{"TKM_HARNESS_REPO":"o/r","TKM_HARNESS_PROJECT":"7","TKM_HARNESS_TASKS":"github-project"}}' > "$1/repo/.claude/settings.json"
+  printf '%s' '{"assignees":{"12":[],"13":[]},"order":{}}' > "$1/fake/state.json"
+  : > "$1/fake/log.txt"
+  # 偽の gh: GraphQL（板・PR・1 件の読み直し）と REST（Assignees・Project の項目と欄）。書き込みは fake/log.txt に 1 行ずつ残し、state.json に反映する。
+  # fake/no-order があれば Project に「着手順」の欄が無い
   cat > "$1/fake/gh" <<'FAKEGH'
 #!/usr/bin/env python3
-import json, re, sys
-q = " ".join(sys.argv[1:])
+import json, os, re, sys
+here = os.path.dirname(os.path.abspath(__file__))
+argv = sys.argv[1:]
+q = " ".join(argv)
+state = json.load(open(os.path.join(here, "state.json")))
+def save():
+    json.dump(state, open(os.path.join(here, "state.json"), "w"))
+def log(line):
+    open(os.path.join(here, "log.txt"), "a").write(line + "\n")
+def values(n):
+    nodes = [{"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "進行中", "field": {"name": "Status"}},
+             {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "task", "field": {"name": "種別"}}]
+    if state["order"].get(str(n)) is not None:
+        nodes.append({"__typename": "ProjectV2ItemFieldNumberValue", "number": state["order"][str(n)], "field": {"name": "着手順"}})
+    return nodes
+def logins(n):
+    return {"nodes": [{"login": x} for x in state["assignees"].get(str(n), [])]}
 def issue(n, title):
-    return {"id": "I%d" % n, "fieldValues": {"nodes": [
-        {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "進行中", "field": {"name": "Status"}},
-        {"__typename": "ProjectV2ItemFieldSingleSelectValue", "name": "task", "field": {"name": "種別"}}]},
+    return {"id": "I%d" % n, "fieldValues": {"nodes": values(n)},
         "content": {"__typename": "Issue", "number": n, "title": title, "state": "OPEN",
                     "url": "https://github.com/o/r/issues/%d" % n, "parent": None}}
-if "pullRequests(states: OPEN" in q:
+def out(obj):
+    print(json.dumps(obj))
+if "--paginate" in argv and "/fields" in q:
+    fields = [{"id": 9001, "name": "Status", "options": [{"id": "S1", "name": {"raw": "進行中"}}]},
+              {"id": 9002, "name": "種別", "options": [{"id": "K1", "name": {"raw": "task"}}]}]
+    if not os.path.exists(os.path.join(here, "no-order")):
+        fields.append({"id": 9003, "name": "着手順"})
+    out(fields)
+elif argv[:2] == ["api", "-X"]:
+    method, path = argv[2], argv[3]
+    body = json.loads(sys.stdin.read()) if "--input" in argv else None
+    m = re.fullmatch(r"repos/o/r/issues/(\d+)(/assignees)?", path)
+    if method == "GET" and path == "user":
+        out({"login": "me"})
+    elif method == "GET" and path.startswith("repos/o/r/assignees/"):
+        if path.endswith("example-nobody"):
+            sys.exit("HTTP 404: Not Found")
+    elif method in ("PATCH", "POST") and m:
+        n = m.group(1)
+        log("%s %s %s" % (method, path, json.dumps(body, ensure_ascii=False)))
+        if method == "PATCH":
+            state["assignees"][n] = list(body["assignees"])
+        else:
+            state["assignees"][n] = state["assignees"].get(n, []) + [x for x in body["assignees"] if x not in state["assignees"].get(n, [])]
+        save()
+        out({"assignees": [{"login": x} for x in state["assignees"][n]]})
+    elif method == "GET" and "/projectsV2/7/items?q=" in path:
+        n = int(re.search(r"%23(\d+)", path).group(1))
+        out([{"id": 1000 + n, "content": {"number": n, "repository_url": "https://api.github.com/repos/o/r"}}])
+    elif method == "PATCH" and "/projectsV2/7/items/" in path:
+        log("PATCH %s %s" % (path, json.dumps(body)))
+        n = int(path.rsplit("/", 1)[1]) - 1000
+        for f in body["fields"]:
+            if f["id"] == 9003:
+                state["order"][str(n)] = float(f["value"])
+        save()
+        out({"id": 1000 + n})
+    else:
+        sys.exit("unhandled fake gh REST: " + q[:200])
+elif "repositoryOwner" in q:
+    out({"data": {"repositoryOwner": {"__typename": "Organization"}}})
+elif "issue(number:$number)" in q:
+    n = int(next(a for a in argv if a.startswith("number=")).split("=")[1])
+    out({"data": {"repository": {"issue": {"title": "task %d" % n, "body": "", "state": "OPEN", "parent": None,
+        "assignees": logins(n), "blockedBy": {"totalCount": 0, "nodes": []},
+        "projectItems": {"nodes": [{"id": "I%d" % n, "project": {"number": 7}, "fieldValues": {"nodes": values(n)}}]}}}}})
+elif "pullRequests(states: OPEN" in q:
     repo = {"open": {"totalCount": 0, "nodes": []}, "merged": {"nodes": []}}
     for i, n in re.findall(r"a(\d+): issue\(number: (\d+)\)", q):
-        repo["a" + i] = {"number": int(n), "assignees": {"nodes": []}}
-    print(json.dumps({"data": {"viewer": {"login": "me"}, "repository": repo}}))
+        repo["a" + i] = {"number": int(n), "assignees": logins(n)}
+    out({"data": {"viewer": {"login": "me"}, "repository": repo}})
 elif "items(first:" in q:
-    print(json.dumps({"data": {"repository": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None},
-                                                                  "nodes": [issue(12, "甲の作業"), issue(13, "乙の作業")]}}}}}))
+    log("ITEMS")
+    out({"data": {"repository": {"projectV2": {"items": {"pageInfo": {"hasNextPage": False, "endCursor": None},
+                                                         "nodes": [issue(12, "甲の作業"), issue(13, "乙の作業")]}}}}})
 elif re.search(r"\bi0:", q):
     nums = re.findall(r"issue\(number:\s*(\d+)\)", q)
-    print(json.dumps({"data": {"i%d" % k: {"issue": {"number": int(n), "body": "", "blockedBy": {"totalCount": 0, "nodes": []},
-          "closedByPullRequestsReferences": {"nodes": []}, "assignees": {"nodes": []}}} for k, n in enumerate(nums)}}))
+    out({"data": {"i%d" % k: {"issue": {"number": int(n), "body": "", "blockedBy": {"totalCount": 0, "nodes": []},
+          "closedByPullRequestsReferences": {"nodes": []}, "assignees": logins(n)}} for k, n in enumerate(nums)}})
 else:
     sys.exit("unhandled fake gh: " + q[:200])
 FAKEGH
@@ -830,27 +894,63 @@ for v in (d["systemMessage"], d["hookSpecificOutput"]["additionalContext"]):
     assert ("作業中の詳細" in v) == (sys.argv[1] == "table"), v
 ' "$1" 2>/dev/null
 }
-check14() { # check14 <プラグイン> → 壊れている所を文字で返す
-  local plug="$1" s bad="" before
+check14() { # check14 <プラグイン> [r7] → 壊れている所を文字で返す（r7 を付けたときだけ、会話の始まりの背景の取り直しも見る）
+  local plug="$1" s bad="" before rc
   s="$(mk)"; mk14 "$s" "$plug"
   task14 "$s" "$plug" load >"$s/load.out" 2>&1 || { printf '足場の load が失敗: %s' "$(cat "$s/load.out")"; return; }
-  mkdir -p "$s/repo/.git/hirai-task"
-  printf '%s' '{"assign":{"12":{"owner":"sess-a","order":1},"13":{"owner":"sess-b","order":2}}}' > "$s/repo/.git/hirai-task/load-assign.json"
-  task14 "$s" "$plug" assign 12 --clear >"$s/assign.out" 2>&1 && grep -q '全体 ' "$s/assign.out" || bad="$bad assign が表を出さない($(cat "$s/assign.out"));"
-  hook14 "$s" "$plug" "hirai-task assign 12 --clear"; has14 table || bad="$bad assign のあとの hook に表が無い(out=$out);"
+  # 前の版が読んでいた手元の控え（load-assign.json）を植える: 読まれていれば、assign の表に planted-owner-x が出る
+  printf '{"assign": {"12": {"owner": "planted-owner-x", "order": 1}}}' > "$s/repo/.git/hirai-task/load-assign.json"
+  cp "$s/repo/.git/hirai-task/load-assign.json" "$s/planted.json"
+  # assign: Assignees の置き換えと「着手順」の書き込みを 1 回ずつ送り、書いた直後に読み直した値と表を出す（手元の控えは使わない）
+  task14 "$s" "$plug" assign 12 example-dev 3 >"$s/assign.out" 2>&1 && grep -q '全体 ' "$s/assign.out" || bad="$bad assign が表を出さない($(cat "$s/assign.out"));"
+  [ "$(grep -c '^PATCH repos/o/r/issues/12 {"assignees": \["example-dev"\]}$' "$s/fake/log.txt")" = 1 ] || bad="$bad Assignees の置き換えが 1 回でない($(cat "$s/fake/log.txt"));"
+  [ "$(grep -c '^PATCH orgs/o/projectsV2/7/items/1012 ' "$s/fake/log.txt")" = 1 ] || bad="$bad 着手順の書き込みが 1 回でない($(cat "$s/fake/log.txt"));"
+  grep -q 'Assignees=example-dev' "$s/assign.out" && grep -q '着手順=3' "$s/assign.out" || bad="$bad 読み直した Assignees と着手順を出さない($(cat "$s/assign.out"));"
+  cmp -s "$s/planted.json" "$s/repo/.git/hirai-task/load-assign.json" || bad="$bad 手元の控え（load-assign.json）を書き換えた;"
+  grep -q 'planted-owner-x' "$s/assign.out" && bad="$bad 手元の控えの名前が assign の表に出た;"
+  # 書いた直後の読み直した値と重ねが、担当の表に入る（assign のあと、gh を叩かない --cached の表に自分の行が出る）
+  task14 "$s" "$plug" load --cached --json >"$s/cached.out" 2>&1  # --json は前回の表の印を進めない（hook の検査を乱さない）
+  grep -q 'example-dev' "$s/cached.out" || bad="$bad assign のあとの load --cached の表に、重ねた担当 example-dev が出ない($(head -c 300 "$s/cached.out"));"
+  hook14 "$s" "$plug" "hirai-task assign 12 example-dev 3"; has14 table || bad="$bad assign のあとの hook に表が無い(out=$out);"
+  : > "$s/fake/log.txt"; touch "$s/fake/no-order"
+  task14 "$s" "$plug" assign 12 example-dev 3 >"$s/assign2.out" 2>&1; rc=$?
+  { [ "$rc" = 2 ] && ! grep -q '^P' "$s/fake/log.txt"; } || bad="$bad 着手順の無い Project で順を渡したのに exit 2 でない・書いた(rc=$rc log=$(cat "$s/fake/log.txt"));"
+  rm -f "$s/fake/no-order"
+  task14 "$s" "$plug" assign 12 --clear >"$s/assign3.out" 2>&1; rc=$?
+  { [ "$rc" = 2 ] && grep -q 'gh issue edit 12 --remove-assignee' "$s/assign3.out"; } || bad="$bad --clear が exit 2 で案内しない(rc=$rc $(cat "$s/assign3.out"));"
   hook14 "$s" "$plug" "hirai-task start 13"; has14 line || bad="$bad 動いていないとき全体のサマリーが出ない(out=$out);"
-  task14 "$s" "$plug" assign 13 --clear >/dev/null 2>&1; task14 "$s" "$plug" load >/dev/null 2>&1
+  task14 "$s" "$plug" assign 13 example-dev >/dev/null 2>&1; task14 "$s" "$plug" load >/dev/null 2>&1
   hook14 "$s" "$plug" "orca orchestration check --wait > .tmp/c.json" ""
   has14 table && printf '%s' "$out" | grep -q '担当からの知らせ' || bad="$bad 出力に id の無い知らせで表が出ない(out=$out);"
   hook14 "$s" "$plug" "orca orchestration check" "ok"
   printf '%s' "$out" | grep -q 'load --changed' && ! printf '%s' "$out" | grep -q systemMessage || bad="$bad 動いていない知らせで案内の 1 行でない(out=$out);"
   hook14 "$s" "$plug" "orca orchestration check --json" '{"messages": []}'; [ -z "$out" ] || bad="$bad 知らせ 0 件で出た(out=$out);"
   hook14 "$s" "$plug" "grep -n \"orca orchestration check\" README.md" "x"; [ -z "$out" ] || bad="$bad 引用の中の check で出た;"
+  [ "${2:-}" = r7 ] || { printf '%s' "$bad"; return; }
+  # 会話の始まり: 板の控えが 70 分前なら、2 本同時に開いても背景の取り直しは 1 回で、古さの行に「背景で取り直しています」が出る
+  task14 "$s" "$plug" load >/dev/null 2>&1
+  python3 -I -c 'import json,sys
+for f in sys.argv[1:]:
+    d = json.load(open(f)); d["fetched_epoch"] -= 70 * 60; json.dump(d, open(f, "w"))' "$s/repo/.git/hirai-task/gh-board-cache.json" "$s/repo/.git/hirai-task/gh-load-prs.json"
+  : > "$s/fake/log.txt"
+  for i in 1 2; do
+    ( printf '{"hook_event_name":"SessionStart","source":"startup"}' | ( cd "$s/repo" && env -i PATH="$s/fake:$BASE_PATH" HOME="$s/home" HARNESS_UPDATE_CHECK=off CLAUDE_PLUGIN_ROOT="$plug" CLAUDE_PROJECT_DIR="$s/repo" bash "$plug/hooks/session-start.sh" ) > "$s/start$i.out" 2>/dev/null ) &
+  done
+  wait
+  for _ in $(seq 75); do  # 取り直しの子が板を引き終え、鍵が空くまで 0.2 秒おきに最大 15 秒待つ
+    if [ "$(grep -c '^ITEMS$' "$s/fake/log.txt")" -ge 1 ] && python3 -I -c 'import fcntl,sys
+h=open(sys.argv[1],"a+")
+try: fcntl.flock(h,fcntl.LOCK_EX|fcntl.LOCK_NB)
+except OSError: sys.exit(1)' "$s/repo/.git/hirai-task/load-refetch.lock" 2>/dev/null; then break; fi
+    sleep 0.2
+  done
+  [ "$(grep -c '^ITEMS$' "$s/fake/log.txt")" = 1 ] || bad="$bad 板の控えが古い会話を 2 本同時に開いて、取り直しが 1 回でない($(grep -c '^ITEMS$' "$s/fake/log.txt") 回);"
+  cat "$s/start1.out" "$s/start2.out" | grep -q '背景で取り直しています' || bad="$bad 古さの行に「背景で取り直しています」が出ない;"
   printf '%s' "$bad"
 }
 case_14() {
   local d bad
-  bad="$(check14 "$ROOT")"
+  bad="$(check14 "$ROOT" r7)"
   [ -z "$bad" ] || { fail 14 "コマンドが表を出したあとの hook" "$bad"; return; }
   # 壊した写し: hook がコマンドと同じ印を使う形に戻すと FAIL する
   d="$(mk)"; cp -R "$ROOT/bin" "$ROOT/hooks" "$ROOT/scripts" "$d/"
