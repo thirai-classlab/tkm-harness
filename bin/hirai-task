@@ -1992,15 +1992,18 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
     return 0
 
 
-def _hold_for_judgment(project_number: int, number: int) -> str:
-    """GHP-R5.1: Status を判断待ちに書き、1 件読み直して重ねに入れる。start の止める文に入れる 1 文を返す
-    （書けなければ、その理由。止めることは変えない）。"""
+def _hold_for_judgment(project_number: int, number: int) -> tuple[str, bool]:
+    """GHP-R5.1: Status を判断待ちに書き、1 件読み直して重ねに入れる。(start の止める文に入れる 1 文, 書けたか) を返す
+    （書けなければ、その理由。読み直し・控えが落ちても書けたことは変えない。止めることは変えない）。"""
     try:
         _write_status(project_number, number, JUDGMENT_STATUS)
     except GhError as exc:
-        return f'Status を{JUDGMENT_STATUS}にできなかった（{exc}）。Status は変えていない'
-    _record_overlay(number, JUDGMENT_STATUS)
-    return f'Status を{JUDGMENT_STATUS}にした'
+        return f'Status を{JUDGMENT_STATUS}にできなかった（{exc}）。Status は変えていない', False
+    try:
+        _record_overlay(number, JUDGMENT_STATUS)
+    except (GhError, OSError, ValueError, KeyError):
+        _note_unconfirmed(number)  # 控えに入らなくても、次の load で GitHub の値が入る
+    return f'Status を{JUDGMENT_STATUS}にした', True
 
 
 def _reject_others_task(item: dict, number: int, take: bool) -> None:
@@ -2920,13 +2923,14 @@ JUDGMENT_NEXT_STEP = '判断の issue を blocked by に張る（gh で）。決
 
 def start_reread_plan(
     number: int, mark: dict[str, str] | None, reread: bool, root: str | None = None,
-    hold_for_judgment: Callable[[], str] | None = None,
+    hold_for_judgment: Callable[[], tuple[str, bool]] | None = None,
 ) -> dict[str, str]:
     """start の止める検査（rev の差・読む束）を通し、止めるなら進行中を書く前に die(2)。
     --reread のとき、rev の差と取り込み済みだけは「読み直した」として抜け、目印に書く内容を返す
     （{'rev': …, 'reread': 日付}。止まる理由が無ければ空＝目印は書き換えない）。
     失効・[要判断]・見出しなしは --reread でも止める（人が判断する）。reread= が既にある目印は取り込み済みで止めない。
-    `[要判断]` で止めるとき hold_for_judgment があれば先に呼び（Status を判断待ちに書く。GHP-R5.1）、返した 1 文を出す。"""
+    `[要判断]` で止めるとき hold_for_judgment があれば先に呼び（Status を判断待ちに書く。GHP-R5.1）、返した 1 文を出す
+    （書けたときだけ、次の手〔JUDGMENT_NEXT_STEP〕を添える）。"""
     base = root if root is not None else _root()
     drift = rev_drift(mark, base)
     stops = bundle_stops(mark, base)
@@ -2936,7 +2940,8 @@ def start_reread_plan(
     merged_now = [] if (reread or already) else merged
     hint = f'読み直してから start {number} --reread'
     if hard and hold_for_judgment is not None and any(kind == 'judgment' for kind, _text in stops):
-        die(f'#{number} は着手不可: ' + '・'.join(hard) + f'。{hold_for_judgment()}。{JUDGMENT_NEXT_STEP}', 2)
+        note, held = hold_for_judgment()
+        die(f'#{number} は着手不可: ' + '・'.join(hard) + f'。{note}' + (f'。{JUDGMENT_NEXT_STEP}' if held else ''), 2)
     if hard:
         die(f'#{number} は着手不可: ' + '・'.join(hard) + '。Status は変えていない。'
             'issue にコメントして止まり、人が束か提案を直してから start をやり直す（失効・[要判断]・見出しなしは読み直しの宣言では通さない）', 2)
@@ -3357,7 +3362,7 @@ def table_unresolved_waves(wave_number: int, cache: dict) -> list[int]:
         items = fetch_all_items(discover_project_number())
         by_number, children_of = _board_index(items)
         waves = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
-        cache['index'] = (by_number, children_of, fetch_extras(waves), fetch_bodies(waves))
+        cache['index'] = (by_number, children_of, fetch_extras(waves), {})  # wave の本文は読まない（GHP-R4.4）
     by_number, children_of, extras, bodies = cache['index']
     return unresolved_wave_numbers(wave_number, by_number, children_of, bodies, extras)
 
@@ -3836,6 +3841,18 @@ def judgment_rows(items: list[dict], bodies: dict[int, str], root: str | None = 
         if status != JUDGMENT_STATUS:
             lines.append(f"    判断待ちにする: hirai-task set {i['number']} Status {JUDGMENT_STATUS}")
     return lines
+
+
+def _today_judgment_rows(items: list[dict]) -> list[str] | None:
+    """today の「読む束に要判断がある task」（GHP-R5.3）。開いた task の本文を引けなければ標準エラーに 1 行出して None
+    （読むだけの節なので、today のほかの節は止めない）。"""
+    numbers = [i['number'] for i in task_items(items) if i.get('state') == 'OPEN']
+    try:
+        bodies = fetch_bodies(numbers)
+    except GhError as exc:
+        print(f'読む束の要判断を確かめられなかった（開いた task の本文を引けない）: {exc}', file=sys.stderr)
+        return None
+    return judgment_rows(items, bodies, _root())
 
 
 def _print_judgment_rows(lines: list[str], *, always: bool) -> None:
@@ -5044,8 +5061,8 @@ def wave_hold_rows(items: list[dict], bodies: dict[int, str]) -> list[str]:
             unfinished = unfinished_descendant_numbers(number, items_by_number, children_of)
             if unfinished:
                 verb = '閉じた' if i.get('state') == 'CLOSED' else '完了にした'
-                names = '・'.join(f'#{n}' for n in unfinished[:3]) + (' ほか' if len(unfinished) > 3 else '')
-                lines.append(f'  #{number} は{verb}が子孫 {names} が未完了（{title}）')
+                names = '・'.join(f'#{n}' for n in unfinished[:3]) + (' ほか' if len(unfinished) > 3 else ' ')
+                lines.append(f'  #{number} は{verb}が子孫 {names}が未完了（{title}）')
     return lines
 
 
@@ -5230,10 +5247,8 @@ def cmd_close_parents(as_json: bool = False, *, items: list[dict] | None = None)
     project_number = discover_project_number()
     if items is None:
         items = fetch_all_items(project_number)
-    wave_numbers = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
-    bodies = fetch_bodies(wave_numbers)
     children = fetch_sub_issue_lists(_open_parent_candidate_numbers(items))
-    plan = close_parents_plan(items, bodies, children)
+    plan = close_parents_plan(items, {}, children)  # wave の本文は読まない（GHP-R4.4・R4.5）
     candidates = plan.get('close_parents') or []
     if as_json:
         print(json.dumps(plan, ensure_ascii=False))
@@ -5267,8 +5282,7 @@ def cmd_align(as_json: bool = False, *, items: list[dict] | None = None, write: 
     ]
     wave_numbers = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
     extras = fetch_extras(feature_children + wave_numbers + list(ready_features))
-    bodies = fetch_bodies(wave_numbers)
-    plan = align_plan(items, extras, bodies)
+    plan = align_plan(items, extras, {})  # wave の本文は読まない（GHP-R4.4）
     if as_json:
         print(json.dumps(plan, ensure_ascii=False))
     else:
@@ -5287,8 +5301,7 @@ def cmd_unblocked(*, items: list[dict] | None = None) -> int:
     parent_numbers = [i.get('parent_number') for i in items if i.get('parent_number') is not None]
     wave_numbers = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
     extras = fetch_extras(dep_numbers + parent_numbers + wave_numbers)
-    bodies = fetch_bodies(wave_numbers)
-    rows = unblocked_rows(items, extras, bodies)
+    rows = unblocked_rows(items, extras, {})  # wave の本文は読まない（GHP-R4.4）
     if not rows:
         print('依存が解けた task は 0 件')
         return 0
@@ -5437,8 +5450,8 @@ def cmd_today() -> int:
         ready_numbers + review_numbers + dep_numbers + parent_numbers + wave_numbers
     )
     card_numbers = [i['number'] for i, _kind in _card_targets(items)]
-    open_task_numbers = [i['number'] for i in task_items(items) if i.get('state') == 'OPEN']  # 読む束の要判断（GHP-R5.3）
-    bodies = fetch_bodies(wave_numbers + card_numbers + open_task_numbers)
+    bodies = fetch_bodies(card_numbers)  # wave の本文は読まない（GHP-R4.4）
+    judgments = _today_judgment_rows(items)
 
     orphans = orphan_rows(items)
     try:
@@ -5475,7 +5488,8 @@ def cmd_today() -> int:
         print(f'wave-holds {len(holds)} 件')
         for line in holds:
             print(line)
-    _print_judgment_rows(judgment_rows(items, bodies, _root()), always=False)
+    if judgments is not None:
+        _print_judgment_rows(judgments, always=False)
     if merged:
         print(f'merged-designs {len(merged)} 件')
         for m in merged:
@@ -5549,8 +5563,6 @@ def cmd_after_merge(pr_number: int) -> int:
     project_number = discover_project_number()
     items = fetch_all_items(project_number)
     items_by_number, _children_of = _board_index(items)
-    wave_numbers = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
-    bodies = fetch_bodies(wave_numbers)
     write_allowed = align_write_allowed(items)
     all_candidates: list[dict] = []
     frontier = set(closing_numbers)
@@ -5564,7 +5576,7 @@ def cmd_after_merge(pr_number: int) -> int:
         visited_parents |= parents
         parent_items = [i for i in items if i.get('number') in parents]
         children = fetch_sub_issue_lists(_open_parent_candidate_numbers(parent_items))
-        plan = close_parents_plan(parent_items, bodies, children)
+        plan = close_parents_plan(parent_items, {}, children)  # wave の本文は読まない・wave は閉じない（GHP-R4.4・R4.5）
         candidates = plan.get('close_parents') or []
         if not candidates:
             break
