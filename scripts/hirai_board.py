@@ -9,7 +9,7 @@ hirai_board.py — `hirai-task board` が描く、GitHub Project の全体像（
   repo・project・fetched_at・how（fetched / cached / from）・age_minutes・rows_total・skipped
   issues: [{number, title, state, url, parent_number, status, kind}]（Project の並び順）
   blockers: {番号: [open の blocked by の番号]} ／ open_prs: {番号: [open の PR の番号]}
-  wave_blockers: {wave: [その wave を止める wave]} ／ wave_exit: {wave: {met, line, human}}
+  wave_blockers: {wave: [その wave を止める wave]} ／ wave_exit: {wave: {met（子孫の task が済んだ）, done（wave が閉じたか完了）}}
   not_ready: {番号: ready に出ない理由}（着手可の open な task だけ）／ ready: [番号]
 
 木は種別と親だけで決める: wave → feature（親が wave）→ task（親が feature。種別が空の行も
@@ -157,18 +157,19 @@ def locate(model: dict, number: int) -> tuple:
 
 
 def has_exited(model: dict, wave: int) -> bool:
+    """wave が閉じたか完了で、子孫の task が済んだ（today の wave-holds と同じ判定。GHP-R4.7）。"""
     state = model['data']['wave_exit'].get(wave) or {}
-    return bool(state.get('met') and state.get('line'))
+    return bool(state.get('met') and state.get('done'))
 
 
 def exit_text(model: dict, wave: int) -> str:
     state = model['data']['wave_exit'].get(wave) or {}
-    if state.get('met') and state.get('line'):
+    if state.get('met') and state.get('done'):
         text = '出た'
-    elif state.get('human'):
-        text = '出る条件は人の判断'
     elif state.get('met'):
-        text = '子は済み・出る条件の行なし'
+        text = '子は済み・ボードで完了に'
+    elif state.get('done'):
+        text = '閉じたが子孫が未完了'
     else:
         text = '未'
     return text + ('・循環' if wave in model['cyclic'] else '')
@@ -685,8 +686,8 @@ def render_graph(model: dict) -> str:
             'orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#52514e"/></marker></defs>')
     legend = '<div class="legend">Status の色: ' + ''.join(f'<span class="kv">{swatch(s)}</span>' for s in STATUS_ORDER) + '</div>'
     note = ('<p class="note">箱 = wave、矢印 = 止めている wave から止められている wave へ。箱の下の帯 = 子 task の Status の内訳。'
-            '赤い破線 = 依存が循環している wave（またはその下流）。「出た」は子の task が完了・保留だけで、'
-            '本文に「出る条件のコマンド: exit 0」の行がある wave。</p>')
+            '赤い破線 = 依存が循環している wave（またはその下流）。「出た」は wave が閉じたか Status が完了で、'
+            '子孫の task が完了・保留だけのもの（wave を完了にするのは人。ボードで）。</p>')
     return (f'<section><h2>wave の依存図</h2>{legend}<div class="scroll"><svg class="graph" width="{width}" '
             f'height="{height}" viewBox="0 0 {width} {height}" role="img" aria-label="wave の依存の図">{defs}'
             f'{"".join(edges)}{"".join(nodes)}</svg></div>{note}</section>')

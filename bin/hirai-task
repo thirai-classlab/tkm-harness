@@ -134,6 +134,8 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
     目印の rev の差に加え、読む束の検出（DS-R8.2・#829）でも Status を書く前に exit 2 で「着手不可: …」と断る:
     reads= がある issue は束の各 path の file に `[要判断: …]` の印がある／先頭の status が失効・取り込み済み。
     reads= が無い issue は目印の src= の提案（docs/draft/<slug>.md）の status が失効・取り込み済みのときだけ。
+    着手可の task の `[要判断]` だけは、止める前に Status を判断待ちに書いて 1 件読み直し、「判断の issue を
+    blocked by に張る（gh で）。決まったら人がボードで着手可に戻す」を出す（GHP-R5.1。ready に出たまま断り続けない）。
     `start <n> --reread`（#829）は AI が読む束を読み直した宣言。止まる理由が rev の差なら目印の `rev=` を今の版へ、
     取り込み済みの提案なら `reread=<yyyy-mm-dd>` を足して（本文の先頭の目印の行だけを書き換え、PATCH 1 回）から、
     通常の start と同じ検査を通して着手する。失効・[要判断]・見出しなしは --reread でも止める。止まる理由が無ければ
@@ -152,12 +154,12 @@ memos / today / after-merge）:
     （無ければ既定で 24 時間前から）。
 
   close-parents: 直下の子が 1 件以上あり（REST の issues/{親}/sub_issues が 1 件以上）、
-    全部閉じた（閉じた理由は問わない・not planned も閉じた数に入れる）種別 feature・wave の issue を閉じる。本文に「- 常設: はい」とある
-    wave は飛ばす（終わりの無い親）。Status は書かない（進み具合は帯で見る）。
+    全部閉じた（閉じた理由は問わない・not planned も閉じた数に入れる）種別 feature の issue を閉じる。wave は閉じない
+    （wave を完了にする・閉じるのは人。ボードで。GHP-R4.5）。Status は書かない（進み具合は帯で見る）。
 
   unblocked: 一覧を出すだけで書かない。対象は依存待ちの task のうち、task 自身と
     親の feature に未完了の blocked by が無いもの。先祖の wave を止める wave が「出た」
-    （子孫の条件と「出る条件のコマンド」の行）を満たさなくても、親が種別 feature で着手可なら
+    （wave が閉じたか Status=完了 で、子孫の task が完了・保留だけ。GHP-R4.1）を満たさなくても、親が種別 feature で着手可なら
     出し、note に「先の wave #N が出ていないが feature #M が着手可なので通した」を付ける
     （ADR-0760）。親の feature が着手可でないときは、今までどおり wave が出るまで出さない。
     戻すのは呼び出し側（AI）が `set <n> Status <値>` で行う。
@@ -200,9 +202,12 @@ memos / today / after-merge）:
         との突き合わせ）・種別が空の行（直すコマンドを 1 行添える）・種別が task・feature で
         親が無い行（wave・設計メモは親なしを数えない）
       ・stuck: ready_warnings と同じ 3 種 + 「着手可なのに親の feature が承認待ち」
-      ・wave-holds: OPEN の wave だけを見る。子孫が 1 件以上あり、子の条件は満たしたが、
-        本文に「出る条件のコマンド」の行が無い wave（子孫 0 件の新しい wave は
-        「満たした」に数えない。「- 出る条件のコマンド: なし（人の判断）」の行を持つ wave は出さない）
+      ・wave-holds: 出ていない wave のうち人がボードで動かすもの。子孫が済んだのに開いていて完了でない wave は
+        「#N の子は終わった。出る条件を確かめて、ボードで wave を完了にする」、閉じたのに子孫に未完了の task が
+        ある wave は「#N は閉じたが子孫 #m が未完了」（GHP-R4.2・R4.3。子孫 0 件の新しい wave は「済んだ」に数えない。
+        Status=保留 の wave は出さない。R4.6。本文の「出る条件のコマンド」の行は読まない。R4.4）
+      ・読む束に要判断がある task: 開いた task の読む束にその task の要件の `[要判断]` があれば番号・path・行と、
+        判断待ちでなければ「判断待ちにする: hirai-task set <n> Status 判断待ち」（書かない。coverage も同じ。GHP-R5.3）
       ・merged-designs: merge された（base は問わない。design-and-feature の設計の PR は base が機能の branch）、本文に DESIGN_PR_MARKER の印か「種別: 設計・決定の文書」の行がある PR のうち、
         gh-merged-designs-since.json の since 以降のもの（簡易版。「起票済みか」までは
         判定しない。診断のための一覧であり、判断は人が行う）
@@ -241,7 +246,7 @@ memos / today / after-merge）:
     align   : {"align": [{"feature": <int>, "moves": [{"number": <int>,
                "to": "着手可"|"依存待ち", "from": "承認待ち"|"着手可"}, ...],
                "skipped": [<int>, ...]}, ...]}
-    close-parents: {"close_parents": [{"number": <int>, "kind": "feature"|"wave",
+    close-parents: {"close_parents": [{"number": <int>, "kind": "feature",
                "children_total": <int>}, ...]}
     どちらも「今の対象」を表す（dry-run の計算を JSON にしたもの）。`--json` は
     書き込まないので、実際に書いたかどうかとは無関係（上の「書き込みの許可」）。
@@ -287,7 +292,7 @@ import tempfile
 import time
 import urllib.parse
 from contextlib import contextmanager
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 
 def _repo_from_git_remote() -> str:
@@ -346,13 +351,8 @@ WAVE_KIND = 'wave'
 FEATURE_KIND = 'feature'
 TASK_KIND = 'task'
 AI_MARKER = '<!-- ai -->'  # 印つきのコメントは comments が拾わない。
-PERMANENT_MARK = '- 常設: はい'  # wave の本文。close-parents はこの wave を閉じない。
 NO_TODAY_MARK = '- today は書かない: はい'  # `[操作]` の open issue の本文。
-# 「出る条件のコマンド: exit 0（<日付>・<commit>）」の行。
-_EXIT_LINE_RE = re.compile(r'^- 出る条件のコマンド: exit 0', re.MULTILINE)
-# 「出る条件のコマンド: なし（人の判断）」の行。出る条件が人の判断で回す命令が無い wave に書く。
-# この行を持つ wave は wave-holds に出さず、「出た」とも数えない（後続は止めたまま）。
-_HUMAN_JUDGMENT_LINE_RE = re.compile(r'^- 出る条件のコマンド: なし（人の判断）', re.MULTILINE)
+# wave が出たかは wave と子孫の Status・state で決め、本文の「出る条件のコマンド」「常設」の行は読まない（GHP-R4.4・R4.6）。
 DESIGN_PR_MARKER = 'pr-template-design-v1'  # 設計 PR の本文の印（PR の雛形に置く）。
 DESIGN_PR_KIND_RE = re.compile(r'^\s*種別\s*[:：]\s*「?設計・決定の文書」?\s*$', re.M)  # 土台の PR の雛形（v2）の種別の行
 
@@ -1137,8 +1137,7 @@ def fetch_extras(numbers: list[int]) -> dict[int, dict]:
 
 
 def fetch_bodies(numbers: list[int]) -> dict[int, str]:
-    """close-parents（「- 常設: はい」）・unblocked と align の「先の wave が出たか」・wave-holds
-    （「出る条件のコマンド」の行）が使う本文を、まとめて 1 回の GraphQL で引く
+    """today（承認カード・読む束の要判断）・coverage・no_today_marker_open などが使う本文を、まとめて 1 回の GraphQL で引く
     （fetch_extras と同じ alias の考え方）。"""
     unique = sorted({int(n) for n in numbers if n is not None})
     result: dict[int, str] = {}
@@ -1932,8 +1931,10 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
         # 通した blocker は、承認待ちからの経路の判定（task_not_startable_reason）にも見せない。
         item = {**item, 'blocked_by_open': []}
     # 読み直しの宣言（--reread）で抜けられるのは rev の差と取り込み済みだけ。失効・[要判断]・見出しなしは人が判断する。
-    reread_updates = start_reread_plan(number, parse_task_mark(item.get('body') or ''), reread)
+    # 着手可の task の [要判断] は、止める前に Status を判断待ちに写す（GHP-R5.1。ready・board とそろえる）。
     status = item['fields'].get('Status', '')
+    hold = (lambda: _hold_for_judgment(project_number, number)) if status == READY_STATUS else None
+    reread_updates = start_reread_plan(number, parse_task_mark(item.get('body') or ''), reread, hold_for_judgment=hold)
     if approved is not None:
         if not has_mark(item['title'], OPERATION_MARK):
             die(
@@ -1989,6 +1990,17 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
     print(f'#{number} Status={IN_PROGRESS_STATUS}')
     print_reading_bundle(item.get('body') or '')
     return 0
+
+
+def _hold_for_judgment(project_number: int, number: int) -> str:
+    """GHP-R5.1: Status を判断待ちに書き、1 件読み直して重ねに入れる。start の止める文に入れる 1 文を返す
+    （書けなければ、その理由。止めることは変えない）。"""
+    try:
+        _write_status(project_number, number, JUDGMENT_STATUS)
+    except GhError as exc:
+        return f'Status を{JUDGMENT_STATUS}にできなかった（{exc}）。Status は変えていない'
+    _record_overlay(number, JUDGMENT_STATUS)
+    return f'Status を{JUDGMENT_STATUS}にした'
 
 
 def _reject_others_task(item: dict, number: int, take: bool) -> None:
@@ -2903,11 +2915,18 @@ def rewrite_task_mark(body: str, *, rev: str | None = None, reread: str | None =
     return body[:begin] + inner + body[finish:]
 
 
-def start_reread_plan(number: int, mark: dict[str, str] | None, reread: bool, root: str | None = None) -> dict[str, str]:
-    """start の止める検査（rev の差・読む束）を通し、止めるなら Status を書く前に die(2)。
+JUDGMENT_NEXT_STEP = '判断の issue を blocked by に張る（gh で）。決まったら人がボードで着手可に戻す'
+
+
+def start_reread_plan(
+    number: int, mark: dict[str, str] | None, reread: bool, root: str | None = None,
+    hold_for_judgment: Callable[[], str] | None = None,
+) -> dict[str, str]:
+    """start の止める検査（rev の差・読む束）を通し、止めるなら進行中を書く前に die(2)。
     --reread のとき、rev の差と取り込み済みだけは「読み直した」として抜け、目印に書く内容を返す
     （{'rev': …, 'reread': 日付}。止まる理由が無ければ空＝目印は書き換えない）。
-    失効・[要判断]・見出しなしは --reread でも止める（人が判断する）。reread= が既にある目印は取り込み済みで止めない。"""
+    失効・[要判断]・見出しなしは --reread でも止める（人が判断する）。reread= が既にある目印は取り込み済みで止めない。
+    `[要判断]` で止めるとき hold_for_judgment があれば先に呼び（Status を判断待ちに書く。GHP-R5.1）、返した 1 文を出す。"""
     base = root if root is not None else _root()
     drift = rev_drift(mark, base)
     stops = bundle_stops(mark, base)
@@ -2916,6 +2935,8 @@ def start_reread_plan(number: int, mark: dict[str, str] | None, reread: bool, ro
     hard = [text for kind, text in stops if kind != 'merged']
     merged_now = [] if (reread or already) else merged
     hint = f'読み直してから start {number} --reread'
+    if hard and hold_for_judgment is not None and any(kind == 'judgment' for kind, _text in stops):
+        die(f'#{number} は着手不可: ' + '・'.join(hard) + f'。{hold_for_judgment()}。{JUDGMENT_NEXT_STEP}', 2)
     if hard:
         die(f'#{number} は着手不可: ' + '・'.join(hard) + '。Status は変えていない。'
             'issue にコメントして止まり、人が束か提案を直してから start をやり直す（失効・[要判断]・見出しなしは読み直しの宣言では通さない）', 2)
@@ -3801,6 +3822,30 @@ def coverage_findings(
     return result
 
 
+def judgment_rows(items: list[dict], bodies: dict[int, str], root: str | None = None) -> list[str]:
+    """GHP-R5.3: 開いた task の読む束に、その task の要件の `[要判断]` がある（start が止める）ものを、番号・path・行で出す。
+    Status が判断待ちでなければ「判断待ちにする: hirai-task set <n> Status 判断待ち」を 1 行添える（書かない。today・coverage）。"""
+    lines: list[str] = []
+    for i in task_items(items):
+        mark = parse_task_mark(bodies.get(i['number']) or '') if i.get('state') == 'OPEN' else None
+        texts = [text for kind, text in bundle_stops(mark, root) if kind == 'judgment'] if mark else []
+        if not texts:
+            continue
+        status = i.get('status') or ''
+        lines.append(f"  #{i['number']} {(i.get('title') or '')[:40]}（{status or 'Status なし'}）: {'・'.join(texts)}")
+        if status != JUDGMENT_STATUS:
+            lines.append(f"    判断待ちにする: hirai-task set {i['number']} Status {JUDGMENT_STATUS}")
+    return lines
+
+
+def _print_judgment_rows(lines: list[str], *, always: bool) -> None:
+    count = sum(1 for line in lines if not line.startswith('    '))
+    if count or always:
+        print(f'読む束に要判断がある task {count} 件（start が止まる。{JUDGMENT_NEXT_STEP}）')
+        for line in lines:
+            print(line)
+
+
 def cmd_coverage() -> int:
     draft_dir = os.path.join(_root(), DRAFT_DIR_RELATIVE)
     drafts: dict[str, list[str]] = {}
@@ -3813,9 +3858,10 @@ def cmd_coverage() -> int:
     numbers = [i['number'] for i in issues]
     states = {i['number']: i.get('state') for i in issues}
     statuses = {i['number']: i.get('status') for i in issues}
+    bodies = fetch_bodies(numbers)
     marks = [
         {'number': n, 'state': states.get(n), 'status': statuses.get(n, ''), 'mark': mark}
-        for n, body in sorted(fetch_bodies(numbers).items())
+        for n, body in sorted(bodies.items())
         if (mark := parse_task_mark(body)) is not None
     ]
     found = coverage_findings(drafts, marks, _root())
@@ -3843,6 +3889,7 @@ def cmd_coverage() -> int:
         print(f'  #{m["number"]} {m["mark"].get("id", "")}（{m.get("status") or "Status なし"}）: {rev_drift_text(m["drift"])}')
     for m in found['unknown']:
         print(f'  （#{m["number"]} の src={m["mark"]["src"]} は {DRAFT_DIR_RELATIVE}/ に file が無い）')
+    _print_judgment_rows(judgment_rows(issues, bodies, _root()), always=True)
     return 0
 
 
@@ -4420,13 +4467,19 @@ def _descendants(
     return result
 
 
+def wave_is_done(wave: dict) -> bool:
+    """wave が閉じたか Status=完了 か（完了にする・閉じるのは人。ボードで。GHP-R4.5）。"""
+    return wave.get('state') == 'CLOSED' or wave.get('status') == DONE_STATUS
+
+
 def wave_has_exited(
     wave_number: int, items_by_number: dict[int, dict], children_of: dict[int, list[int]],
     bodies: dict[int, str],
 ) -> tuple[bool, bool]:
-    """(子の条件を満たすか, 出る条件のコマンドの行があるか) を返す。両方 True の
-    ときだけ、この wave は「出た」（後続の wave・feature・task が進んでよい）。子の条件
-    だけ満たしたものは today の wave-holds に出す（1 つ目だけ True・2 つ目 False）。
+    """(子の条件を満たすか, wave が閉じたか Status=完了 か) を返す。両方 True の
+    ときだけ、この wave は「出た」（後続の wave・feature・task が進んでよい。GHP-R4.1）。片方だけの
+    wave は today の wave-holds に出す（子が済んで開いている・閉じたが子孫が未完了。R4.2・R4.3）。
+    bodies は読まない（本文の「出る条件のコマンド」の行のあり・なしで答えを変えない。R4.4）。
     task（種別 空を含む）の子孫が 0 件（子がまだ 1 件も居ない新しい wave・feature だけで
     task がまだ居ない wave を含む）は、子の条件を満たしたとは数えない。"""
     # 数えるのは種別が task（空を含む）の子孫だけ。feature・wave・設計メモの行は数えない
@@ -4445,8 +4498,17 @@ def wave_has_exited(
         d for d in descendants if (d.get('status') or '') not in (DONE_STATUS, HOLD_STATUS)
     ]
     children_condition_met = len(descendants) + len(finished_features) > 0 and len(non_done) == 0
-    has_command_line = bool(_EXIT_LINE_RE.search(bodies.get(wave_number, '') or ''))
-    return children_condition_met, has_command_line
+    return children_condition_met, wave_is_done(items_by_number.get(wave_number) or {})
+
+
+def unfinished_descendant_numbers(
+    wave_number: int, items_by_number: dict[int, dict], children_of: dict[int, list[int]],
+) -> list[int]:
+    """wave の子孫のうち、完了・保留でない task（種別 空を含む）の番号（小さい順。wave-holds の R4.3）。"""
+    return sorted(
+        d['number'] for d in _descendants(wave_number, children_of, items_by_number)
+        if (d.get('kind') or '') not in EXCLUDE_KINDS and (d.get('status') or '') not in (DONE_STATUS, HOLD_STATUS)
+    )
 
 
 def _blocking_wave_numbers(
@@ -4466,12 +4528,12 @@ def unresolved_wave_numbers(
     bodies: dict[int, str], extras: dict[int, dict],
 ) -> list[int]:
     """wave_number を止めている wave のうち「出た」を満たさないものの番号（閉じた wave でも、
-    行が無ければ「出た」を満たさない）。着手可の feature の子は先の wave の門を見ない
+    子孫の task が済んでいなければ「出た」を満たさない。GHP-R4.1）。着手可の feature の子は先の wave の門を見ない
     （ADR-0760）ので、通した wave の番号を出す側（align・unblocked・起票の承認カード）が使う。"""
     unresolved = []
     for blocker in _blocking_wave_numbers(wave_number, items_by_number, extras):
-        met, has_line = wave_has_exited(blocker, items_by_number, children_of, bodies)
-        if not (met and has_line):
+        met, done = wave_has_exited(blocker, items_by_number, children_of, bodies)
+        if not (met and done):
             unresolved.append(blocker)
     return unresolved
 
@@ -4556,21 +4618,15 @@ def fetch_sub_issue_lists(numbers: list[int]) -> dict[int, list[dict]]:
 def close_parents_plan(
     items: list[dict], bodies: dict[int, str], children: dict[int, list[dict]],
 ) -> dict:
-    """閉じる候補の feature・wave を計算する（書き込みはしない・純粋関数）。子は
+    """閉じる候補の feature を計算する（書き込みはしない・純粋関数）。子は
     children（呼び出し側が fetch_sub_issue_lists で先に引く）の state で見る
-    （直下の子が 1 件以上・全部閉じた・閉じた理由は問わない）。wave は、さらに「出る
-    条件のコマンド」の行が本文に無ければ閉じない。"""
+    （直下の子が 1 件以上・全部閉じた・閉じた理由は問わない）。wave は閉じない（完了にする・
+    閉じるのは人。ボードで。GHP-R4.5）。bodies は読まない（本文の行で答えを変えない。R4.4）。"""
     candidates = []
     for i in items:
         kind = i.get('kind')
-        if kind not in (WAVE_KIND, FEATURE_KIND) or i.get('state') != 'OPEN':
+        if kind != FEATURE_KIND or i.get('state') != 'OPEN':
             continue
-        body = bodies.get(i['number']) or ''
-        if kind == WAVE_KIND:
-            if PERMANENT_MARK in body:
-                continue
-            if not _EXIT_LINE_RE.search(body):
-                continue
         kids = children.get(i['number']) or []
         if kids and all(str(k.get('state', '')).lower() == 'closed' for k in kids):
             candidates.append({'number': i['number'], 'kind': kind, 'children_total': len(kids)})
@@ -4967,23 +5023,29 @@ def stuck_rows(items: list[dict], extras: dict[int, dict]) -> list[str]:
     return lines
 
 
+WAVE_HOLD_OPEN_TEXT = 'の子は終わった。出る条件を確かめて、ボードで wave を完了にする'
+
+
 def wave_hold_rows(items: list[dict], bodies: dict[int, str]) -> list[str]:
-    """wave-holds: OPEN の wave だけを見る（閉じた wave・子が 0 件の新しい
-    wave は対象にしない）。子の条件は満たしたが、出る条件のコマンドの
-    行が無い wave（「なし（人の判断）」の行を持つ wave は出さない）。"""
+    """wave-holds: 出ていない wave のうち、人がボードで動かすもの（GHP-R4.2・R4.3）。
+    子孫が済んだのに開いていて完了でない wave は「ボードで wave を完了にする」、閉じた（完了の）のに
+    子孫に未完了の task がある wave は「閉じたが子孫 #m が未完了」。子が 0 件の新しい wave と
+    Status=保留 の wave（常設の wave。R4.6）は出さない。bodies は読まない（R4.4）。"""
     items_by_number, children_of = _board_index(items)
     lines = []
     for i in items:
-        if i.get('kind') != WAVE_KIND or i.get('state') != 'OPEN':
+        if i.get('kind') != WAVE_KIND or i.get('status') == HOLD_STATUS:
             continue
-        met, has_line = wave_has_exited(i['number'], items_by_number, children_of, bodies)
-        if _HUMAN_JUDGMENT_LINE_RE.search(bodies.get(i['number'], '') or ''):
-            continue
-        if met and not has_line:
-            lines.append(
-                f"  出る条件のコマンドの行が無い: #{i['number']} {(i.get('title') or '')[:50]}"
-                '（子の条件は満たしている。コマンドを回して本文に行を書くこと）'
-            )
+        number, title = i['number'], (i.get('title') or '')[:50]
+        met, done = wave_has_exited(number, items_by_number, children_of, bodies)
+        if met and not done:
+            lines.append(f'  #{number} {WAVE_HOLD_OPEN_TEXT}（{title}）')
+        elif done and not met:
+            unfinished = unfinished_descendant_numbers(number, items_by_number, children_of)
+            if unfinished:
+                verb = '閉じた' if i.get('state') == 'CLOSED' else '完了にした'
+                names = '・'.join(f'#{n}' for n in unfinished[:3]) + (' ほか' if len(unfinished) > 3 else '')
+                lines.append(f'  #{number} は{verb}が子孫 {names} が未完了（{title}）')
     return lines
 
 
@@ -5375,7 +5437,8 @@ def cmd_today() -> int:
         ready_numbers + review_numbers + dep_numbers + parent_numbers + wave_numbers
     )
     card_numbers = [i['number'] for i, _kind in _card_targets(items)]
-    bodies = fetch_bodies(wave_numbers + card_numbers)
+    open_task_numbers = [i['number'] for i in task_items(items) if i.get('state') == 'OPEN']  # 読む束の要判断（GHP-R5.3）
+    bodies = fetch_bodies(wave_numbers + card_numbers + open_task_numbers)
 
     orphans = orphan_rows(items)
     try:
@@ -5412,6 +5475,7 @@ def cmd_today() -> int:
         print(f'wave-holds {len(holds)} 件')
         for line in holds:
             print(line)
+    _print_judgment_rows(judgment_rows(items, bodies, _root()), always=False)
     if merged:
         print(f'merged-designs {len(merged)} 件')
         for m in merged:
@@ -5776,8 +5840,8 @@ def board_view(snap: dict, how: str, live: bool = False) -> dict:
     waves = [i['number'] for i in issues if i.get('kind') == WAVE_KIND]
     wave_exit = {}
     for n in waves:
-        met, line = wave_has_exited(n, items_by_number, children_of, bodies)
-        wave_exit[n] = {'met': met, 'line': line, 'human': bool(_HUMAN_JUDGMENT_LINE_RE.search(bodies.get(n, '') or ''))}
+        met, done = wave_has_exited(n, items_by_number, children_of, bodies)
+        wave_exit[n] = {'met': met, 'done': done}
     cards_mod, cards = _load_card_module(), {}
     for i in issues:
         kind = expected_card_kind(i.get('kind') or '', i.get('status') or '', i.get('title') or '', i.get('state') or 'OPEN')
