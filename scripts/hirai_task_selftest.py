@@ -8652,6 +8652,32 @@ def main() -> int:
         t('GHP-R5.1 start: 要判断で判断待ちを書くのは着手可の task だけ（承認待ち・進行中では Status を書かずに止める）',
           _start_judgment_writes_only_from_ready)
 
+        def _start_judgment_hold_failures_keep_exit_2() -> None:
+            # 判断待ちを書けなかったら「着手可に戻す」を案内しない。書いたあとの読み直しが落ちても exit 2 と案内は変えない
+            readme = 'docs/4-domains/chat/README.md'
+            files = {readme: README_WITH_OPEN}
+            body = _mark('TBL-01', 'tbl@PR9', f'{readme}#7.-要件と受入').replace('rev=1 ', '')
+            saved = gh_task._write_status, gh_task._record_overlay
+            try:
+                def refuse(*_a, **_k):
+                    raise gh_task.GhError('偽の書き込みの失敗', 1)
+                gh_task._write_status = refuse
+                rc, message, _out, _record = _start_in_tree(files, body)
+                assert rc == 2 and f'Status を{gh_task.JUDGMENT_STATUS}にできなかった' in message, (rc, message)
+                assert '着手可に戻す' not in message, f'書けなかったのに「着手可に戻す」を案内した: {message}'
+                gh_task._write_status = saved[0]
+
+                def broken_overlay(*_a, **_k):
+                    raise OSError('偽の控えの失敗')
+                gh_task._record_overlay = broken_overlay
+                rc, message, _out, record = _start_in_tree(files, body)
+                assert rc == 2 and record == JUDGE_WRITE and gh_task.JUDGMENT_NEXT_STEP in message, (rc, message, record)
+            finally:
+                gh_task._write_status, gh_task._record_overlay = saved
+
+        t('GHP-R5.1 start: 判断待ちを書けなければ「着手可に戻す」を案内せず、書いたあとの読み直し（控え）が落ちても exit 2 と案内を変えない',
+          _start_judgment_hold_failures_keep_exit_2)
+
         def _start_bundle_scope_is_the_section() -> None:
             readme = 'docs/4-domains/chat/README.md'
             other = '\n## 4. 決定と未決\n| 未決 | TBL-R1.2 の確かめ `[要判断: #700]` |\n'
@@ -8803,6 +8829,57 @@ def main() -> int:
 
         t('GHP-R5.3 today: 開いた task の読む束の要判断を番号・path・行で出し、判断待ちでなければ set の 1 行を添える（書かない）',
           _today_lists_judgment_stops)
+
+        def _today_survives_task_body_failure() -> None:
+            # 開いた task の本文を引けなくても today は止まらず、要判断の節だけを飛ばして標準エラーに 1 行出す
+            files, rows, bodies = _judgment_fixture()
+            items = [{'number': r['number'], 'type': 'Issue', 'kind': 'task', 'status': r['status'],
+                      'state': r.get('state', 'OPEN'), 'title': f"t{r['number']}", 'parent_number': None} for r in rows]
+            gh_task.run_gh = make_command_gh(items, bodies=bodies)
+            real_fetch = gh_task.fetch_bodies
+
+            def failing_fetch(numbers):
+                if 750 in numbers:
+                    raise gh_task.GhError('偽の本文の読みの失敗', 1)
+                return real_fetch(numbers)
+            orig_flag = gh_task.MIGRATION_ALIGN_WRITE_ENABLED
+            gh_task.MIGRATION_ALIGN_WRITE_ENABLED = False
+            gh_task.fetch_bodies = failing_fetch
+            out, err = io.StringIO(), io.StringIO()
+            try:
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = _with_root(_ds_tree(files), lambda: gh_task.main(['today']))
+            finally:
+                gh_task.fetch_bodies = real_fetch
+                gh_task.MIGRATION_ALIGN_WRITE_ENABLED = orig_flag
+            assert rc == 0 and 'カードの抜け' in out.getvalue(), (rc, out.getvalue(), err.getvalue())
+            assert '読む束に要判断がある task' not in out.getvalue() and '要判断を確かめられなかった' in err.getvalue(), err.getvalue()
+
+        t('GHP-R5.3 today: 開いた task の本文を引けなくても止まらず、要判断の節だけ飛ばして標準エラーに出す', _today_survives_task_body_failure)
+
+        def _wave_commands_do_not_read_wave_bodies() -> None:
+            # GHP-R4.4: wave が出たかに本文は要らない。close-parents・align・unblocked・after-merge は wave の本文を引かない
+            items = [{'number': 380, 'type': 'Issue', 'kind': gh_task.WAVE_KIND, 'status': '', 'state': 'OPEN',
+                      'title': 'W', 'parent_number': None},
+                     {'number': 381, 'type': 'Issue', 'kind': gh_task.FEATURE_KIND, 'status': gh_task.READY_STATUS,
+                      'state': 'OPEN', 'title': 'F', 'parent_number': 380},
+                     {'number': 382, 'type': 'Issue', 'kind': 'task', 'status': gh_task.DONE_STATUS,
+                      'state': 'CLOSED', 'title': 't', 'parent_number': 381}]
+            orig_flag = gh_task.MIGRATION_ALIGN_WRITE_ENABLED
+            gh_task.MIGRATION_ALIGN_WRITE_ENABLED = False  # 書き込みの許可の判定（開いた issue 全部の本文）は別の読みなので切る
+            try:
+                for argv in (['close-parents', '--json'], ['align', '--json'], ['unblocked'], ['after-merge', '80']):
+                    log: list[str] = []
+                    gh_task.run_gh = make_command_gh(items, graphql_log=log, closing_refs={80: [382]},
+                                                     summaries={381: {'total': 1, 'completed': 1}})
+                    with redirect_stdout(io.StringIO()):
+                        rc = gh_task.main(argv)
+                    reads = [q for q in log if '{ number body }' in q]  # 本文をまとめて引く読み（fetch_bodies）
+                    assert rc == 0 and reads == [], f'{argv}: wave の本文を引いた: {reads}'
+            finally:
+                gh_task.MIGRATION_ALIGN_WRITE_ENABLED = orig_flag
+
+        t('GHP-R4.4 close-parents・align・unblocked・after-merge は wave の本文を引かない', _wave_commands_do_not_read_wave_bodies)
 
         def _stop_ids_expand_ranges_and_no_reqs() -> None:
             readme = 'docs/4-domains/chat/README.md'
@@ -10699,9 +10776,9 @@ def main() -> int:
                     assert gh_task.cmd_align(as_json=True) == 0
             finally:
                 gh_task.fetch_bodies = real_fetch_bodies
-            assert asked == [[W1, W2]], f'wave の本文だけを引くはず: {asked}'
+            assert asked == [], f'本文を引いた（wave も子も引かないはず。GHP-R4.4）: {asked}'
 
-        t('align は wave の本文だけを引き、子の本文を引かない', _align_does_not_fetch_child_bodies)
+        t('align は本文を引かない（子の本文も、wave の本文も。GHP-R4.4）', _align_does_not_fetch_child_bodies)
 
         def _align_does_not_read_or_write_align_seen_file() -> None:
             # 2.1.0 が gh-align-seen.json を実際に置いていた場所（共有の置き場）に、
@@ -11361,6 +11438,27 @@ def main() -> int:
 
         t('GHP-R4.3 wave-holds は、閉じたが子孫に未完了の task がある wave に「#N は閉じたが子孫 #m が未完了」を出す',
           _wave_hold_rows_flags_closed_wave_with_unfinished_descendant)
+
+        def _wave_hold_rows_edge_cases() -> None:
+            def items(wave_state: str, wave_status: str, task_count: int) -> list[dict]:
+                rows = [{'number': 360, 'kind': gh_task.WAVE_KIND, 'status': wave_status, 'state': wave_state,
+                         'title': 'W', 'parent_number': None}]
+                rows += [{'number': 361 + k, 'type': 'Issue', 'kind': 'task', 'status': gh_task.IN_PROGRESS_STATUS,
+                          'state': 'OPEN', 'title': 't', 'parent_number': 360} for k in range(task_count)]
+                return rows
+            many = gh_task.wave_hold_rows(items('CLOSED', gh_task.DONE_STATUS, 4), {})
+            assert many == ['  #360 は閉じたが子孫 #361・#362・#363 ほかが未完了（W）'], f'4 件以上の子孫の文が違う: {many}'
+            done_open = gh_task.wave_hold_rows(items('OPEN', gh_task.DONE_STATUS, 1), {})
+            assert done_open == ['  #360 は完了にしたが子孫 #361 が未完了（W）'], f'開いた完了の wave の文が違う: {done_open}'
+            assert gh_task.wave_hold_rows(items('CLOSED', gh_task.HOLD_STATUS, 1), {}) == [], '保留の wave を出した（GHP-R4.6）'
+            # 保留の wave は子孫が済んでも「出た」にならない（常設の wave。後続は止めたまま。R4.6）
+            by_number, children_of = gh_task._board_index(items('OPEN', gh_task.HOLD_STATUS, 0) + [
+                {'number': 370, 'type': 'Issue', 'kind': 'task', 'status': gh_task.DONE_STATUS, 'state': 'CLOSED',
+                 'title': 't', 'parent_number': 360}])
+            assert gh_task.wave_has_exited(360, by_number, children_of, {}) == (True, False)
+
+        t('wave-holds: 子孫 4 件以上は 3 件と「ほか」、開いた完了の wave は「完了にした」、保留の wave は出さず出たとも数えない',
+          _wave_hold_rows_edge_cases)
 
         # ── orphans・stuck ────────────────────────────────────────
         def _orphan_rows_excludes_wave_and_design_memo() -> None:
