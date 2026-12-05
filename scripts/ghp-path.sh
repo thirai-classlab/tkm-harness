@@ -113,7 +113,9 @@ harness_ghp_form() {
   harness_ghp_cache_get "$(harness_ghp_cache_file "${1:-}")" form
 }
 
-# harness_ghp_line [root] -> あなたの番 の行に埋め込む件数の中身 (見出し語は付けない)。
+# harness_ghp_line [root] [age] -> あなたの番 の行に埋め込む件数の中身 (見出し語は付けない)。
+# 2 つ目に age を渡すと (画面下。`hirai-task line --age`)、件数の取得が HARNESS_GHP_LINE_AGE 秒 (既定 600 = 10 分) より古いときだけ
+# 末尾に「（N 分前）」を添える (GHP-R7.5)。会話の始まりは時刻だけで足りるので添えない。
 # 形式: "N（承認 a・裁定 b・取り込み c）／進行中 d／待ち解け e（HH:MM 時点）"
 # 控えに TL の番の件数 (review・turn_ingest) があれば "N（承認 a・レビュー s・裁定 b・取り込み c）／…" にし、取り込みは
 # turn_ingest を使う (PR の状態から scripts/hirai_load.py の pr_turns が数えて `hirai-task line --refresh` が書く。ここでは数えない)。
@@ -130,7 +132,7 @@ harness_ghp_form() {
 # fetched_hm に書き込み時点の**手元のローカル時刻**をそのまま文字列で持つ
 # (UTC の値を表示直前に切り出すと、日本時間の利用者には 9 時間ずれて見えるため)。
 harness_ghp_line() {
-  local root="${1:-}" f a b c d e hm n s
+  local root="${1:-}" want_age="${2:-}" f a b c d e hm n s
   f="$(harness_ghp_cache_file "$root")"
   [ "$(harness_ghp_cache_get "$f" form)" = "ghp" ] || return 1
   a="$(harness_ghp_cache_get "$f" approve)" || return 1
@@ -158,6 +160,15 @@ harness_ghp_line() {
   else
     printf '%s（承認 %s・裁定 %s・取り込み %s）／進行中 %s／待ち解け %s（%s 時点）' \
       "$n" "$a" "$b" "$c" "$d" "$e" "$hm"
+  fi
+  if [ "$want_age" = "age" ]; then
+    local fetched now age
+    fetched="$(harness_ghp_cache_get "$f" fetched_epoch)" || fetched=0
+    now="$(date -u +%s 2>/dev/null || echo 0)"
+    age=$(( ${now:-0} - ${fetched:-0} )) 2>/dev/null || age=0
+    if [ "${fetched:-0}" -gt 0 ] 2>/dev/null && [ "$age" -gt "${HARNESS_GHP_LINE_AGE:-600}" ] 2>/dev/null; then
+      printf '（%s 分前）' "$(( age / 60 ))"
+    fi
   fi
 }
 

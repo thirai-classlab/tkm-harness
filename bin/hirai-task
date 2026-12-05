@@ -7651,16 +7651,18 @@ def cmd_line(tail: list[str]) -> int:
     --refresh を付けると、出したあとに件数の取り直し（cmd_line_worker。Project の見分けは 24 時間に 1 回・件数と番の数えは
     2 分に 1 回まで）を切り離して背景で起こす。付けない呼び出しは控えを読むだけ
     （画面下は何度も呼ばれるので gh を打たせない）。控えが無い・form が ghp でないときは何も出さず exit 0
-    （呼ぶ側は行が空かで分ける）。ライブラリが無い・bash が無いときも exit 0。"""
+    （呼ぶ側は行が空かで分ける）。ライブラリが無い・bash が無いときも exit 0。--age（画面下）は、件数の控えが 10 分より
+    古いときだけ末尾に「（N 分前）」を添える（GHP-R7.5。会話の始まりは添えない）。"""
     if tail == ['--refresh-worker']:
         return cmd_line_worker()
-    if any(a != '--refresh' for a in tail):
-        die('使い方: hirai-task line [--refresh]', 2)
+    if any(a not in ('--refresh', '--age') for a in tail):
+        die('使い方: hirai-task line [--refresh] [--age]', 2)
     library = _ghp_library()
     if not os.path.isfile(library):
         return 0
     try:
-        res = _ghp_bash('. "$1" && { harness_ghp_line "$2" 2>/dev/null; true; }', timeout=10)
+        # --age は画面下: 件数の控えが 10 分より古いときだけ「（N 分前）」を添える（GHP-R7.5）
+        res = _ghp_bash('. "$1" && { harness_ghp_line "$2" "$3" 2>/dev/null; true; }', 'age' if '--age' in tail else '', timeout=10)
     except Exception:
         return 0
     sys.stdout.write(res.stdout)
