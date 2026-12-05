@@ -31,6 +31,7 @@ gh を実行しない。`gh_task.run_gh` を差し替えて、偽の GraphQL・R
 """
 from __future__ import annotations
 
+import base64
 import datetime
 import io
 import itertools
@@ -511,6 +512,60 @@ def _fake_rest_project_call(
             record.extend(converted)
         return {'id': int(item_id)}
     return None
+
+
+_REAL_PR_APPROVAL_FACTS = getattr(gh_task, '_pr_approval_facts', None)  # main が既定の偽物に差し替える前の本物（GHP-R2 の検査が使う）
+
+
+class _AnyFiles:
+    """偽の PR の「変えた file」: どの path も含む（今ある起票・coverage・design-merge の検査の既定）。"""
+
+    def __contains__(self, _path) -> bool:
+        return True
+
+
+def _legacy_pr_facts(number, cache):
+    """今ある検査の既定の PR の読み: 作者は TL・merge 済み・どの file も含む・レビューもコメントも無い
+    （「PR #n の merge で承認」の前の形〔GHP-R2.10〕が通る）。"""
+    return {'author': 'example-tl', 'merged': True, 'files': _AnyFiles(), 'reviews': [], 'comments': []}
+
+
+def make_approval_gh(*, author: str = 'example-tl', merged: bool = False, files=('docs/draft/apr.md',),
+                     reviews=(), comments=(), contents: dict | None = None, fail: bool = False,
+                     calls: list | None = None):
+    """設計の承認を読む REST（pulls/<n>・files・reviews・issues/<n>/comments・contents?ref=）だけに答える偽 gh（GHP-R2）。
+    reviews は (login, state, commit_id)、comments は (login, body)、contents は {(repo 相対の path, oid): 中身}。"""
+    contents = contents or {}
+    base = f'repos/{gh_task.REPO}/'
+
+    def fake(args: list[str], input_text: str | None = None) -> tuple[int, str, str]:
+        if '--paginate' in args:
+            path = args[args.index('--paginate') + 1]
+        elif len(args) > 3 and args[:2] == ['api', '-X']:
+            path = args[3]
+        else:
+            path = ' '.join(args)
+        if calls is not None:
+            calls.append(path)
+        if fail:
+            return 1, '', 'HTTP 502: Bad Gateway'
+        if re.fullmatch(re.escape(base) + r'pulls/\d+', path):
+            return 0, json.dumps({'user': {'login': author}, 'merged_at': '2026-12-02T00:00:00Z' if merged else None}), ''
+        if re.fullmatch(re.escape(base) + r'pulls/\d+/files', path):
+            return 0, json.dumps([{'filename': f} for f in files]), ''
+        if re.fullmatch(re.escape(base) + r'pulls/\d+/reviews', path):
+            return 0, json.dumps([{'user': {'login': u}, 'state': st, 'commit_id': c} for u, st, c in reviews]), ''
+        if re.fullmatch(re.escape(base) + r'issues/\d+/comments', path):
+            return 0, json.dumps([{'user': {'login': u}, 'body': b} for u, b in comments]), ''
+        found = re.fullmatch(re.escape(base) + r'contents/(.+)\?ref=([0-9a-f]+)', path)
+        if found:
+            text = contents.get((urllib.parse.unquote(found.group(1)), found.group(2)))
+            if text is None:
+                return 1, '', 'gh: Not Found (HTTP 404)'
+            return 0, json.dumps({'encoding': 'base64', 'content': base64.b64encode(text.encode('utf-8')).decode('ascii')}), ''
+        return 1, '', f'unhandled fake gh call (approval): {path[:120]}'
+
+    return fake
 
 
 def make_write_gh(
@@ -5472,6 +5527,9 @@ def main() -> int:
     gh_task.MERGED_DESIGNS_SINCE_CACHE = f'{cache_tmp_dir}/gh-merged-designs-since.json'
     gh_task.CLOSED_DONE_CURSOR_CACHE = f'{cache_tmp_dir}/gh-closed-done-cursor.json'
     restore_paths = _isolate_state_paths(cache_tmp_dir)  # 板の控え・board.html・hook の控えも本物に書かない
+    # 設計の承認は GitHub の PR から読む（GHP-R2）。今ある検査は「PR #9 の merge で承認」が通る既定の偽物と TL で回す
+    orig_pr_facts, orig_approval_tl = getattr(gh_task, '_pr_approval_facts', None), getattr(gh_task, '_approval_tl', None)
+    gh_task._pr_approval_facts, gh_task._approval_tl = _legacy_pr_facts, (lambda: 'example-tl')
     try:
         # 1) 偽の 800 行（8 頁）で ready が全件を読む。
         def _paginates_800() -> None:
@@ -7988,6 +8046,129 @@ def main() -> int:
                 else:
                     os.environ['HIRAI_TASK_ROOT'] = saved
 
+        # -- 設計の承認を GitHub の PR から読み、承認した commit の時点の draft と中身で比べる（GHP-R2） --
+        APR_REL = 'docs/draft/apr.md'
+        APR_A, APR_B = 'a' * 40, 'b' * 40
+        APR_THEN = (
+            '# 承認の試験\n\nid_prefix: APR\nkind: ハーネス・進め方\ndomain: —\nstatus: 起案\napproved_at: \n\n'
+            '## 1. 問題\n本文の 1 行。\n\n## 11. task\n\n### 11-3. 表\n\n'
+            '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |\n|---|---|---|---|---|---|---|---|\n'
+            '| APR-01 | task | Infra | [操作] 本番へ出す | feature #900 | — | APR-R1 | exit 0 |\n\n'
+            '## 12. 履歴\n- 2026-12-01 起案\n'
+        )
+        # 承認のあと AI が写しの欄（status・approved_at）と §12 だけを書いた今の draft
+        APR_NOW = (APR_THEN.replace('status: 起案', 'status: 承認')
+                   .replace('approved_at: \n', 'approved_at: 2026-12-02（PR #9 の Approve）\n')
+                   .replace('- 2026-12-01 起案\n', '- 2026-12-01 起案\n- 2026-12-02 承認（PR #9）\n'))
+        APR_CHANGED = APR_NOW.replace('本文の 1 行。', '本文の 1 行を直した。')
+        APR_LEGACY = APR_NOW.replace('（PR #9 の Approve）', '（PR #9 の merge で承認）')
+        APR_THEN_AT_A = {(APR_REL, APR_A): APR_THEN}
+        TL_APPROVED_A = [('example-tl', 'APPROVED', APR_A)]
+
+        @contextmanager
+        def _real_approval(gh, tl: str = 'example-tl'):
+            """本物の _pr_approval_facts を偽の REST（gh）で回す（main の既定の偽物を外す）。"""
+            saved = gh_task.run_gh, gh_task._pr_approval_facts, gh_task._approval_tl
+            gh_task.run_gh, gh_task._pr_approval_facts, gh_task._approval_tl = gh, _REAL_PR_APPROVAL_FACTS, (lambda: tl)
+            try:
+                yield
+            finally:
+                gh_task.run_gh, gh_task._pr_approval_facts, gh_task._approval_tl = saved
+
+        def _verify_in_tree(now: str, spec: dict, *, stage: str = 'task', tl: str = 'example-tl', cache: dict | None = None):
+            root = _ds_tree({APR_REL: now})
+            with _real_approval(make_approval_gh(**spec), tl=tl):
+                return _with_root(root, lambda: gh_task.verify_stage_approval(
+                    os.path.join(root, APR_REL), now.splitlines(), stage, {} if cache is None else cache))
+
+        def _approval_matrix() -> None:
+            record = f'記録: 2026-12-02 会話での承認（head {APR_A}）。TL が会話で設計を承認した'
+            cases = [
+                ('R2.1 TL の Approve（A）のあと写しと §12 だけ書いた', APR_NOW, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('R2.3 承認のあと本文の 1 行を変えた', APR_CHANGED, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A),
+                 'refused', 'TL にもう一度頼む（gh pr edit 9 --add-reviewer example-tl）'),
+                ('R2.3 PR の変えた file に draft が無い', APR_NOW, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A, files=('README.md',)),
+                 'refused', f'PR #9 の変えた file に {APR_REL} が無い'),
+                ('R2.1 Approve のあとに TL の変更依頼', APR_NOW,
+                 dict(reviews=TL_APPROVED_A + [('example-tl', 'CHANGES_REQUESTED', APR_B)], contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('R2.3 TL 以外の Approve だけ', APR_NOW, dict(reviews=[('example-dev', 'APPROVED', APR_A)], contents=APR_THEN_AT_A),
+                 'refused', 'Approve も「記録:」'),
+                ('R2.2 作者が TL の PR に TL の「記録:」', APR_NOW, dict(comments=[('example-tl', record)], contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('R2.8 TL 以外の「記録:」', APR_NOW, dict(comments=[('example-dev', record)], contents=APR_THEN_AT_A), 'refused', 'Approve も「記録:」'),
+                ('R2.2 作者が TL でない PR の「記録:」', APR_NOW,
+                 dict(author='example-dev', comments=[('example-tl', record)], contents=APR_THEN_AT_A), 'refused', 'Approve も「記録:」'),
+                ('R2.10 merge で承認（前の形）・merge 済み', APR_LEGACY, dict(merged=True), 'ok', 'PR #9'),
+                ('R2.10 merge で承認（前の形）・merge されていない', APR_LEGACY, dict(merged=False), 'refused', 'merge されていない'),
+                ('R2.4 承認の PR が無い', APR_NOW.replace('（PR #9 の Approve）', ''), dict(), 'refused',
+                 '承認の PR が無い。PR に Approve か『記録:』を残してから'),
+                ('R2.11 GitHub が落ちた', APR_NOW, dict(fail=True), 'error', '承認を確かめられなかった（GitHub）'),
+                ('R2.7 merge 済みの PR の Approve', APR_NOW, dict(merged=True, reviews=TL_APPROVED_A, contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+            ]
+            for label, now, spec, want, word in cases:
+                state, detail = _verify_in_tree(now, spec)
+                assert state == want and word in detail, f'{label}: ({state}, {detail})（期待 {want}・{word}）'
+            state, detail = _verify_in_tree(APR_NOW, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A), tl='')
+            assert state == 'refused' and 'TL が未設定なので承認を読めない（/tkm-harness:config tl <login>）' in detail, (state, detail)
+
+        t('GHP-R2.1〜R2.5・R2.7・R2.8・R2.10・R2.11 承認は PR の TL の Approve か「記録:」の commit の時点の draft と、写しの欄と §12 を除いて同じときだけ',
+          _approval_matrix)
+
+        def _approval_reads_each_pr_once() -> None:
+            # R2.6: approvals の段ごとの PR を同じ判定で読み、1 回の実行で同じ PR は 1 回だけ引く
+            staged = APR_NOW.replace('status: 承認\n', 'status: 承認\napprovals: 要件=PR #8 設計=PR #9 task=PR #9\n')
+            calls: list = []
+            cache: dict = {}
+            root = _ds_tree({APR_REL: staged})
+            gh = make_approval_gh(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A, calls=calls)
+            with _real_approval(gh):
+                for stage, pr in (('設計', 9), ('task', 9), ('要件', 8)):
+                    state, detail = _with_root(root, lambda: gh_task.verify_stage_approval(
+                        os.path.join(root, APR_REL), staged.splitlines(), stage, cache))
+                    assert state == 'ok' and f'PR #{pr}' in detail, (stage, state, detail)
+            for pr in (8, 9):
+                got = [c for c in calls if c == f'repos/{gh_task.REPO}/pulls/{pr}']
+                assert len(got) == 1, f'PR #{pr} を {len(got)} 回引いた: {calls}'
+
+        t('GHP-R2.6 approvals の段ごとの PR を読み、同じ PR は 1 回の実行で 1 回だけ引く', _approval_reads_each_pr_once)
+
+        def _approval_gates_filing_and_merge() -> None:
+            # R2.1・R2.3・R2.9・R2.11: 起票（--from-table・--from-draft）と design-merge が同じ判定で止まる
+            approved = dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A)
+            for label, now, spec, want_rc in (
+                ('承認と同じ中身', APR_NOW, approved, 0),
+                ('承認のあと本文を変えた', APR_CHANGED, approved, 2),
+                ('GitHub が落ちた', APR_NOW, dict(fail=True), 1),
+            ):
+                root = _ds_tree({APR_REL: now})
+                with _real_approval(make_approval_gh(**spec)):
+                    rc, out = _with_root(root, lambda: _from_table(os.path.join(root, APR_REL), '--dry-run'))
+                assert rc == want_rc, f'from-table {label}: exit {rc}（期待 {want_rc}）\n{out}'
+                if want_rc == 2:
+                    assert 'gh pr edit 9 --add-reviewer example-tl' in out, out
+                if want_rc == 1:
+                    assert '承認を確かめられなかった（GitHub）' in out, out
+            for label, spec, code, word in (
+                ('--from-draft 承認のあと本文を変えた', approved, 2, '未承認'),
+                ('--from-draft GitHub が落ちた', dict(fail=True), 1, '承認を確かめられなかった（GitHub）'),
+            ):
+                root = _ds_tree({APR_REL: APR_CHANGED})
+                with _real_approval(make_approval_gh(**spec)):
+                    try:
+                        _with_root(root, lambda: gh_task.cmd_new(['x', '--parent', '1', '--from-draft', os.path.join(root, APR_REL)]))
+                        raise AssertionError(f'{label}: 断るはずが通った')
+                    except gh_task.GhError as exc:
+                        assert exc.code == code and word in str(exc), (label, exc.code, str(exc))
+            root = _ds_tree({APR_REL: APR_CHANGED})
+            with _real_approval(make_approval_gh(**approved)):
+                try:
+                    _with_root(root, lambda: gh_task.cmd_design_merge([os.path.join(root, APR_REL)]))
+                    raise AssertionError('design-merge が承認のあと変えた draft を通した')
+                except gh_task.GhError as exc:
+                    assert exc.code == 2 and '要件の段が承認されていない' in str(exc) and 'gh pr edit 9' in str(exc), str(exc)
+
+        t('GHP-R2.1・R2.3・R2.9・R2.11 起票（--from-table・--from-draft）と design-merge は同じ判定で、変えた draft は exit 2・GitHub が落ちたら exit 1',
+          _approval_gates_filing_and_merge)
+
         def _table_body_writes_readme_rev() -> None:
             row = dict(id='TBL-01', stream='Infra', reqs='TBL-R1', done='ok')
             root = _rev_tree(3)
@@ -8806,6 +8987,35 @@ def main() -> int:
 
         t('GHP-R5.3 coverage: 開いた task の読む束の要判断を番号・path・行で出し、判断待ちでなければ「判断待ちにする: hirai-task set <n> Status 判断待ち」を添える',
           _coverage_lists_judgment_stops)
+
+        def _coverage_approval_states() -> None:
+            # R2.5・R2.10・R2.11: TL 未設定・PR 番号の無い前の形・GitHub が落ちた提案は、起票漏れに数えず 1 行で出す
+            def run(draft: str, *, facts=None, tl: str = 'example-tl') -> str:
+                root = _ds_tree({APR_REL: draft})
+                saved = gh_task._pr_approval_facts, gh_task._approval_tl
+                gh_task._approval_tl = lambda: tl
+                if facts is not None:
+                    gh_task._pr_approval_facts = facts
+                try:
+                    rc, out, _calls = _with_root(root, lambda: _run_coverage_in(root, {}, [], {}))
+                finally:
+                    gh_task._pr_approval_facts, gh_task._approval_tl = saved
+                assert rc == 0, out
+                return out
+
+            assert 'apr: 起票漏れ 1 件' in run(APR_LEGACY), '前の形（merge で承認・merge 済み）の承認済みの提案を起票漏れに数えない'
+            out = run(APR_LEGACY, tl='')
+            assert 'TL 未設定' in out and 'apr: 起票漏れ' not in out, f'TL 未設定なのに起票漏れを数えた: {out}'
+            out = run(APR_NOW.replace('（PR #9 の Approve）', ''))
+            assert '前の形の承認（PR 番号なし）1 件' in out and 'apr: 起票漏れ' not in out, f'PR 番号の無い前の形の扱いが違う: {out}'
+
+            def broken(number, cache):
+                raise gh_task.GhError('偽の GitHub の失敗', 1)
+            out = run(APR_LEGACY, facts=broken)
+            assert '承認を確かめられなかった' in out and 'apr: 起票漏れ' not in out, f'GitHub が落ちたのに起票漏れを数えた: {out}'
+
+        t('GHP-R2.5・R2.10・R2.11 coverage: TL 未設定・PR 番号の無い前の形・承認を確かめられない提案は、起票漏れに数えず 1 行で出す',
+          _coverage_approval_states)
 
         def _today_lists_judgment_stops() -> None:
             # GHP-R5.3: today も同じ行を出す（書かない）
@@ -9855,41 +10065,6 @@ def main() -> int:
             assert not leftovers, f'tmp が残った: {leftovers}'
 
         t('design-merge: 2 本目の置き換えが失敗したら draft を元に戻し、tmp を残さず exit 1', _design_merge_second_write_failure_is_reported)
-
-        # ── draft_approved_at ──
-        def _draft_approved_table_form() -> None:
-            approved = gh_task.draft_approved_at(_draft_path('table.md', '# 設計\n\n| approved | 2026-09-04 |\n'))
-            assert approved == '2026-09-04', f'表の形の承認日を読めていない: {approved!r}'
-
-        t('draft_approved_at は表の形（| approved |）を読む', _draft_approved_table_form)
-
-        def _draft_approved_table_form_with_bold_date() -> None:
-            # `| approved | **2026-09-04 ／ …` のように日付の前に強調が付く。
-            approved = gh_task.draft_approved_at(_draft_path('bold.md', '# 設計\n\n| approved | **2026-09-04 ／ 承認** |\n'))
-            assert approved == '2026-09-04', f'強調つきの表の形を読めていない: {approved!r}'
-
-        t(
-            'draft_approved_at は日付の前に強調（**）が付く表の形も読む',
-            _draft_approved_table_form_with_bold_date,
-        )
-
-        def _draft_approved_frontmatter_form() -> None:
-            approved = gh_task.draft_approved_at(_draft_path('frontmatter.md', '---\napproved_at: 2026-09-05\n---\n# 設計\n'))
-            assert approved == '2026-09-05', f'frontmatter の approved_at: を読めていない: {approved!r}'
-
-        t('draft_approved_at は frontmatter の approved_at: を読む', _draft_approved_frontmatter_form)
-
-        def _draft_unapproved_table_form() -> None:
-            approved = gh_task.draft_approved_at(_draft_path('unapproved-table.md', _UNAPPROVED_TABLE))
-            assert approved is None, f'未承認のはずが承認済みと読んだ: {approved!r}'
-
-        t('draft_approved_at は未承認の表（| approved | |）を None と読む', _draft_unapproved_table_form)
-
-        def _draft_unapproved_frontmatter_form() -> None:
-            approved = gh_task.draft_approved_at(_draft_path('unapproved-frontmatter.md', '---\napproved_at:\n---\n# 設計\n'))
-            assert approved is None, f'未承認のはずが承認済みと読んだ: {approved!r}'
-
-        t('draft_approved_at は空の approved_at: を None と読む', _draft_unapproved_frontmatter_form)
 
         # ── ready の並び ────────────────────
         def _sorted_ready(items: list[dict]) -> list[int]:
@@ -13473,6 +13648,7 @@ def main() -> int:
     finally:
         restore_settings()
         gh_task.run_gh = orig_run_gh
+        gh_task._pr_approval_facts, gh_task._approval_tl = orig_pr_facts, orig_approval_tl
         gh_task.PROJECT_NUMBER_OVERRIDE = orig_override
         gh_task.FIELDS_CACHE = orig_cache_path
         gh_task.REST_FIELDS_CACHE = orig_rest_cache_path
