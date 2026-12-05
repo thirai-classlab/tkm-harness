@@ -8329,6 +8329,18 @@ def main() -> int:
         t('GHP-R2.1〜R2.5・R2.7・R2.8・R2.10・R2.11 承認は PR の TL の Approve か「記録:」の commit の時点の draft と、写しの欄と §12 を除いて同じときだけ',
           _approval_matrix)
 
+        def _approval_needs_repo() -> None:
+            # リポを決められない（git の外・設定なし）ときは GitHub を引かずに断る（design-merge は repo の判定を通らずに来る）
+            saved = gh_task.REPO
+            gh_task.REPO = ''
+            try:
+                state, detail = _verify_in_tree(APR_NOW, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A))
+            finally:
+                gh_task.REPO = saved
+            assert state == 'refused' and 'リポを決められない' in detail, (state, detail)
+
+        t('GHP-R2.9 承認の読みは、リポを決められないとき GitHub を引かずに断る（design-merge の道）', _approval_needs_repo)
+
         def _approval_review_hardening() -> None:
             # GHP-8 のレビュー: 「記録:」は 40 桁の oid で PR の commit を指し、書き換えていないものだけ。PR が無い・消した file・
             # contents の 404 以外の失敗・login の大小・head の語の拾い方
