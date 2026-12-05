@@ -76,7 +76,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   応答のものを使う（GraphQL と共通とは仮定しない）。どちらも
   `GET .../projectsV2/{n}/fields` から取り、gh-fields-rest.json に控える
   （rest_field・rest_option_id）。add は入れた直後の行が検索に出ないことがあるので、
-  POST の応答の id をそのまま PATCH に使う。start --approved・reopen は最初の副作用の
+  POST の応答の id をそのまま PATCH に使う。reopen は最初の副作用の
   前に id を引く。align・today の完了書き込みも同じ経路で書く。close-parents は項目の値を書かない
   （issue の state を REST で閉じるだけ）。new 自身の項目の書き込みは GraphQL のまま
   （作った直後の行が REST の検索に載る速さは未確認のため）。
@@ -114,7 +114,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   set は Status と種別だけを受け付ける。
   task を着手可・進行中にしてよいかの判定は 1 つ（task_not_startable_reason）。条件は全部:
   種別が task（空を含む）で、目印が無い／親の feature があり、種別が feature で、着手可・進行中・レビュー中のどれか
-  （進行中・レビュー中は feature を start したあとの子の `[操作]` を start --approved で進めるため。完了は含めない）／
+  （進行中・レビュー中は feature を start したあとに残る子の `[操作]` を着手可にするため。完了は含めない）／
   自分と親の feature に未完了の blocked by が無い（先の wave は見ない。親が着手可の feature なら wave の門を越えてよい。ADR-0760）。
   align が「着手可へ」と出す子だけを通し、「依存待ち」と出す子は断る。いつ子になったかは
   問わない。断るときは理由（親の番号と今の Status・blocked by の番号など）を出して exit 2。
@@ -125,11 +125,13 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
     進行中・レビュー中・完了のときだけ（それ以外は exit 2。レビュー中を踏み台に 2 手で進行中へ
     回れないようにする。done・reopen・today の完了書き込みはこの守りの外）。着手可・進行中へ書くとき、
     閉じた issue は断る（reopen を案内）。
-  - start（`--approved` なし）: 閉じた issue は断る。着手可の task は親を見ずに進行中へ進める
+  - start: 閉じた issue は断る。`--approved` は無くなった（どの task でも exit 2 で、ボードか会話の承認〔set … --approved〕を
+    案内し、何も書かない。GHP-R3.1）。着手可の task は親を見ずに進行中へ進める
     （見るのは自分の未完了の blocked by だけ。2.1.0 のまま。ただし未完了の blocker がすべて同じ親 feature の
     子で Status が進行中・レビュー中なら通す。依存待ちの task もこの場合は進められる。前の task が承認待ち・
     着手可・依存待ち、または別の feature の blocker は完了まで止める。branch の commit は見ない。2.5.0・#829）。承認待ちの task は、この判定を
-    通るときだけ進行中へ進める（目印つきは start --approved を案内）。ほかの Status は exit 2
+    通るときだけ進行中へ進める（承認待ちの目印つきは「着手可になってから」と、ボードか会話の承認を案内。GHP-R3.6）。
+    着手可の `[操作]` は start <n> で番号を指したときだけ進む（ready には出ない。GHP-R3.11）。ほかの Status は exit 2
     （進行中の task には「別の会話が進行中の可能性。続きなら show <n> で読む束を出す」を添える。#829）。
     目印の rev の差に加え、読む束の検出（DS-R8.2・#829）でも Status を書く前に exit 2 で「着手不可: …」と断る:
     reads= がある issue は束の各 path の file に `[要判断: …]` の印がある／先頭の status が失効・取り込み済み。
@@ -140,8 +142,11 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
     取り込み済みの提案なら `reread=<yyyy-mm-dd>` を足して（本文の先頭の目印の行だけを書き換え、PATCH 1 回）から、
     通常の start と同じ検査を通して着手する。失効・[要判断]・見出しなしは --reread でも止める。止まる理由が無ければ
     目印は書き換えない。目印の書き直し → Status の順（Status が落ちても次の start が通る）。
-    `--approved` は `[操作]` の task に限り、着手可・承認待ちからだけ進行中にでき、本文に
-    出どころを 1 行残す。
+  - set <n> Status 着手可 --approved <出どころ>（GHP-R3）: TL が会話で着手を承認したのを受けて AI が打つ。gh の login が
+    TKM_HARNESS_TL のときだけ、承認待ちからだけ（feature は開いた blocked by が 0 件、task は task_not_startable_reason を
+    目印を見ずに通るとき。[User]・wave は断る）。先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を
+    issue に残し（直近 24 時間に同じ記録があれば 2 本目は書かない）、そのあと Status を着手可に書いて 1 件読み直す。
+    出どころは 1 行・200 字まで。
     ほかの人だけが担当の task（Assignees に自分以外が居て自分が居ない。4.3.0）は、どの start でも exit 2 で
     「#n は <名前> が担当。取るなら --take」と断る。`--take` を付けたときだけ通る。`ready` はその task を一覧から外し、末尾に 1 行で出す。
   - reopen: 閉じた issue だけを受け付ける。着手可へは set と同じ判定を通し、進行中へは自分の
@@ -331,7 +336,7 @@ DEP_STATUS = '依存待ち'
 HOLD_STATUS = '保留'
 IN_PROGRESS_STATUS = '進行中'
 # 子の task（とその [操作]）を進めてよい親の feature の Status。着手可に加え、feature を start したあと（進行中・レビュー中）も
-# 子の [操作] を start --approved で進められる（配布の [操作] が feature の着手のあとに残るため）。完了の親は含めない（未決）。
+# 子の [操作] を着手可にできる（配布の [操作] が feature の着手のあとに残るため）。完了の親は含めない（未決）。
 FEATURE_WORKING_STATUSES = ('着手可', '進行中', 'レビュー中')
 ALL_STATUSES = (
     PENDING_STATUS, JUDGMENT_STATUS, DEP_STATUS, READY_STATUS,
@@ -341,8 +346,8 @@ ALL_STATUSES = (
 # set が書けるフィールド（依存は blocked by、そのほかは本文に書く）。
 WRITABLE_FIELDS = ('Status', KIND_FIELD)
 
-# 実行の前に 1 件ずつチャットで承認を取る task・あなたの手作業の task の目印
-# （題名の目印）。set ではこれらを着手可に進めない（start --approved だけが進める）。
+# 実行の前に 1 件ずつ承認を取る task・あなたの手作業の task の目印（題名の目印）。--approved の無い set ではこれらを
+# 着手可に進めない（人がボードで動かすか、TL の会話の承認を受けて set … --approved。GHP-R3）。
 OPERATION_MARK = '[操作]'
 USER_MARK = '[User]'
 MARKS = (OPERATION_MARK, USER_MARK)
@@ -1283,6 +1288,7 @@ def ready_feature_rows(items: list[dict], extras: dict[int, dict]) -> list[dict]
 
 # ready に出ない理由（board が「着手可なのに着手できない」を理由ごとに数える。文言は board の要約の行名）
 NOT_READY_USER = '[User]（人の作業）'
+NOT_READY_OPERATION = '[操作]（start <n> で番号を指したときだけ進める。GHP-R3.11）'
 NOT_READY_NO_FEATURE = '親が feature でない・無い'
 NOT_READY_FEATURE_NOT_READY = '親の feature が着手可でない'
 NOT_READY_OWN_BLOCKER = '自分に未完了の blocked by'
@@ -1298,6 +1304,8 @@ def ready_block_reason(
     親が着手可の feature なら先の wave の門は見ない（ADR-0760）。"""
     if has_mark(i.get('title') or '', USER_MARK):
         return NOT_READY_USER
+    if has_mark(i.get('title') or '', OPERATION_MARK):
+        return NOT_READY_OPERATION  # ほかの会話・/goal のループが権限の要る操作を拾わない
     parent_number = i.get('parent_number')
     parent = items_by_number.get(parent_number)
     if parent is None or parent.get('kind') != FEATURE_KIND:
@@ -1663,7 +1671,7 @@ def _require_item(project_number: int, number: int) -> dict:
     item = fetch_write_item(project_number, number)
     if not item.get('found'):
         die(f'#{number} は Projects に載っていない', 1)
-    return item
+    return {**item, 'number': number}  # 断る文・案内に番号を入れるため（approval_how）
 
 
 def _write_status(project_number: int, number: int, status: str) -> None:
@@ -1717,7 +1725,7 @@ def task_not_startable_reason(project_number: int, item: dict, *, ignore_mark: b
     if own_kind in EXCLUDE_KINDS:
         return f'種別が {own_kind}（task ではない）'
     if has_mark(item['title']) and not ignore_mark:
-        return '目印つきの task（start --approved <出どころ> を使う。`[操作]` のみ）'
+        return f'目印つきの task（{approval_how(item.get("number") or "<n>")}）'
     parent_number = item.get('parent_number')
     if parent_number is None:
         return '親の feature が無い'
@@ -1757,6 +1765,88 @@ def _require_in_progress_or_later(item: dict, number: int, value: str) -> None:
     )
 
 
+def approval_how(number: int | str) -> str:
+    """承認待ちの feature・目印つきの task を着手可にする道の案内（GHP-R3.8。start --approved は無い）。"""
+    return f'人がボードで着手可にするか、会話の承認を受けて hirai-task set {number} Status 着手可 --approved <出どころ>'
+
+
+def start_approved_gone(number: int | str) -> str:
+    return f'--approved は無くなった。{approval_how(number)}'
+
+
+APPROVED_SOURCE_MAX = 200
+APPROVAL_RECORD_HEAD = '記録: 会話の承認で着手可にした'
+_APPROVAL_RECORD_RE = re.compile(re.escape(APPROVAL_RECORD_HEAD) + r'（出どころ: (.*)）\s*$')
+APPROVED_TL_ONLY = '会話の承認で着手可にできるのは TL の会話だけ。人がボードで動かす'
+RECENT_APPROVAL_HOURS = 24
+
+
+def _since_hours(hours: int) -> str:
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def approval_record_body(source: str) -> str:
+    """会話の承認の記録（AI の印つき。comments が利用者の発言として拾わない。GHP-R3.2）。"""
+    return f'{AI_MARKER}\n{APPROVAL_RECORD_HEAD}（出どころ: {source}）'
+
+
+def _check_approved_source(source: str) -> str:
+    if not source.strip() or '\n' in source or '\r' in source or len(source) > APPROVED_SOURCE_MAX:
+        die(f'--approved の出どころは 1 行・{APPROVED_SOURCE_MAX} 字までで書く（会話の日付と承認の言葉など）', 2)
+    return source.strip()
+
+
+def _recent_same_record(number: int, body: str) -> bool:
+    """直近のコメントに同じ記録があるか（GHP-R3.7。記録は残ったが Status が落ちたあとの打ち直しで 2 本目を書かない）。"""
+    since = _since_hours(RECENT_APPROVAL_HOURS)
+    comments = rest('GET', f'repos/{REPO}/issues/{number}/comments?since={since}&per_page=100')
+    return isinstance(comments, list) and any((c.get('body') or '') == body for c in _dict_rows(comments))
+
+
+def cmd_set_approved(number: int, source: str) -> int:
+    """GHP-R3.2・R3.3・R3.9・R3.10: TL が会話で承認した着手を、AI の印つきの記録のコメント → Status=着手可 の順に書く
+    （書いたあとの 1 件の読み直しは呼び出し側）。動かせるのは TL の gh で、承認待ちからだけ。"""
+    source = _check_approved_source(source)
+    tl = _approval_tl()
+    if not tl or viewer_login().casefold() != tl.casefold():
+        die(APPROVED_TL_ONLY, 2)
+    project_number = discover_project_number()
+    item = _require_item(project_number, number)
+    kind, status = item['fields'].get(KIND_FIELD, ''), item['fields'].get('Status', '')
+    _reject_closed(item, number, '--approved')
+    if kind == WAVE_KIND:
+        die(f'#{number}（種別=wave）は --approved で動かさない（ボードで動かす）', 2)
+    if has_mark(item['title'], USER_MARK):
+        die(f'#{number} は {USER_MARK} の task。--approved では着手可にしない（人の作業）', 2)
+    if status != PENDING_STATUS:
+        die(f'#{number} の Status は「{status or "空"}」。--approved で着手可にできるのは承認待ちからだけ', 2)
+    if kind == FEATURE_KIND:
+        if item['blocked_by_open']:
+            die(f'#{number}（feature）には未完了の blocked by がある: ' + ', '.join(f'#{n}' for n in item['blocked_by_open']), 2)
+    else:
+        reason = task_not_startable_reason(project_number, item, ignore_mark=True)
+        if reason:
+            die(f'#{number} は --approved でも着手可にしない: {reason}', 2)
+    body = approval_record_body(source)
+    if not _recent_same_record(number, body):
+        rest('POST', f'repos/{REPO}/issues/{number}/comments', {'body': body})
+    write_single_select_rest(project_number, number, 'Status', READY_STATUS)
+    print(f'#{number} Status={READY_STATUS}（会話の承認。出どころ: {source}。記録のコメントを残した）')
+    return 0
+
+
+def recent_approval_rows(hours: int = RECENT_APPROVAL_HOURS) -> list[str]:
+    """直近 hours 時間に会話の承認で着手可にした item（記録のコメント）を、番号・出どころ・書いた人で 1 行ずつ（GHP-R3.12）。"""
+    rows = []
+    for c in _dict_rows(rest_paginated(f'repos/{REPO}/issues/comments?since={_since_hours(hours)}')):
+        body = c.get('body') or ''
+        found = _APPROVAL_RECORD_RE.search(body) if body.startswith(AI_MARKER) else None
+        if found:
+            number = (c.get('issue_url') or '').rstrip('/').rsplit('/', 1)[-1]
+            rows.append(f'  #{number} 出どころ: {found.group(1)}（{_login_of(c)}）')
+    return rows
+
+
 def _guard_status_write(
     project_number: int, item: dict, number: int, value: str, *, reopening: bool = False,
 ) -> None:
@@ -1765,7 +1855,7 @@ def _guard_status_write(
         die(
             f'#{number}（種別=feature）の Status を「{value}」へは書かない。'
             f'feature に書けるのは {"・".join(FEATURE_WRITABLE_STATUSES)} だけ'
-            '（承認待ち → 着手可は人がボードで動かす）', 2,
+            f'（承認待ち → 着手可は、{approval_how(number)}）', 2,
         )
     if value in (REVIEW_STATUS, DONE_STATUS) and not reopening:
         _require_in_progress_or_later(item, number, value)
@@ -1783,7 +1873,7 @@ def _guard_status_write(
                 )
             die(
                 f'#{number} の Status は「{status or "空"}」。進行中へは start を使うこと'
-                f'（{OPERATION_MARK} の task は start --approved <出どころ>）', 2,
+                f'（承認待ちの {OPERATION_MARK} は、{approval_how(number)}。着手可になってから start）', 2,
             )
         if reopening and item['blocked_by_open']:
             blockers = ', '.join(f'#{n}' for n in item['blocked_by_open'])
@@ -1889,16 +1979,14 @@ def split_start_blockers(project_number: int, item: dict) -> tuple[list[int], li
     return blocking, waived
 
 
-def _start_feature(project_number: int, number: int, item: dict, approved: str | None, reread: bool) -> int:
+def _start_feature(project_number: int, number: int, item: dict, reread: bool) -> int:
     """種別 feature の start（HM-R4.1）。通すのは Status 着手可で、開いた blocked by が無いときだけ。
-    承認待ち・Status 空は人がボードで着手可にするまで断る。読む束は feature の目印の reads=。"""
-    if approved is not None:
-        die(f'#{number} は feature。start --approved は使えない（{OPERATION_MARK} の task 用）', 2)
+    承認待ち・Status 空は着手可になるまで断る。読む束は feature の目印の reads=。"""
     status = item['fields'].get('Status', '')
     if status != READY_STATUS:
         die(
-            f'#{number}（feature）の Status は「{status or "空"}」。feature の承認待ち → 着手可は'
-            '人がボードで行う。start は着手可の feature だけ進める', 2,
+            f'#{number}（feature）の Status は「{status or "空"}」。start は着手可の feature だけ進める'
+            f'（承認待ち → 着手可は、{approval_how(number)}）', 2,
         )
     if item['blocked_by_open']:
         blockers = ', '.join(f'#{n}' for n in item['blocked_by_open'])
@@ -1912,9 +2000,10 @@ def _start_feature(project_number: int, number: int, item: dict, approved: str |
     return 0
 
 
-# ── start（着手可から。目印なしで親の feature が着手可なら承認待ちからも。
-#    `[操作]` は --approved で承認待ちからも） ──
-def cmd_start(number: int, approved: str | None, reread: bool = False, take: bool = False) -> int:
+# ── start（着手可から。目印なしで親の feature が着手可なら承認待ちからも。--approved は無くなった。GHP-R3.1） ──
+def cmd_start(number: int, approved: str | None = None, reread: bool = False, take: bool = False) -> int:
+    if approved is not None:
+        die(start_approved_gone(number), 2)
     project_number = discover_project_number()
     item = _require_item(project_number, number)
     _reject_wave_feature(item, number, 'start', allow_feature=True)
@@ -1922,7 +2011,7 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
     _reject_others_task(item, number, take)
     warn_if_kind_empty(project_number, item, number)
     if item['fields'].get(KIND_FIELD, '') == FEATURE_KIND:
-        return _start_feature(project_number, number, item, approved, reread)
+        return _start_feature(project_number, number, item, reread)
     waived = []
     if item['blocked_by_open']:
         blocking, waived = split_start_blockers(project_number, item)
@@ -1936,41 +2025,13 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
     status = item['fields'].get('Status', '')
     hold = (lambda: _hold_for_judgment(project_number, number)) if status == READY_STATUS else None
     reread_updates = start_reread_plan(number, parse_task_mark(item.get('body') or ''), reread, hold_for_judgment=hold)
-    if approved is not None:
-        if not has_mark(item['title'], OPERATION_MARK):
-            die(
-                f'#{number} は {OPERATION_MARK} の目印が無いので --approved は使えない。'
-                'ボードで着手可にしてから start すること', 2,
-            )
-        if status not in (READY_STATUS, PENDING_STATUS):
-            die(
-                f'#{number} の Status は「{status or "空"}」で、start --approved は'
-                '着手可・承認待ちからしか進められない', 2,
-            )
-        # 承認（出どころ）が通すのは [操作] の目印の止めだけ。親の feature の承認・blocked by は
-        # start と同じ判定で見る（2.8.0。--approved が門を迂回する道になっていた）。
-        reason = task_not_startable_reason(project_number, item, ignore_mark=True)
-        if reason:
-            die(f'#{number} は start --approved でも進めない: {reason}', 2)
-        # item id は最初の副作用（本文への追記）の前に引く。0 件・複数で die しても
-        # 出どころの行が二重に付かない。
-        item_id = rest_item_id(project_number, number)
-        item = reread_rewrite_body(number, item, reread_updates)
-        append_body_line(number, item, f'- 出どころ: {approved}')
-        write_single_select_rest(project_number, number, 'Status', IN_PROGRESS_STATUS, item_id=item_id)
-        print(f'#{number} Status={IN_PROGRESS_STATUS}（{OPERATION_MARK}・出どころ: {approved}）')
-        print_reading_bundle(item.get('body') or '')
-        return 0
     if status == PENDING_STATUS or (status == DEP_STATUS and waived):
         # 承認待ち・（同じ feature の blocker を通した）依存待ちから進めてよいのは、
         # task_not_startable_reason を通るときだけ（目印が無く、親の feature が着手可で、
         # blocked by が済んでいる。align が着手可へ動かす子と同じ。
         # いつ子になったかは問わない）。緩めるのは同じ feature の blocker の条件だけ。
         if has_mark(item['title']):
-            die(
-                f'#{number} は目印つきで{status}のため、start では進めない'
-                f'（チャットの承認のあと start --approved <出どころ> を使う。{OPERATION_MARK} の task のみ）', 2,
-            )
+            die(f'#{number} は目印つきで{status}。着手可になってから start する（{approval_how(number)}）', 2)
         reason = task_not_startable_reason(project_number, item)
         if reason:
             die(f'#{number} は{status}のまま start では進めない: {reason}', 2)
@@ -1981,8 +2042,7 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
         )
         die(
             f'#{number} の Status は「{status or "空"}」で、着手可でも、承認待ち（目印なし・'
-            f'親の feature が着手可）でもない（{OPERATION_MARK} の task はチャットの承認のあと'
-            f' start --approved <出どころ> を使う）{in_progress_hint}', 2,
+            f'親の feature が着手可）でもない（着手可にするには、{approval_how(number)}）{in_progress_hint}', 2,
         )
     # 目印の書き直し → Status の順。Status の書き込みが落ちても「目印だけ新しい」で止まり、次の start が通る。
     item_id = rest_item_id(project_number, number) if reread_updates else None
@@ -4850,7 +4910,7 @@ def unblocked_rows(items: list[dict], extras: dict[int, dict], bodies: dict[int,
                 waived_note = _waived_wave_note(unresolved, parent_number)
         title = i.get('title', '')
         if has_mark(title):
-            mark_note = 'start --approved が要る（目印つきの task は set で着手可にしない）'
+            mark_note = f'目印つきの task。{approval_how(number)}'
             rows.append({
                 'number': number, 'title': title, 'set_status': None,
                 'note': f'{mark_note}・{waived_note}' if waived_note else mark_note,
@@ -5639,6 +5699,15 @@ def cmd_today() -> int:
             print(line)
     if judgments is not None:
         _print_judgment_rows(judgments, always=False)
+    try:
+        approvals = recent_approval_rows()
+    except GhError as exc:
+        approvals = []
+        print(f'会話の承認の記録を確かめられなかった: {exc}', file=sys.stderr)
+    if approvals:
+        print(f'会話の承認で着手可にした（直近 {RECENT_APPROVAL_HOURS} 時間）{len(approvals)} 件')
+        for line in approvals:
+            print(line)
     if merged:
         print(f'merged-designs {len(merged)} 件')
         for m in merged:
@@ -5990,8 +6059,9 @@ def board_view(snap: dict, how: str, live: bool = False) -> dict:
     for i in issues:
         if i.get('state') == 'CLOSED' or i.get('status') != READY_STATUS or (i.get('kind') or '') in EXCLUDE_KINDS:
             continue
-        if has_mark(i.get('title') or '', USER_MARK):
-            # [User] は人の作業で、AI が着手するものではない。「着手可なのに着手できない」に数えず、
+        if has_mark(i.get('title') or '', USER_MARK) or has_mark(i.get('title') or '', OPERATION_MARK):
+            # [User] は人の作業で、AI が着手するものではない。着手可の [操作] は start <n> で番号を指すまで待つ（GHP-R3.11）。
+            # どちらも「着手可なのに着手できない」に数えず、
             # 「[User] の人の作業」の区分にだけ出す（ready の判定 ready_block_reason は変えない）。
             continue
         reason = ready_block_reason(i, items_by_number, children_of, extras) \
@@ -7246,7 +7316,7 @@ def _load_card_module():
 
 def expected_card_kind(kind: str, status: str, title: str, state: str = 'OPEN') -> str | None:
     """この行に要るカードの種類（要らなければ None）。判断待ちは判断カード、承認待ちの feature は承認カード。
-    `[操作]`（人の資格・権限が要るが AI が行う操作）は、承認を待つ間（承認待ち・着手可。start --approved の前）だけ
+    `[操作]`（人の資格・権限が要るが AI が行う操作）は、承認を待つ間と、着手可で start <n> を待つ間だけ
     承認カード。保留・依存待ちの [操作] は今は承認の対象でないので要らない。`[User]`（人が行う作業）は人の作業カード。
     判断待ちの [操作] は判断カードとみなし、Status の誤りを見せる。"""
     if state == 'CLOSED' or kind == WAVE_KIND:
@@ -7751,9 +7821,9 @@ def main(argv: list[str]) -> int:
         'hirai-task ready|pending|blocked|show <issue>\n'
         '           new <title> --parent N [--kind ...] ...\n'
         '           new --from-table <draft の path> [--dry-run]\n'
-        '           add <issue> | approve <issue> | start <issue> [--reread] [--take] [--approved <出どころ>]\n'
+        '           add <issue> | approve <issue> | start <issue> [--reread] [--take]\n'
         '           review <issue> | done <issue> [--not-planned <理由>] | reopen <issue> <status>\n'
-        '           set <issue> <field> <value> | sync\n'
+        '           set <issue> <field> <value> | set <issue> Status 着手可 --approved <出どころ> | sync\n'
         '           coverage | impact <draft の path> | design-merge <draft の path>\n'
         '           comments | close-parents [--json] | align [--json] | unblocked | memos\n'
         '           today | after-merge <PR番号>\n'
@@ -7823,29 +7893,37 @@ def main(argv: list[str]) -> int:
             die('使い方: hirai-task approve <issue 番号>', 2)
         return cmd_approve(_parse_issue_number(tail[0]))
     if sub == 'set':
+        if len(tail) == 5 and tail[3] == '--approved':
+            if tail[1] != 'Status' or tail[2] != READY_STATUS:
+                die(f'--approved は set <issue> Status {READY_STATUS} --approved <出どころ> のときだけ使える', 2)
+            number = _parse_issue_number(tail[0])
+            rc = cmd_set_approved(number, tail[4])
+            if rc == 0:
+                _record_overlay(number, READY_STATUS)
+            return rc
         if len(tail) != 3:
-            die('使い方: hirai-task set <issue> <field> <value>', 2)
+            die(f'使い方: hirai-task set <issue> <field> <value>（会話の承認は set <issue> Status {READY_STATUS} --approved <出どころ>）', 2)
         number = _parse_issue_number(tail[0])
         rc = cmd_set(number, tail[1], tail[2])
         if rc == 0 and tail[1] == 'Status':
             _record_overlay(number, tail[2])
         return rc
     if sub == 'start':
-        usage_start = '使い方: hirai-task start <issue> [--reread] [--take] [--approved <出どころ>]'
+        usage_start = '使い方: hirai-task start <issue> [--reread] [--take]'
         if not tail:
             die(usage_start, 2)
-        flags, approved, reread, take = tail[1:], None, False, False
+        if '--approved' in tail[1:]:
+            die(start_approved_gone(tail[0].lstrip('#')), 2)  # GHP-R3.1: 何も読まず・書かずに案内する
+        flags, reread, take = tail[1:], False, False
         while flags:
             if flags[0] == '--reread' and not reread:
                 reread, flags = True, flags[1:]
             elif flags[0] == '--take' and not take:
                 take, flags = True, flags[1:]
-            elif flags[0] == '--approved' and approved is None and len(flags) >= 2 and not flags[1].startswith('--'):
-                approved, flags = flags[1], flags[2:]
             else:
                 die(usage_start, 2)
         number = _parse_issue_number(tail[0])
-        rc = cmd_start(number, approved, reread, take)
+        rc = cmd_start(number, None, reread, take)
         if rc == 0:
             ensure_assignee(number)  # 先に Assignees を入れてから読み直し、入れた担当も重ねに入れる
             _record_overlay(number, IN_PROGRESS_STATUS)

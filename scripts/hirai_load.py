@@ -194,8 +194,10 @@ def pick_next(tasks: list) -> dict | None:
     def key(t: dict):
         order = t.get('order')
         return (order is None, order if order is not None else 0.0, t['number'])
-    live = [t for t in tasks if t.get('status') != HELD_STATUS]
-    pool = live or list(tasks)
+    # 着手可の [操作] は候補に出さない（start <n> で番号を指したときだけ進める。ほかの会話・/goal のループが拾わない。GHP-R3.11）
+    candidates = [t for t in tasks if not ('[操作]' in (t.get('title') or '') and t.get('status') == '着手可')]
+    live = [t for t in candidates if t.get('status') != HELD_STATUS]
+    pool = live or candidates
     return min(pool, key=key) if pool else None
 
 
