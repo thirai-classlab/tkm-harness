@@ -145,7 +145,9 @@ if [ "$tasks_form" = "github-project" ]; then
   fi
   if [ -n "$pm_task" ]; then
     # 会話のリポ (root) で引く (cwd がリポの中の別リポでも、会話のリポの件数を出す)
-    todo_ghp="$(HIRAI_TASK_ROOT="$root" "$pm_task" line 2>/dev/null || true)"
+    # --age: 件数の控えが 10 分より古いときだけ「（N 分前）」を添える (GHP-R7.5。古い hirai-task は --age を断って空になるので、そのときは昔の形で引き直す)
+    todo_ghp="$(HIRAI_TASK_ROOT="$root" "$pm_task" line --age 2>/dev/null || true)"
+    [ -n "$todo_ghp" ] || todo_ghp="$(HIRAI_TASK_ROOT="$root" "$pm_task" line 2>/dev/null || true)"
     [ -n "$todo_ghp" ] && todo="$todo_ghp"
   else
     todo="tkm-harness が入っていない（か壊れている）"

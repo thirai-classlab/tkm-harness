@@ -43,7 +43,9 @@ TASKS_WIDTH = 72
 OWNER_WIDTH = 30
 NOW_WIDTH = 60
 TURN_MAX = 3  # あなたの番の 判断 に番号を並べる数（残りは「ほか N」）
-HUMAN_MARKS = ('[User]', '[操作]')  # 題にこの印がある task は人の作業
+OPERATION_MARK = '[操作]'
+READY_STATUS_NAME = '着手可'
+HUMAN_MARKS = ('[User]', OPERATION_MARK)  # 題にこの印がある task は人の作業
 NO_ASSIGNEE = '—'  # 担当者のいない行の列
 PEOPLE_TITLE_WIDTH = 40  # 人ごとの段の題の幅
 PEOPLE_SHOWN = 3  # 人ごとの段で、状態ごとに題つきで出す件数（超えたら番号だけ先頭 3 件と「ほか N」）
@@ -194,8 +196,10 @@ def pick_next(tasks: list) -> dict | None:
     def key(t: dict):
         order = t.get('order')
         return (order is None, order if order is not None else 0.0, t['number'])
-    live = [t for t in tasks if t.get('status') != HELD_STATUS]
-    pool = live or list(tasks)
+    # 着手可の [操作] は候補に出さない（start <n> で番号を指したときだけ進める。ほかの会話・/goal のループが拾わない。GHP-R3.11）
+    candidates = [t for t in tasks if not (OPERATION_MARK in (t.get('title') or '') and t.get('status') == READY_STATUS_NAME)]
+    live = [t for t in candidates if t.get('status') != HELD_STATUS]
+    pool = live or candidates
     return min(pool, key=key) if pool else None
 
 

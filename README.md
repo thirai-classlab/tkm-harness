@@ -234,7 +234,7 @@ Claude Code で次の 2 行を順に実行します。
 | `skills/github-project/` | GitHub Project の形の規範（正本は Project・3 段・Status 8 値・書き込みはメイン専任・承認カード） |
 | `docs/rules-reference/project-setup.md`・`glossary.md` | 立ち上げの手順と、wave・feature・8 状態の用語 |
 | `hirai-task today` の見回りの書き込み | align・close-parents に加え、**閉じたのに Status が 完了 でない task へ Status=完了 だけを書く**（書き込みが 1 種増える。書くのは今の Status が 進行中・レビュー中・空 で、[操作]・[User] でない task（この repo の行だけ。閉じた理由が not planned・duplicate でも同じ）。[操作]・[User] と、承認待ち・判断待ち・依存待ち・着手可・保留 のまま閉じた行は、今までどおり stuck に番号と題を出すだけ（誤って閉じた・実行していないものがありうる）。書く直前に state・種別・Status・題を読み直し、書く相手でなくなっていれば飛ばす。1 件書くたびに `完了にした: #n（前の Status → 完了）題` を出し、書けない 1 件は理由を出してほかを続け、rate limit・権限の 403 なら残りを打ち切る（rate limit の回は align も一覧だけ）。1 回 5 件・45 秒まで（45 秒を超える前に次を始めないだけで、始めた 1 件は最後まで行う）。次の today は試した所の続きから。align と同じ許可（`- today は書かない: はい`）に従う。today に `--json`・`--dry-run` は無く、付けると exit 2）。**「この repo の行だけ」は完了の書き込みだけの決まり**（align・close-parents は、複数のリポを載せた Project で別 repo の行を絞らない。1.0.0 と同じ）。種別なしの行には直すコマンドを 1 行出し、`set`・`start` は相手の種別が空なら stderr に警告 1 行（止めない。種別の項目が無い Project では、どちらも出さない）。直近 7 日に `no-issue` ラベルで merge した既定の branch 向けの PR を番号で出す（closed の PR 100 件の読みを使い、API を増やさない。100 件で見切れて 0 件のときも「0 件」と出す） |
-| `hirai-task` の feature の単位（HM-R4） | PR と承認の単位は feature。`start`・`review`・`done`・`set <feature> Status 進行中\|レビュー中\|完了` は feature を受ける（着手可の feature だけ start が通り、承認待ち → 着手可は人がボードで行う。wave は今までどおり断る）。`ready` は、開いたコードの task の子が無い着手可の feature も `[feature]` の印とチェックリストの未完の行数つきで出す。`new --from-table` は印（`[操作]`・`[User]`）の無い task の行を issue にせず、親の feature の本文の `## やること` に `- [ ] <id>: <題名>` で並べ、目印に `rows=`・`reads=`（束の和）を書く。`coverage` は `rows=` を起票済みと数え、`show`・`start` は feature の `reads=` を読む束で出す。`after-merge` は `Closes` で閉じた feature（進行中・レビュー中）を 完了 にする |
+| `hirai-task` の feature の単位（HM-R4） | PR と承認の単位は feature。`start`・`review`・`done`・`set <feature> Status 進行中\|レビュー中\|完了` は feature を受ける（着手できるのは着手可の feature だけ。wave は今までどおり断る）。承認待ち → 着手可は、人がボードで行うか、TL が会話で承認したときだけ AI が `hirai-task set <n> Status 着手可 --approved "<出どころ>"` で書く（TL の gh だけ・承認待ちからだけ。先に AI の印つきの「記録:」を issue に残す。4.8.2）。`ready` は、開いたコードの task の子が無い着手可の feature も `[feature]` の印で出す（進みは feature の Status で数え、本文のチェックリストは資料。4.8.2 で未完の行数を外した）。`new --from-table` は印（`[操作]`・`[User]`）の無い task の行を issue にせず、親の feature の本文の `## やること` に `- [ ] <id>: <題名>` で並べ、目印に `rows=`・`reads=`（束の和）を書く。`coverage` は `rows=` を起票済みと数え、`show`・`start` は feature の `reads=` を読む束で出す。`after-merge` は `Closes` で閉じた feature（進行中・レビュー中）を 完了 にする |
 | `hirai-task today` の `nightly_ci` の 1 行 | `.claude/settings.json` の `env` `TKM_HARNESS_NIGHTLY_CI`（予備: `.claude/mode.yml` の `nightly_ci: <workflow のファイル名>`）があるときだけ、`gh run list --event schedule -L 1` の結果を先頭に 1 行出す |
 | `scripts/ghp-path.sh` | 件数の控え（`~/.claude/plugins/data/tkm-harness-tkm-harness/`）を読み書きするシェル関数 |
 
@@ -290,7 +290,7 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
    | | 自動化 |
    |---|---|
    | **On にする 5 本** | Item added to project（issue だけ・Set Status = 承認待ち）／ Pull request linked to issue（Set Status = レビュー中）／ Item closed（issue だけ・Set Status = 完了）／ Auto-add to project（フィルタ `is:pr`）／ Auto-add sub-issues to project |
-   | **Off にする 6 本** | Pull request merged ／ Auto-close issue ／ Item reopened ／ Code changes requested ／ Code review approved ／ Auto-archive items（理由は `docs/rules-reference/project-setup.md` の 3 章。完了は Item closed が付ける・Status だけの変更で issue を閉じない・着手可へ動かすのは人だけ・レビューの出来事で Status を動かさない・アーカイブすると閉じた行が進みの数から消える） |
+   | **Off にする 6 本** | Pull request merged ／ Auto-close issue ／ Item reopened ／ Code changes requested ／ Code review approved ／ Auto-archive items（理由は `docs/rules-reference/project-setup.md` の 3 章。完了は Item closed が付ける・Status だけの変更で issue を閉じない・着手可へ動かすのは人か TL の会話の承認・レビューの出来事で Status を動かさない・アーカイブすると閉じた行が進みの数から消える） |
 
    On/Off は API で読めますが、Set Status とフィルタの値は読めないので、On の 5 本の設定値は画面で目で確かめます
 4. 最後に `hirai-task ready` が動くことを確かめます
@@ -395,11 +395,11 @@ PR の本文の型は、導入先に PR の雛形か本文を見る検査があ�
 | 道具 | すること |
 |---|---|
 | `hirai-task card <番号>` | 本文のカードを読み、形（必要な行・順番・長さ）を確かめて会話の形で出す。問題があれば理由を並べる |
-| `hirai-task card <番号> --sync` | 承認カードの「決めること」「推奨」を、ボードの項目「ひとこと」「推奨」に写す（承認しても今は作業が動かない feature は、その理由も添える）。承認ビューで一覧を並べて選べる。決めるのは本文のカードを開いてから |
-| `hirai-task card --lint` | カードの無い・形の崩れた承認待ち・判断待ち・人の作業を一覧にする（読むだけ。会話の最初に回す） |
-| `/tkm-harness:board` | 「あなたの番」にカードの 1 行目を出し、**承認しても作業が動かない feature**（中身が保留・判断待ちだけ、blocked by がある、子が無い）に理由つきの印を付ける |
+| `hirai-task card <番号> --sync` | 承認カードの「決めること」「推奨」を、ボードの項目「ひとこと」「推奨」に写す（項目が空のときだけ。承認しても今は作業が動かない feature は、その理由も添える）。項目が正で、本文のカードは資料（4.8.2。項目が入っていれば書かず、本文と違えば「本文のカードが項目と違う（項目が正。本文は資料）」と出す）。承認ビューで一覧を並べて選べる |
+| `hirai-task card --lint` | カードの無い・形の崩れた承認待ち・判断待ち・人の作業と、本文のカードが項目「ひとこと」「推奨」と違う行を一覧にする（読むだけ。会話の最初に回す） |
+| `/tkm-harness:board` | 「あなたの番」にカードの 1 行目（承認カードは項目「ひとこと」「推奨」。空なら「ひとこと未記入（card <n> --sync で本文から写せる）」）を出し、**承認しても作業が動かない feature**（中身が保留・判断待ちだけ、blocked by がある）に理由つきの印を付ける（子の task の無い feature は feature 自体を進めるので印を付けない） |
 
-feature を起こすと（`hirai-task new --kind feature`・`new --from-table`）、本文の先頭に承認カードの雛形が入ります。設計メモから埋められる行は埋め、推奨は空けておきます（推奨は AI が案件を読んで書きます。承認する人が書くものではありません）。`hirai-task setup` は項目「ひとこと」「推奨」と、ビュー「人の作業」「人の操作」を足し、承認ビューを「承認待ちの feature だけ」に絞ります。
+feature を起こすと（`hirai-task new --kind feature`・`new --from-table`）、本文の先頭に承認カードの雛形が入ります。設計メモから埋められる行は埋め、推奨は空けておきます（推奨は AI が案件を読んで書きます。承認する人が書くものではありません）。本文のカードが雛形でなければ、起票のときに決めること・推奨を項目「ひとこと」「推奨」にも書きます（`[操作]` も同じ）。`hirai-task setup` は項目「ひとこと」「推奨」と、ビュー「人の作業」「人の操作」を足し、承認ビューを「承認待ちの feature だけ」に絞ります。
 
 ### スマートフォンから進捗を見て、指示する（v2.7.0）
 
@@ -463,7 +463,7 @@ GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf GIT_CONFIG
 
 「どれにするか」は**判断カード**（選択肢・推奨・期限）、人の手が要る作業は**人の作業カード**（やること・手順・終わったら）で頼みます。**同じ型を、頼むすべての場面で使います** — ルール追加、タスクの着手・完了、設計メモの承認、ルールの棚卸し、commit の分割と元に戻せない操作、費用や動きが変わる設定、参照されていないファイルの削除、既存の安全設定への差分の反映、GitHub Project の立ち上げ。型の本体は `docs/rules-reference/approval-template.md`（記入例 5 つと、悪い例→良い例つき）で、**常時読まれる場所にはカードの名前と 1 行目の形だけ**を置いています。この型は **`/init` が導入先の `docs/rules-reference/` にも配置します**（進め方の用語集 `glossary.md` はタスク管理の機能 にあり、`/init` は配置しません）。すでに入っている環境では `/update` が、写しが古い型のままかを見分け、置き換えてよいかを承認カードで伺います（元の写しは `.bak` に残します）。
 
-GitHub Project でやることを管理するリポでは、**着手の承認はボードの承認ビューで受けます**。feature の本文の先頭に承認カードを置き、項目「ひとこと」「推奨」に写すので、ボードの表で一覧を並べて選べます。承認ビューのこの 2 列は `/tkm-harness:project-setup`（`hirai-task setup`）が出します（今の列は消さず末尾に足します。v2.8.1。スマートフォンの GitHub アプリでこの列がどう見えるかは未確認です）。決めるのは本文のカード（7 行）を開いてからです。答え方は 4 つです — **承認する**: 状態を「着手可」に ／ **条件つきで承認する**: 「着手可」にして条件をコメント ／ **承認しない**: 「保留」にして理由をコメント ／ **直して出し直す**: 直してほしい点をコメント（AI が次の会話の最初に拾ってカードを直します）。会話や PR では着手の承認を求めません（PR の取り込みは出来上がりの確認です）。
+GitHub Project でやることを管理するリポでは、**着手の承認はボードの承認ビューで受けます**。feature の本文の先頭に承認カードを置き、項目「ひとこと」「推奨」に写すので、ボードの表で一覧を並べて選べます。承認ビューのこの 2 列は `/tkm-harness:project-setup`（`hirai-task setup`）が出します（今の列は消さず末尾に足します。v2.8.1。スマートフォンの GitHub アプリでこの列がどう見えるかは未確認です）。決めるのは本文のカード（7 行）を開いてからです。答え方は 4 つです — **承認する**: 状態を「着手可」に ／ **条件つきで承認する**: 「着手可」にして条件をコメント ／ **承認しない**: 「保留」にして理由をコメント ／ **直して出し直す**: 直してほしい点をコメント（AI が次の会話の最初に拾ってカードを直します）。PR では着手の承認を求めません（PR の取り込みは出来上がりの確認です）。TL が会話で着手を承認したときだけ、AI が `hirai-task set <n> Status 着手可 --approved "<出どころ>"` で、先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を issue に残してから「着手可」にします（TL の gh だけ・承認待ちからだけ。`hirai-task today` が直近 24 時間の分を出します。4.8.2）。
 
 （`/clear` と「閉じて開き直す」が細かい点まで完全に同じかどうかは、公式ドキュメントに書かれていません。迷うときは閉じて開き直すほうが確実です。）
 
