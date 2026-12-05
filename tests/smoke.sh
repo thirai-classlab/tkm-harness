@@ -4437,7 +4437,7 @@ APPRGH
   chmod +x "$ht_home/apprgh/gh"
   printf '# c\n\nid_prefix: CHAT\ndomain: chat\nstatus: 現在形\nrev: 1\n\n## 7. 要件と受入\n\n### 要件 CHAT-R1: 一つ\n- CHAT-R1.1 Given a When b Then c\n\n## 8. 上の層との差分\n' > "$ht_home/dmtree/docs/4-domains/chat/README.md"
   printf '# d\n\nid_prefix: ATT\ndomain: chat\nstatus: 承認\napproved_at: 2026-10-01（PR #9 の merge で承認）\nmerged_into:\n\n## 2. 目指す状態\n\n### 追加された要件\n\n### 要件 ATT-R1: 二つ\n- ATT-R1.1 Given a When b Then c\n\n## 3. 変える\n' > "$ht_home/dmtree/docs/draft/att.md"
-  ht_out="$(cd "$ht_home" && env HOME="$ht_home" PATH="$ht_home/apprgh:$PATH" HIRAI_TASK_REPO=o/r TKM_HARNESS_TL=example-tl HIRAI_TASK_ROOT="$ht_home/dmtree" python3 "$PM/bin/hirai-task" design-merge "$ht_home/dmtree/docs/draft/att.md" 2>&1)"; ht_rc=$?
+  ht_out="$(cd "$ht_home" && env HOME="$ht_home" PATH="$ht_home/apprgh:$PATH" HIRAI_TASK_REPO=o/r HC_TL=example-tl HIRAI_TASK_ROOT="$ht_home/dmtree" python3 "$PM/bin/hirai-task" design-merge "$ht_home/dmtree/docs/draft/att.md" 2>&1)"; ht_rc=$?
   { [ "$ht_rc" -eq 0 ] && grep -q '^status: 取り込み済み' "$ht_home/dmtree/docs/draft/att.md" \
       && grep -q '^rev: 2' "$ht_home/dmtree/docs/4-domains/chat/README.md" \
       && grep -q '### 要件 ATT-R1: 二つ' "$ht_home/dmtree/docs/4-domains/chat/README.md"; } \
