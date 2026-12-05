@@ -2730,6 +2730,8 @@ def verify_stage_approval(
     tl = _approval_tl()
     if not tl:
         return 'refused', APPROVAL_NO_TL
+    if not REPO:  # design-merge は repo の判定を通らずに来る。リポを決められなければ GitHub を引かない
+        return 'refused', _NO_REPO_MESSAGE
     rel = _repo_relative(path, root)
     try:
         facts = _pr_approval_facts(number, cache)
@@ -7923,7 +7925,7 @@ def main(argv: list[str]) -> int:
         ' [--out <path>] [--refresh | --from <json>]\n'
         '           setup [--title <名前>] [--from-template <owner>/<番号>] [--apply] [--json]\n'
         '           card <issue> [--sync] | card --lint\n'
-        '           line [--refresh]\n'
+        '           line [--refresh] [--age]\n'
         '           onboarding [--refresh] [--json] [--confirm hierarchy]'
     )
     if not argv:
@@ -7933,7 +7935,7 @@ def main(argv: list[str]) -> int:
         return _run_selftest()
     if sub == 'line':  # 控えを読むだけ。GitHub も repo の判定も要らない（土台の session-start・statusline が呼ぶ）。
         return cmd_line(tail)
-    if sub == 'design-merge':  # ローカルの file だけを書く。GitHub も repo の判定も要らない。
+    if sub == 'design-merge':  # ローカルの file だけを書く。GitHub は承認の読み（GET。GHP-R2.9）だけで、リポが決まらなければ断る。
         return cmd_design_merge(tail)
     if sub == 'board':  # 引数は gh より先に確かめる。--from は repo の判定も要らない（cmd_board が見る）。
         return cmd_board(parse_board_args(tail))
