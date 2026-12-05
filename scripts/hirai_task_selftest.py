@@ -389,7 +389,7 @@ def _fake_field_defs(*, include_kind: bool = True) -> list[dict]:
     return defs
 
 
-_SINGLE_SELECT_KEY_TO_FIELD = {'status': 'Status', 'kind': gh_task.KIND_FIELD}
+_SINGLE_SELECT_KEY_TO_FIELD = {'status': 'Status', 'kind': gh_task.KIND_FIELD, 'recommend': gh_task.CARD_RECOMMEND_FIELD}
 
 
 def _write_item_body(
@@ -409,6 +409,9 @@ def _write_item_body(
                 '__typename': 'ProjectV2ItemFieldSingleSelectValue', 'name': value,
                 'field': {'name': field_name},
             })
+    if field_kwargs.get('headline'):  # 項目「ひとこと」（TEXT。承認カードの決めること）
+        field_values.append({'__typename': 'ProjectV2ItemFieldTextValue', 'text': field_kwargs['headline'],
+                             'field': {'name': gh_task.CARD_HEADLINE_FIELD}})
     blockers = blockers or []
     issue = {
         'title': title,
@@ -871,6 +874,7 @@ def make_command_gh(
                 body=bodies.get(number, ''),
                 state=item.get('state', 'OPEN'), parent_number=item.get('parent_number'),
                 status=item.get('status', ''), kind=item.get('kind', ''),
+                headline=item.get('headline', ''), recommend=item.get('recommend', ''),
                 blockers=(
                     [(n, 'OPEN') for n in (extras.get(number) or {}).get('blocked_by_open_numbers', [])]
                     + [(n, 'CLOSED') for n in (extras.get(number) or {}).get('blocked_by_closed_numbers', [])]
@@ -1181,6 +1185,43 @@ def _board_checks(t, tmp_dir: str) -> None:
         t('GHP-R4.7 board: 「出た」は wave が閉じたか完了で子孫が済んだもの。開いた wave・子孫が未完了の閉じた wave は、本文に exit 0 の行があっても出ていない',
           _board_exit_reads_status_like_today)
 
+        def _board_cards_read_fields() -> None:
+            # GHP-R6.1・R6.2: 承認カードの決めること・推奨は項目「ひとこと」「推奨」から読む。項目が空なら本文の値は出さず未記入と出す
+            card = ('<!-- card:approval -->\n**決めること**: 本文の決めること。**推奨**: 承認する\n**目的**: 迷わない\n'
+                    '**位置**: 段「基盤」の一部\n**承認すると**: 直す。戻せる\n**しないと**: 今のまま\n**注意**: 推測\n**詳しく**: #900\n<!-- /card -->\n')
+            def it(number, **extra):
+                return {'number': number, 'type': 'Issue', 'kind': 'feature', 'status': gh_task.PENDING_STATUS, 'state': 'OPEN',
+                        'title': f'F{number}', 'parent_number': None, 'repo': gh_task.REPO, **extra}
+            items = [it(21, headline='項目の決めること', recommend='条件つき'), it(22), it(23)]
+            snap = {'items': items, 'repo': gh_task.REPO, 'extras': {}, 'bodies': {21: card, 22: card}, 'project': 1,
+                    'fetched_at': 'x', 'fetched_epoch': 0}
+            cards = gh_task.board_view(snap, 'test')['cards']
+            assert (cards[21]['decide'], cards[21]['recommend']) == ('項目の決めること', '条件つき'), cards[21]
+            assert cards[22]['decide'] == 'ひとこと未記入（card 22 --sync で本文から写せる）' and cards[22]['recommend'] == '', cards[22]
+            assert '本文の決めること' not in str(cards), cards
+            assert cards[23]['has_card'] is False, cards[23]
+
+        t('GHP-R6.1・R6.2 board: 承認カードは項目「ひとこと」「推奨」の値を出し、項目が空なら「ひとこと未記入（card <n> --sync で本文から写せる）」',
+          _board_cards_read_fields)
+
+        def _progress_counts_childless_feature() -> None:
+            # GHP-R9.1: 子の task の無い feature は、本文のチェックの数でなく feature 1 件の Status で進みに数える
+            def it(number, kind, status, parent=None, state='OPEN'):
+                return {'number': number, 'type': 'Issue', 'kind': kind, 'status': status, 'state': state,
+                        'title': f'row {number}', 'parent_number': parent, 'repo': gh_task.REPO}
+            items = [it(1, 'wave', ''), it(2, 'feature', gh_task.IN_PROGRESS_STATUS, 1),
+                     it(3, 'feature', gh_task.READY_STATUS, 1), it(4, 'task', gh_task.DONE_STATUS, 3, 'CLOSED'),
+                     it(5, 'task', gh_task.IN_PROGRESS_STATUS, 3)]
+            body = '## やること\n- [x] PZ-06: 一\n- [ ] PZ-07: 二\n'
+            snap = {'items': items, 'repo': gh_task.REPO, 'extras': {}, 'bodies': {2: body}, 'project': 1,
+                    'fetched_at': 'x', 'fetched_epoch': 0}
+            board_mod = gh_task._load_board_module()
+            row = board_mod.wave_row(board_mod.build(gh_task.board_view(snap, 'test')), 1)
+            assert row['total'] == 3 and row['counts'] == {gh_task.IN_PROGRESS_STATUS: 2, gh_task.DONE_STATUS: 1}, row
+
+        t('GHP-R9.1 board・load の進み: 子の task の無い feature は feature 1 件の Status で数える（本文のチェックは数えない）',
+          _progress_counts_childless_feature)
+
         def _summary_counts() -> None:
             fresh()
             rc, out = _run_main(['board', '--text'])
@@ -1352,7 +1393,7 @@ def _board_checks(t, tmp_dir: str) -> None:
             lines = out.splitlines()
             assert max(len(line) for line in lines) <= 44, f'1 行が長い: {max(lines, key=len)!r}'
             assert all(line.count('|') <= 4 for line in lines), '表が 3 列を超えた'
-            for want in ('### あなたの番', '承認待ちの feature（ボードで着手可に） 1', '- #21 画面をそろえる作業を始めるか', '  推奨 承認する', '判断待ち（裁定する） 1',
+            for want in ('### あなたの番', '承認待ちの feature（ボードで着手可に） 1', '- #21 ひとこと未記入', '判断待ち（裁定する） 1',
                          '[User] の作業 1', '### 止まっている 9', '| 着手可だが着手できない | 3 |',
                          '- #31 T31 自分が止められている（自分の待ち）', '- #35 T35 feature をまたいで待つ ← #40'):
                 assert want in out, f'要約に「{want}」が無い:\n{out}'
@@ -4002,9 +4043,9 @@ def _card_checks(t, tmp_dir: str) -> None:
         use(log=log)
         rc, out = _run_main(['card', '809', '--sync'])
         assert rc == 0, f'exit {rc}: {out}'
-        assert ('item-update', 'F_ひとこと', '画面をそろえる作業を始めるか（今は動かない: 子の作業が無い）') in log, log
+        assert ('item-update', 'F_ひとこと', '画面をそろえる作業を始めるか') in log, log
 
-    t('card --sync: 承認しても動かない feature は「ひとこと」の末尾に今は動かない理由を付ける', _card_sync_marks_stalled)
+    t('GHP-R9.4 card --sync: 子の task の無い feature も、作業の単位は feature なので「今は動かない」を付けない', _card_sync_marks_stalled)
 
     def _card_sync_checklist_not_stalled() -> None:
         original = bodies[809]
@@ -4036,17 +4077,62 @@ def _card_checks(t, tmp_dir: str) -> None:
     t('card --sync: 項目が無い（exit 2・setup の案内）・カードの形が悪い（exit 1）・判断カード（exit 2）は書かない',
       _card_sync_refuses)
 
+    def _card_sync_only_fills_empty_fields() -> None:
+        # GHP-R6.4: --sync は項目が空のときだけ書く。違うときは書かずに「本文のカードが項目と違う（項目が正。本文は資料）」
+        log: list = []
+        use(log=log)
+        rc, out = _run_main(['card', '814', '--sync'])
+        assert rc == 1 and '#814 本文のカードが項目と違う（項目が正。本文は資料）' in out, f'exit {rc}: {out}'
+        assert not [w for w in log if w[0] in ('item-update', 'graphql-update')], f'項目が正なのに書いた: {log}'
+        same = [dict(i, headline='画面をそろえる作業を始めるか') if i['number'] == 814 else i for i in _card_items()]
+        log = []
+        use(same, log=log)
+        rc, out = _run_main(['card', '814', '--sync'])
+        assert rc == 0 and '項目は本文のカードと同じ' in out, f'exit {rc}: {out}'
+        assert not [w for w in log if w[0] in ('item-update', 'graphql-update')], f'同じなのに書いた: {log}'
+
+    t('GHP-R6.4 card --sync: 項目が空のときだけ書き、違うときは書かずに「本文のカードが項目と違う（項目が正。本文は資料）」', _card_sync_only_fills_empty_fields)
+
+    def _new_writes_card_fields() -> None:
+        # GHP-R6.3: new で feature・[操作] を起票するとき、本文のカードと同じ値を項目「ひとこと」「推奨」にも書く（雛形の値は書かない）
+        card = ('<!-- card:approval -->\n**決めること**: 画面を直すか。**推奨**: 条件つき（文言を先に決める）\n**目的**: 迷わない\n'
+                    '**位置**: 段「基盤」の一部\n**承認すると**: 直す。戻せる\n**しないと**: 今のまま\n**注意**: 推測\n**詳しく**: #900\n<!-- /card -->\n')
+        for title, kind_args, parent, body, want in (
+            ('新しい feature', ['--kind', 'feature'], dict(title='基盤', status='', kind='wave'), card, [('画面を直すか', '条件つき')]),
+            (f'{gh_task.OPERATION_MARK} 本番へ出す', [], dict(title='F', status=gh_task.READY_STATUS, kind='feature'), card, [('画面を直すか', '条件つき')]),
+            ('雛形の feature', ['--kind', 'feature'], dict(title='基盤', status='', kind='wave'), '## 範囲\n画面', []),
+        ):
+            seen: list = []
+            saved = getattr(gh_task, '_write_card_fields', None)
+            gh_task._write_card_fields = lambda pn, n, decide, option: seen.append((decide, option))
+            gh_task.run_gh = make_write_gh(
+                {950: dict(title=title, status=gh_task.PENDING_STATUS, kind=''), 900: parent},
+                field_defs=_card_field_defs(),
+                rest_handler=lambda m, p, b: (
+                    {'number': 950, 'id': 950950} if (m, p) == ('POST', f'repos/{gh_task.REPO}/issues') else
+                    {'sub_issues_summary': {'total': 1}} if (m, p) == ('GET', f'repos/{gh_task.REPO}/issues/900') else
+                    {'milestone': None, 'body': ''} if (m, p) == ('GET', f'repos/{gh_task.REPO}/issues/950') else {}))
+            try:
+                with redirect_stdout(io.StringIO()):
+                    gh_task.cmd_new([title, *kind_args, '--parent', '900', '--body', body])
+            finally:
+                gh_task._write_card_fields = saved
+            assert seen == want, f'{title}: 項目に書いた値 {seen}（期待 {want}）'
+
+    t('GHP-R6.3 new: feature・[操作] を起票するとき、本文のカードの決めること・推奨を項目「ひとこと」「推奨」にも書く（雛形は書かない）',
+      _new_writes_card_fields)
+
     def _card_lint_classifies() -> None:
         use()
         rc, out = _run_main(['card', '--lint'])
         assert rc == 1, f'問題があるのに exit {rc}: {out}'
-        for needle in ('#801', '#803', '#805', '#810', '#813', '#814', '人の作業カードが無い', '項目「ひとこと」が本文のカードと違う'):
+        for needle in ('#801', '#803', '#805', '#810', '#813', '#814', '人の作業カードが無い', '本文のカードが項目と違う（項目が正。本文は資料）'):
             assert needle in out, f'「{needle}」が無い: {out}'
         for absent in ('#800 ', '#802 ', '#804', '#806', '#811', '#815', '#816'):
             assert absent not in out, f'問題の無い・対象外の行が出た（{absent}）: {out}'
         assert out.splitlines()[1].startswith('要約: '), f'先頭に要約が無い: {out}'
         assert '承認カード 5 件中 3 件に問題' in out and '判断カード 3 件中 2 件に問題' in out, out
-        assert '警告' in out and '#809' in out and '承認しても動かない' in out, f'動かないのに推奨が承認するの警告が無い: {out}'
+        assert '承認しても動かない' not in out, f'子の無い feature を「承認しても動かない」とした（GHP-R9.4）: {out}'
         assert out.index('#813') < out.index('#801'), f'期限の近い判断から並べていない: {out}'
         use([i for i in _card_items() if i['number'] in (800, 802, 804, 811)])
         rc, out = _run_main(['card', '--lint'])
@@ -4070,12 +4156,11 @@ def _card_checks(t, tmp_dir: str) -> None:
         assert reasons[10] == '', f'先の wave が未了でも承認すれば子は動くので止まる理由にしない: {reasons}'
         assert '人の作業' in reasons[20] and '保留' in reasons[20], reasons
         assert reasons[30] == '', reasons
-        assert '子の open の task が無い' in reasons[40], reasons
-        assert [gh_task.STALL_SHORT[r] for r in (reasons[20], reasons[40])] == \
-            ['子が人の作業だけ', '子の作業が無い'], '短い言い方が理由と合っていない'
-        assert not hasattr(gh_task, 'STALL_WAVE'), '止まる理由から外した STALL_WAVE が残っている'
+        assert reasons[40] == '', f'子の task の無い feature を止まりにした（作業の単位は feature。GHP-R9.4）: {reasons}'
+        assert gh_task.STALL_SHORT[reasons[20]] == '子が人の作業だけ', '短い言い方が理由と合っていない'
+        assert not hasattr(gh_task, 'STALL_WAVE') and not hasattr(gh_task, 'STALL_NO_TASK'), '止まる理由から外したものが残っている'
 
-    t('board: 承認しても動かない feature の理由（子が保留と人の作業だけ・子が無い。先の wave は理由にしない）', _stall_reasons)
+    t('board: 承認しても動かない feature の理由（子が保留と人の作業だけ。子が無い・先の wave は理由にしない。GHP-R9.4）', _stall_reasons)
 
     def _board_shows_cards() -> None:
         calls: list = []
@@ -4085,17 +4170,18 @@ def _card_checks(t, tmp_dir: str) -> None:
         gh_task.run_gh = make_console_gh(calls)
         rc, summary = _run_main(['board', '--summary'])
         assert rc == 0, summary
-        assert '画面をそろえる作業を始めるか' in summary and '推奨 承認する' in summary, f'#21 のカードが無い: {summary}'
+        assert '- #21 ひとこと未記入' in summary, f'#21 の項目が空なのに未記入と出ない（要約は切り詰める）: {summary}'
+        assert '画面をそろえる作業を始めるか' not in summary, f'項目が空なのに本文の値を出した（GHP-R6.2）: {summary}'
         assert 'カード無し' in summary, f'#36（判断待ち・カード無し）の印が無い: {summary}'
         rc, text = _run_main(['board', '--text'])
         line21 = next((x for x in text.splitlines() if x.startswith('  - feature #21 ')), '')
-        assert 'カード: 画面をそろえる作業を始めるか（推奨 承認する）' in line21, f'--text の feature の行: {line21}'
+        assert 'カード: ひとこと未記入（card 21 --sync で本文から写せる）' in line21, f'--text の feature の行: {line21}'
         rc, _out = _run_main(['board'])
         with open(gh_task.BOARD_HTML, encoding='utf-8') as f:
             page = f.read()
-        assert '承認と判断の待ち' in page and '画面をそろえる作業を始めるか' in page and 'カード無し' in page, page[:400]
+        assert '承認と判断の待ち' in page and 'ひとこと未記入' in page and 'カード無し' in page, page[:400]
 
-    t('board: あなたの番・--text・HTML に、カードの決めることと推奨（無ければ「カード無し」）を出す', _board_shows_cards)
+    t('board: あなたの番・--text・HTML に、カードの決めることと推奨（項目が空なら「ひとこと未記入」・カードが無ければ「カード無し」）を出す', _board_shows_cards)
 
     def _board_lists_operation_approvals() -> None:
         def it(number, kind, status, parent=None, title=None):
@@ -4705,11 +4791,11 @@ def _feature_checks(t, tmp_dir: str) -> None:
         lines = out.getvalue().splitlines()
         feats = {int(m.group(1)): line for line in lines if (m := re.match(r'\s+#(\d+)\s+\[feature\] ', line))}
         assert sorted(feats) == [1, 4, 9], f'出す feature は 1・4・9 のはず: {out.getvalue()!r}'
-        assert 'チェックリスト未完 2 行' in feats[1] and 'チェックリスト未完 1 行' in feats[4] and '未完 0 行' in feats[9], feats
+        assert not any('未完' in line for line in feats.values()), f'本文の未完の行数を添えた（GHP-R9.2）: {feats}'
         assert any(re.match(r'\s+#3\s+\[feature #2\] ', line) for line in lines), 'task の行が今までの形でない'
         assert '着手可 4 件' in out.getvalue(), out.getvalue()
 
-    t('HM-R4.2 ready: 開いたコードの task の子が無い着手可の feature を、印とチェックリストの未完の行数つきで出す', _ready_lists_features)
+    t('HM-R4.2・GHP-R9.2 ready: 開いたコードの task の子が無い着手可の feature を [feature] の行で出す（本文の未完の行数は添えない）', _ready_lists_features)
 
     # ── HM-R4.3: 表のコードの行は feature の本文のチェックリストへ ──
     def _draft(name: str, rows_text: str) -> str:
@@ -4776,9 +4862,9 @@ def _feature_checks(t, tmp_dir: str) -> None:
         path = _draft('chk-empty.md', '| CHK-F1 | feature | — | 画面を作る | wave #700 | — | — | — |\n')
         rc, out, calls, _ = _run_table(path)
         assert rc == 0 and len(calls) == 1, out
-        assert '子の作業が無い' in calls[0]['body'] and 'rows=' not in calls[0]['body'], calls[0]['body']
+        assert '子の作業が無い' not in calls[0]['body'] and '動かない' not in calls[0]['body'] and 'rows=' not in calls[0]['body'], calls[0]['body']
 
-    t('HM-R4.3 new --from-table: チェックリストの行も子の task も無い feature は、今までどおり「子の作業が無い」と出す', _table_feature_without_rows_still_stalls)
+    t('GHP-R9.4 new --from-table: チェックリストの行も子の task も無い feature も「子の作業が無い」とは出さない（作業の単位は feature）', _table_feature_without_rows_still_stalls)
 
     def _table_rows_for_existing_feature() -> None:
         path = _draft('chk-old.md', (
@@ -4901,6 +4987,18 @@ def _feature_checks(t, tmp_dir: str) -> None:
         assert [r['id'] for r in none['missing'][0][1]] == ['CHK-01', 'CHK-02'], none['missing']
 
     t('HM-R4.4 coverage: feature の目印の rows= の id を起票済みと数える（rows= が無ければ漏れとして出す）', _coverage_counts_rows)
+
+    def _coverage_rows_show_feature_status() -> None:
+        # GHP-R9.3: rows= にある表の行は「起票済み（#N の行。進みは #N の Status: <値>）」と出す
+        lines = _cov_text(
+            '| CHK-F1 | feature | — | 画面 | wave #700 | — | — | — |\n'
+            '| CHK-01 | task | FE | 一 | CHK-F1 | — | R1 | ok |')
+        body = '## やること\n<!-- rmp-task: id=CHK-F1 src=cov@PR9 rows=CHK-01 -->\n'
+        found = gh_task.coverage_findings({'cov': lines}, [{'number': 50, 'state': 'OPEN', 'status': '進行中',
+                                                            'mark': gh_task.parse_task_mark(body)}])
+        assert gh_task.coverage_rows_text(found) == ['cov: CHK-01 は起票済み（#50 の行。進みは #50 の Status: 進行中）'], found.get('rows_filed')
+
+    t('GHP-R9.3 coverage: feature の目印の rows= の行は「起票済み（#N の行。進みは #N の Status: <値>）」と出す', _coverage_rows_show_feature_status)
 
     def _table_mark_ids_counts_rows() -> None:
         bodies = {
