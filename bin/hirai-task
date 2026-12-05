@@ -31,7 +31,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   末尾に ` [旧い形]` を付ける（読む束を出せない issue。#829）。
   pending は承認待ちの feature、blocked は判断待ち・依存待ち・保留の task を出す。
   着手可の feature で、開いた blocked by が無く、子に開いた「コードの task」（`[操作]`・`[User]` の無い task）が
-  無いものも `[feature]` の行で出す（作業が本文のチェックリストにある feature。未完の行数つき。HM-R4.2）。
+  無いものも `[feature]` の行で出す（作業の単位は feature。本文のチェックリストの未完の行数は添えない。HM-R4.2・GHP-R9.2）。
   board の「着手できる」もこの feature を数え、ready と同じ数にする。
 
   Project の在り処は Repository.projectsV2 から引く。0 件なら「無し」、
@@ -76,7 +76,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   応答のものを使う（GraphQL と共通とは仮定しない）。どちらも
   `GET .../projectsV2/{n}/fields` から取り、gh-fields-rest.json に控える
   （rest_field・rest_option_id）。add は入れた直後の行が検索に出ないことがあるので、
-  POST の応答の id をそのまま PATCH に使う。start --approved・reopen は最初の副作用の
+  POST の応答の id をそのまま PATCH に使う。reopen は最初の副作用の
   前に id を引く。align・today の完了書き込みも同じ経路で書く。close-parents は項目の値を書かない
   （issue の state を REST で閉じるだけ）。new 自身の項目の書き込みは GraphQL のまま
   （作った直後の行が REST の検索に載る速さは未確認のため）。
@@ -104,7 +104,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   coverage は目印の rows= の id を起票済みと数える（HM-R4.4）。
 
   approve は廃止: 「approve は廃止。feature をボードで着手可に」と出して
-  exit 2。feature の承認待ち→着手可は人だけが動かす（着手可の feature の子の承認待ちは
+  exit 2。feature の承認待ち→着手可は、人がボードで動かすか TL の会話の承認を受けて set … --approved（着手可の feature の子の承認待ちは
   align が動かすか、start が進行中へ進める）。
 
   set・start・review・done・reopen の守り: 種別=wave は動かさない（align・close-parents か、ボードの役目）。
@@ -114,7 +114,7 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   set は Status と種別だけを受け付ける。
   task を着手可・進行中にしてよいかの判定は 1 つ（task_not_startable_reason）。条件は全部:
   種別が task（空を含む）で、目印が無い／親の feature があり、種別が feature で、着手可・進行中・レビュー中のどれか
-  （進行中・レビュー中は feature を start したあとの子の `[操作]` を start --approved で進めるため。完了は含めない）／
+  （進行中・レビュー中は feature を start したあとに残る子の `[操作]` を着手可にするため。完了は含めない）／
   自分と親の feature に未完了の blocked by が無い（先の wave は見ない。親が着手可の feature なら wave の門を越えてよい。ADR-0760）。
   align が「着手可へ」と出す子だけを通し、「依存待ち」と出す子は断る。いつ子になったかは
   問わない。断るときは理由（親の番号と今の Status・blocked by の番号など）を出して exit 2。
@@ -125,21 +125,28 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
     進行中・レビュー中・完了のときだけ（それ以外は exit 2。レビュー中を踏み台に 2 手で進行中へ
     回れないようにする。done・reopen・today の完了書き込みはこの守りの外）。着手可・進行中へ書くとき、
     閉じた issue は断る（reopen を案内）。
-  - start（`--approved` なし）: 閉じた issue は断る。着手可の task は親を見ずに進行中へ進める
+  - start: 閉じた issue は断る。`--approved` は無くなった（どの task でも exit 2 で、ボードか会話の承認〔set … --approved〕を
+    案内し、何も書かない。GHP-R3.1）。着手可の task は親を見ずに進行中へ進める
     （見るのは自分の未完了の blocked by だけ。2.1.0 のまま。ただし未完了の blocker がすべて同じ親 feature の
     子で Status が進行中・レビュー中なら通す。依存待ちの task もこの場合は進められる。前の task が承認待ち・
     着手可・依存待ち、または別の feature の blocker は完了まで止める。branch の commit は見ない。2.5.0・#829）。承認待ちの task は、この判定を
-    通るときだけ進行中へ進める（目印つきは start --approved を案内）。ほかの Status は exit 2
+    通るときだけ進行中へ進める（承認待ちの目印つきは「着手可になってから」と、ボードか会話の承認を案内。GHP-R3.6）。
+    着手可の `[操作]` は start <n> で番号を指したときだけ進む（ready には出ない。GHP-R3.11）。ほかの Status は exit 2
     （進行中の task には「別の会話が進行中の可能性。続きなら show <n> で読む束を出す」を添える。#829）。
     目印の rev の差に加え、読む束の検出（DS-R8.2・#829）でも Status を書く前に exit 2 で「着手不可: …」と断る:
     reads= がある issue は束の各 path の file に `[要判断: …]` の印がある／先頭の status が失効・取り込み済み。
     reads= が無い issue は目印の src= の提案（docs/draft/<slug>.md）の status が失効・取り込み済みのときだけ。
+    着手可の task の `[要判断]` だけは、止める前に Status を判断待ちに書いて 1 件読み直し、「判断の issue を
+    blocked by に張る（gh で）。決まったら人がボードで着手可に戻す」を出す（GHP-R5.1。ready に出たまま断り続けない）。
     `start <n> --reread`（#829）は AI が読む束を読み直した宣言。止まる理由が rev の差なら目印の `rev=` を今の版へ、
     取り込み済みの提案なら `reread=<yyyy-mm-dd>` を足して（本文の先頭の目印の行だけを書き換え、PATCH 1 回）から、
     通常の start と同じ検査を通して着手する。失効・[要判断]・見出しなしは --reread でも止める。止まる理由が無ければ
     目印は書き換えない。目印の書き直し → Status の順（Status が落ちても次の start が通る）。
-    `--approved` は `[操作]` の task に限り、着手可・承認待ちからだけ進行中にでき、本文に
-    出どころを 1 行残す。
+  - set <n> Status 着手可 --approved <出どころ>（GHP-R3）: TL が会話で着手を承認したのを受けて AI が打つ。gh の login が
+    TKM_HARNESS_TL のときだけ、承認待ちからだけ（feature は開いた blocked by が 0 件、task は task_not_startable_reason を
+    目印を見ずに通るとき。[User]・wave は断る）。先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を
+    issue に残し（直近 24 時間に同じ記録があれば 2 本目は書かない）、そのあと Status を着手可に書いて 1 件読み直す。
+    出どころは 1 行・200 字まで。
     ほかの人だけが担当の task（Assignees に自分以外が居て自分が居ない。4.3.0）は、どの start でも exit 2 で
     「#n は <名前> が担当。取るなら --take」と断る。`--take` を付けたときだけ通る。`ready` はその task を一覧から外し、末尾に 1 行で出す。
   - reopen: 閉じた issue だけを受け付ける。着手可へは set と同じ判定を通し、進行中へは自分の
@@ -152,12 +159,12 @@ memos / today / after-merge）:
     （無ければ既定で 24 時間前から）。
 
   close-parents: 直下の子が 1 件以上あり（REST の issues/{親}/sub_issues が 1 件以上）、
-    全部閉じた（閉じた理由は問わない・not planned も閉じた数に入れる）種別 feature・wave の issue を閉じる。本文に「- 常設: はい」とある
-    wave は飛ばす（終わりの無い親）。Status は書かない（進み具合は帯で見る）。
+    全部閉じた（閉じた理由は問わない・not planned も閉じた数に入れる）種別 feature の issue を閉じる。wave は閉じない
+    （wave を完了にする・閉じるのは人。ボードで。GHP-R4.5）。Status は書かない（進み具合は帯で見る）。
 
   unblocked: 一覧を出すだけで書かない。対象は依存待ちの task のうち、task 自身と
     親の feature に未完了の blocked by が無いもの。先祖の wave を止める wave が「出た」
-    （子孫の条件と「出る条件のコマンド」の行）を満たさなくても、親が種別 feature で着手可なら
+    （wave が閉じたか Status=完了 で、子孫の task が完了・保留だけ。GHP-R4.1）を満たさなくても、親が種別 feature で着手可なら
     出し、note に「先の wave #N が出ていないが feature #M が着手可なので通した」を付ける
     （ADR-0760）。親の feature が着手可でないときは、今までどおり wave が出るまで出さない。
     戻すのは呼び出し側（AI）が `set <n> Status <値>` で行う。
@@ -200,9 +207,12 @@ memos / today / after-merge）:
         との突き合わせ）・種別が空の行（直すコマンドを 1 行添える）・種別が task・feature で
         親が無い行（wave・設計メモは親なしを数えない）
       ・stuck: ready_warnings と同じ 3 種 + 「着手可なのに親の feature が承認待ち」
-      ・wave-holds: OPEN の wave だけを見る。子孫が 1 件以上あり、子の条件は満たしたが、
-        本文に「出る条件のコマンド」の行が無い wave（子孫 0 件の新しい wave は
-        「満たした」に数えない。「- 出る条件のコマンド: なし（人の判断）」の行を持つ wave は出さない）
+      ・wave-holds: 出ていない wave のうち人がボードで動かすもの。子孫が済んだのに開いていて完了でない wave は
+        「#N の子は終わった。出る条件を確かめて、ボードで wave を完了にする」、閉じたのに子孫に未完了の task が
+        ある wave は「#N は閉じたが子孫 #m が未完了」（GHP-R4.2・R4.3。子孫 0 件の新しい wave は「済んだ」に数えない。
+        Status=保留 の wave は出さない。R4.6。本文の「出る条件のコマンド」の行は読まない。R4.4）
+      ・読む束に要判断がある task: 開いた task の読む束にその task の要件の `[要判断]` があれば番号・path・行と、
+        判断待ちでなければ「判断待ちにする: hirai-task set <n> Status 判断待ち」（書かない。coverage も同じ。GHP-R5.3）
       ・merged-designs: merge された（base は問わない。design-and-feature の設計の PR は base が機能の branch）、本文に DESIGN_PR_MARKER の印か「種別: 設計・決定の文書」の行がある PR のうち、
         gh-merged-designs-since.json の since 以降のもの（簡易版。「起票済みか」までは
         判定しない。診断のための一覧であり、判断は人が行う）
@@ -241,7 +251,7 @@ memos / today / after-merge）:
     align   : {"align": [{"feature": <int>, "moves": [{"number": <int>,
                "to": "着手可"|"依存待ち", "from": "承認待ち"|"着手可"}, ...],
                "skipped": [<int>, ...]}, ...]}
-    close-parents: {"close_parents": [{"number": <int>, "kind": "feature"|"wave",
+    close-parents: {"close_parents": [{"number": <int>, "kind": "feature",
                "children_total": <int>}, ...]}
     どちらも「今の対象」を表す（dry-run の計算を JSON にしたもの）。`--json` は
     書き込まないので、実際に書いたかどうかとは無関係（上の「書き込みの許可」）。
@@ -269,6 +279,7 @@ board（全体像のコンソール）:
 """
 from __future__ import annotations
 
+import base64
 import datetime
 import hashlib
 import json
@@ -287,7 +298,7 @@ import tempfile
 import time
 import urllib.parse
 from contextlib import contextmanager
-from typing import NamedTuple
+from typing import Callable, NamedTuple
 
 
 def _repo_from_git_remote() -> str:
@@ -325,7 +336,7 @@ DEP_STATUS = '依存待ち'
 HOLD_STATUS = '保留'
 IN_PROGRESS_STATUS = '進行中'
 # 子の task（とその [操作]）を進めてよい親の feature の Status。着手可に加え、feature を start したあと（進行中・レビュー中）も
-# 子の [操作] を start --approved で進められる（配布の [操作] が feature の着手のあとに残るため）。完了の親は含めない（未決）。
+# 子の [操作] を着手可にできる（配布の [操作] が feature の着手のあとに残るため）。完了の親は含めない（未決）。
 FEATURE_WORKING_STATUSES = ('着手可', '進行中', 'レビュー中')
 ALL_STATUSES = (
     PENDING_STATUS, JUDGMENT_STATUS, DEP_STATUS, READY_STATUS,
@@ -335,8 +346,8 @@ ALL_STATUSES = (
 # set が書けるフィールド（依存は blocked by、そのほかは本文に書く）。
 WRITABLE_FIELDS = ('Status', KIND_FIELD)
 
-# 実行の前に 1 件ずつチャットで承認を取る task・あなたの手作業の task の目印
-# （題名の目印）。set ではこれらを着手可に進めない（start --approved だけが進める）。
+# 実行の前に 1 件ずつ承認を取る task・あなたの手作業の task の目印（題名の目印）。--approved の無い set ではこれらを
+# 着手可に進めない（人がボードで動かすか、TL の会話の承認を受けて set … --approved。GHP-R3）。
 OPERATION_MARK = '[操作]'
 USER_MARK = '[User]'
 MARKS = (OPERATION_MARK, USER_MARK)
@@ -346,13 +357,8 @@ WAVE_KIND = 'wave'
 FEATURE_KIND = 'feature'
 TASK_KIND = 'task'
 AI_MARKER = '<!-- ai -->'  # 印つきのコメントは comments が拾わない。
-PERMANENT_MARK = '- 常設: はい'  # wave の本文。close-parents はこの wave を閉じない。
 NO_TODAY_MARK = '- today は書かない: はい'  # `[操作]` の open issue の本文。
-# 「出る条件のコマンド: exit 0（<日付>・<commit>）」の行。
-_EXIT_LINE_RE = re.compile(r'^- 出る条件のコマンド: exit 0', re.MULTILINE)
-# 「出る条件のコマンド: なし（人の判断）」の行。出る条件が人の判断で回す命令が無い wave に書く。
-# この行を持つ wave は wave-holds に出さず、「出た」とも数えない（後続は止めたまま）。
-_HUMAN_JUDGMENT_LINE_RE = re.compile(r'^- 出る条件のコマンド: なし（人の判断）', re.MULTILINE)
+# wave が出たかは wave と子孫の Status・state で決め、本文の「出る条件のコマンド」「常設」の行は読まない（GHP-R4.4・R4.6）。
 DESIGN_PR_MARKER = 'pr-template-design-v1'  # 設計 PR の本文の印（PR の雛形に置く）。
 DESIGN_PR_KIND_RE = re.compile(r'^\s*種別\s*[:：]\s*「?設計・決定の文書」?\s*$', re.M)  # 土台の PR の雛形（v2）の種別の行
 
@@ -1137,8 +1143,7 @@ def fetch_extras(numbers: list[int]) -> dict[int, dict]:
 
 
 def fetch_bodies(numbers: list[int]) -> dict[int, str]:
-    """close-parents（「- 常設: はい」）・unblocked と align の「先の wave が出たか」・wave-holds
-    （「出る条件のコマンド」の行）が使う本文を、まとめて 1 回の GraphQL で引く
+    """today（承認カード・読む束の要判断）・coverage・no_today_marker_open などが使う本文を、まとめて 1 回の GraphQL で引く
     （fetch_extras と同じ alias の考え方）。"""
     unique = sorted({int(n) for n in numbers if n is not None})
     result: dict[int, str] = {}
@@ -1283,6 +1288,7 @@ def ready_feature_rows(items: list[dict], extras: dict[int, dict]) -> list[dict]
 
 # ready に出ない理由（board が「着手可なのに着手できない」を理由ごとに数える。文言は board の要約の行名）
 NOT_READY_USER = '[User]（人の作業）'
+NOT_READY_OPERATION = '[操作]（start <n> で番号を指したときだけ進める。GHP-R3.11）'
 NOT_READY_NO_FEATURE = '親が feature でない・無い'
 NOT_READY_FEATURE_NOT_READY = '親の feature が着手可でない'
 NOT_READY_OWN_BLOCKER = '自分に未完了の blocked by'
@@ -1298,6 +1304,8 @@ def ready_block_reason(
     親が着手可の feature なら先の wave の門は見ない（ADR-0760）。"""
     if has_mark(i.get('title') or '', USER_MARK):
         return NOT_READY_USER
+    if has_mark(i.get('title') or '', OPERATION_MARK):
+        return NOT_READY_OPERATION  # ほかの会話・/goal のループが権限の要る操作を拾わない
     parent_number = i.get('parent_number')
     parent = items_by_number.get(parent_number)
     if parent is None or parent.get('kind') != FEATURE_KIND:
@@ -1405,7 +1413,7 @@ def cmd_ready() -> int:
     if not rows and not feature_rows:
         print('着手可の issue は 0 件')
     else:
-        # 「旧い形」の印と feature のチェックリストの未完の数のために、出す行の本文だけを引く（#829）
+        # 「旧い形」の印のために、出す行の本文だけを引く（#829）
         row_bodies = fetch_bodies([i['number'] for i in rows + feature_rows])
         print(f'着手可 {len(rows) + len(feature_rows)} 件')
         for i in rows:
@@ -1416,8 +1424,7 @@ def cmd_ready() -> int:
         for i in feature_rows:
             order = i.get('order')
             order_text = f' (着手順 {order:g})' if order is not None else ''
-            open_lines = checklist_open_count(row_bodies.get(i['number'], ''))
-            print(f"  #{i['number']:<4} [feature]{order_text} チェックリスト未完 {open_lines} 行 {i['title'][:64]}")
+            print(f"  #{i['number']:<4} [feature]{order_text} {i['title'][:64]}")  # 進みは feature の Status（GHP-R9.2）
     for line in ready_warnings(items, extras):
         print(line)
     for i in rows + feature_rows:
@@ -1663,7 +1670,7 @@ def _require_item(project_number: int, number: int) -> dict:
     item = fetch_write_item(project_number, number)
     if not item.get('found'):
         die(f'#{number} は Projects に載っていない', 1)
-    return item
+    return {**item, 'number': number}  # 断る文・案内に番号を入れるため（approval_how）
 
 
 def _write_status(project_number: int, number: int, status: str) -> None:
@@ -1674,7 +1681,7 @@ def _write_status(project_number: int, number: int, status: str) -> None:
 
 # ── approve は廃止。承認はボードで feature を着手可にすること。
 # 着手可になった feature の子の承認待ち（目印なし）は、align が着手可（か依存待ち）へ
-# そろえるか、start が進行中へ進める。feature の承認待ち→着手可は人だけが動かす。
+# そろえるか、start が進行中へ進める。feature の承認待ち→着手可は、人がボードで動かすか TL の会話の承認を受けて set … --approved。
 def cmd_approve(number: int) -> int:
     die(
         'approve は廃止。feature をボードで着手可に'
@@ -1717,7 +1724,7 @@ def task_not_startable_reason(project_number: int, item: dict, *, ignore_mark: b
     if own_kind in EXCLUDE_KINDS:
         return f'種別が {own_kind}（task ではない）'
     if has_mark(item['title']) and not ignore_mark:
-        return '目印つきの task（start --approved <出どころ> を使う。`[操作]` のみ）'
+        return f'目印つきの task（{approval_how(item.get("number") or "<n>")}）'
     parent_number = item.get('parent_number')
     if parent_number is None:
         return '親の feature が無い'
@@ -1757,6 +1764,106 @@ def _require_in_progress_or_later(item: dict, number: int, value: str) -> None:
     )
 
 
+def approval_how(number: int | str) -> str:
+    """承認待ちの feature・目印つきの task を着手可にする道の案内（GHP-R3.8。start --approved は無い）。"""
+    return f'人がボードで着手可にするか、会話の承認を受けて hirai-task set {number} Status 着手可 --approved <出どころ>'
+
+
+def start_approved_gone(number: int | str) -> str:
+    return f'--approved は無くなった。{approval_how(number)}'
+
+
+APPROVED_SOURCE_MAX = 200
+APPROVAL_RECORD_HEAD = '記録: 会話の承認で着手可にした'
+# 記録のコメントは本文の頭から終わりまでがこの形のもの（ほかのコメントが文を引いても記録と読まない）
+_APPROVAL_RECORD_RE = re.compile(re.escape(AI_MARKER) + r'\n' + re.escape(APPROVAL_RECORD_HEAD) + r'（出どころ: ([^\n]*)）\s*')
+APPROVED_TL_ONLY = '会話の承認で着手可にできるのは TL の会話だけ。人がボードで動かす'
+APPROVED_NO_TL = 'TL が未設定なので会話の承認を受けられない（/tkm-harness:config tl <login>）。人がボードで動かす'
+RECENT_APPROVAL_HOURS = 24
+
+
+def _since_hours(hours: int) -> str:
+    return (datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=hours)).strftime('%Y-%m-%dT%H:%M:%SZ')
+
+
+def approval_record_body(source: str) -> str:
+    """会話の承認の記録（AI の印つき。comments が利用者の発言として拾わない。GHP-R3.2）。"""
+    return f'{AI_MARKER}\n{APPROVAL_RECORD_HEAD}（出どころ: {source}）'
+
+
+def _check_approved_source(source: str) -> str:
+    if not source.strip() or '\n' in source or '\r' in source or len(source) > APPROVED_SOURCE_MAX:
+        die(f'--approved の出どころは 1 行・{APPROVED_SOURCE_MAX} 字までで書く（会話の日付と承認の言葉など）', 2)
+    return source.strip()
+
+
+def _same_login(a: str, b: str) -> bool:
+    return bool(a) and a.casefold() == b.casefold()
+
+
+def _recent_same_record(number: int, body: str, tl: str) -> bool:
+    """直近に TL が書いた同じ記録があるか（GHP-R3.7。記録は残ったが Status が落ちたあとの打ち直しで 2 本目を書かない）。
+    TL 以外が書いた同じ文は記録と数えない。"""
+    since = _since_hours(RECENT_APPROVAL_HOURS)
+    comments = rest('GET', f'repos/{REPO}/issues/{number}/comments?since={since}&per_page=100')
+    if not isinstance(comments, list):
+        return False
+    return any(_same_login(_login_of(c), tl) and (c.get('body') or '').replace('\r\n', '\n').strip() == body.strip()
+               for c in _dict_rows(comments))
+
+
+def cmd_set_approved(number: int, source: str) -> int:
+    """GHP-R3.2・R3.3・R3.9・R3.10: TL が会話で承認した着手を、AI の印つきの記録のコメント → Status=着手可 の順に書く
+    （書いたあとの 1 件の読み直しは呼び出し側）。動かせるのは TL の gh で、承認待ちからだけ。"""
+    source = _check_approved_source(source)
+    tl = _approval_tl()
+    if not tl:
+        die(APPROVED_NO_TL, 2)
+    if not _same_login(viewer_login(), tl):
+        die(APPROVED_TL_ONLY, 2)
+    project_number = discover_project_number()
+    item = _require_item(project_number, number)
+    kind, status = item['fields'].get(KIND_FIELD, ''), item['fields'].get('Status', '')
+    _reject_closed(item, number, '--approved')
+    if kind == WAVE_KIND:
+        die(f'#{number}（種別=wave）は --approved で動かさない（ボードで動かす）', 2)
+    if has_mark(item['title'], USER_MARK):
+        die(f'#{number} は {USER_MARK} の task。--approved では着手可にしない（人の作業）', 2)
+    if status != PENDING_STATUS:
+        die(f'#{number} の Status は「{status or "空"}」。--approved で着手可にできるのは承認待ちからだけ', 2)
+    if kind == FEATURE_KIND:
+        if item['blocked_by_open']:
+            die(f'#{number}（feature）には未完了の blocked by がある: ' + ', '.join(f'#{n}' for n in item['blocked_by_open']), 2)
+    else:
+        reason = task_not_startable_reason(project_number, item, ignore_mark=True)
+        if reason:
+            die(f'#{number} は --approved でも着手可にしない: {reason}', 2)
+    body = approval_record_body(source)
+    posted = not _recent_same_record(number, body, tl)
+    if posted:
+        rest('POST', f'repos/{REPO}/issues/{number}/comments', {'body': body})
+    write_single_select_rest(project_number, number, 'Status', READY_STATUS)
+    note = '記録のコメントを残した' if posted else '前の記録（直近 24 時間の同じ記録）があるので、記録は足さなかった'
+    print(f'#{number} Status={READY_STATUS}（会話の承認。出どころ: {source}。{note}）')
+    return 0
+
+
+def recent_approval_rows(statuses: dict[int, str], tl: str, hours: int = RECENT_APPROVAL_HOURS) -> list[str]:
+    """直近 hours 時間に会話の承認で着手可にした item（TL が書いた記録のコメント）を、番号・出どころ・書いた人で 1 行ずつ
+    （GHP-R3.12）。記録のあとで Status が着手可でない item には「書き込みが落ちたかもしれない」を添える。"""
+    since = _since_hours(hours)
+    rows = []
+    for c in _dict_rows(rest_paginated(f'repos/{REPO}/issues/comments?since={since}')):
+        found = _APPROVAL_RECORD_RE.fullmatch((c.get('body') or '').replace('\r\n', '\n'))
+        tail = (c.get('issue_url') or '').rstrip('/').rsplit('/', 1)[-1]
+        if not found or not _same_login(_login_of(c), tl) or not tail.isdigit() or (c.get('created_at') or '') < since:
+            continue
+        status = statuses.get(int(tail), '')
+        late = '' if status in ('', READY_STATUS) else f'。今の Status は{status}（書き込みが落ちたかもしれない）'
+        rows.append(f'  #{tail} 出どころ: {found.group(1)}（{_login_of(c)}）{late}')
+    return rows
+
+
 def _guard_status_write(
     project_number: int, item: dict, number: int, value: str, *, reopening: bool = False,
 ) -> None:
@@ -1765,7 +1872,7 @@ def _guard_status_write(
         die(
             f'#{number}（種別=feature）の Status を「{value}」へは書かない。'
             f'feature に書けるのは {"・".join(FEATURE_WRITABLE_STATUSES)} だけ'
-            '（承認待ち → 着手可は人がボードで動かす）', 2,
+            f'（承認待ち → 着手可は、{approval_how(number)}）', 2,
         )
     if value in (REVIEW_STATUS, DONE_STATUS) and not reopening:
         _require_in_progress_or_later(item, number, value)
@@ -1783,7 +1890,7 @@ def _guard_status_write(
                 )
             die(
                 f'#{number} の Status は「{status or "空"}」。進行中へは start を使うこと'
-                f'（{OPERATION_MARK} の task は start --approved <出どころ>）', 2,
+                f'（承認待ちの {OPERATION_MARK} は、{approval_how(number)}。着手可になってから start）', 2,
             )
         if reopening and item['blocked_by_open']:
             blockers = ', '.join(f'#{n}' for n in item['blocked_by_open'])
@@ -1889,16 +1996,14 @@ def split_start_blockers(project_number: int, item: dict) -> tuple[list[int], li
     return blocking, waived
 
 
-def _start_feature(project_number: int, number: int, item: dict, approved: str | None, reread: bool) -> int:
+def _start_feature(project_number: int, number: int, item: dict, reread: bool) -> int:
     """種別 feature の start（HM-R4.1）。通すのは Status 着手可で、開いた blocked by が無いときだけ。
-    承認待ち・Status 空は人がボードで着手可にするまで断る。読む束は feature の目印の reads=。"""
-    if approved is not None:
-        die(f'#{number} は feature。start --approved は使えない（{OPERATION_MARK} の task 用）', 2)
+    承認待ち・Status 空は着手可になるまで断る。読む束は feature の目印の reads=。"""
     status = item['fields'].get('Status', '')
     if status != READY_STATUS:
         die(
-            f'#{number}（feature）の Status は「{status or "空"}」。feature の承認待ち → 着手可は'
-            '人がボードで行う。start は着手可の feature だけ進める', 2,
+            f'#{number}（feature）の Status は「{status or "空"}」。start は着手可の feature だけ進める'
+            f'（承認待ち → 着手可は、{approval_how(number)}）', 2,
         )
     if item['blocked_by_open']:
         blockers = ', '.join(f'#{n}' for n in item['blocked_by_open'])
@@ -1912,9 +2017,10 @@ def _start_feature(project_number: int, number: int, item: dict, approved: str |
     return 0
 
 
-# ── start（着手可から。目印なしで親の feature が着手可なら承認待ちからも。
-#    `[操作]` は --approved で承認待ちからも） ──
-def cmd_start(number: int, approved: str | None, reread: bool = False, take: bool = False) -> int:
+# ── start（着手可から。目印なしで親の feature が着手可なら承認待ちからも。--approved は無くなった。GHP-R3.1） ──
+def cmd_start(number: int, approved: str | None = None, reread: bool = False, take: bool = False) -> int:
+    if approved is not None:
+        die(start_approved_gone(number), 2)
     project_number = discover_project_number()
     item = _require_item(project_number, number)
     _reject_wave_feature(item, number, 'start', allow_feature=True)
@@ -1922,7 +2028,7 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
     _reject_others_task(item, number, take)
     warn_if_kind_empty(project_number, item, number)
     if item['fields'].get(KIND_FIELD, '') == FEATURE_KIND:
-        return _start_feature(project_number, number, item, approved, reread)
+        return _start_feature(project_number, number, item, reread)
     waived = []
     if item['blocked_by_open']:
         blocking, waived = split_start_blockers(project_number, item)
@@ -1932,43 +2038,17 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
         # 通した blocker は、承認待ちからの経路の判定（task_not_startable_reason）にも見せない。
         item = {**item, 'blocked_by_open': []}
     # 読み直しの宣言（--reread）で抜けられるのは rev の差と取り込み済みだけ。失効・[要判断]・見出しなしは人が判断する。
-    reread_updates = start_reread_plan(number, parse_task_mark(item.get('body') or ''), reread)
+    # 着手可の task の [要判断] は、止める前に Status を判断待ちに写す（GHP-R5.1。ready・board とそろえる）。
     status = item['fields'].get('Status', '')
-    if approved is not None:
-        if not has_mark(item['title'], OPERATION_MARK):
-            die(
-                f'#{number} は {OPERATION_MARK} の目印が無いので --approved は使えない。'
-                'ボードで着手可にしてから start すること', 2,
-            )
-        if status not in (READY_STATUS, PENDING_STATUS):
-            die(
-                f'#{number} の Status は「{status or "空"}」で、start --approved は'
-                '着手可・承認待ちからしか進められない', 2,
-            )
-        # 承認（出どころ）が通すのは [操作] の目印の止めだけ。親の feature の承認・blocked by は
-        # start と同じ判定で見る（2.8.0。--approved が門を迂回する道になっていた）。
-        reason = task_not_startable_reason(project_number, item, ignore_mark=True)
-        if reason:
-            die(f'#{number} は start --approved でも進めない: {reason}', 2)
-        # item id は最初の副作用（本文への追記）の前に引く。0 件・複数で die しても
-        # 出どころの行が二重に付かない。
-        item_id = rest_item_id(project_number, number)
-        item = reread_rewrite_body(number, item, reread_updates)
-        append_body_line(number, item, f'- 出どころ: {approved}')
-        write_single_select_rest(project_number, number, 'Status', IN_PROGRESS_STATUS, item_id=item_id)
-        print(f'#{number} Status={IN_PROGRESS_STATUS}（{OPERATION_MARK}・出どころ: {approved}）')
-        print_reading_bundle(item.get('body') or '')
-        return 0
+    hold = (lambda: _hold_for_judgment(project_number, number)) if status == READY_STATUS else None
+    reread_updates = start_reread_plan(number, parse_task_mark(item.get('body') or ''), reread, hold_for_judgment=hold)
     if status == PENDING_STATUS or (status == DEP_STATUS and waived):
         # 承認待ち・（同じ feature の blocker を通した）依存待ちから進めてよいのは、
         # task_not_startable_reason を通るときだけ（目印が無く、親の feature が着手可で、
         # blocked by が済んでいる。align が着手可へ動かす子と同じ。
         # いつ子になったかは問わない）。緩めるのは同じ feature の blocker の条件だけ。
         if has_mark(item['title']):
-            die(
-                f'#{number} は目印つきで{status}のため、start では進めない'
-                f'（チャットの承認のあと start --approved <出どころ> を使う。{OPERATION_MARK} の task のみ）', 2,
-            )
+            die(f'#{number} は目印つきで{status}。着手可になってから start する（{approval_how(number)}）', 2)
         reason = task_not_startable_reason(project_number, item)
         if reason:
             die(f'#{number} は{status}のまま start では進めない: {reason}', 2)
@@ -1979,8 +2059,7 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
         )
         die(
             f'#{number} の Status は「{status or "空"}」で、着手可でも、承認待ち（目印なし・'
-            f'親の feature が着手可）でもない（{OPERATION_MARK} の task はチャットの承認のあと'
-            f' start --approved <出どころ> を使う）{in_progress_hint}', 2,
+            f'親の feature が着手可）でもない（着手可にするには、{approval_how(number)}）{in_progress_hint}', 2,
         )
     # 目印の書き直し → Status の順。Status の書き込みが落ちても「目印だけ新しい」で止まり、次の start が通る。
     item_id = rest_item_id(project_number, number) if reread_updates else None
@@ -1989,6 +2068,20 @@ def cmd_start(number: int, approved: str | None, reread: bool = False, take: boo
     print(f'#{number} Status={IN_PROGRESS_STATUS}')
     print_reading_bundle(item.get('body') or '')
     return 0
+
+
+def _hold_for_judgment(project_number: int, number: int) -> tuple[str, bool]:
+    """GHP-R5.1: Status を判断待ちに書き、1 件読み直して重ねに入れる。(start の止める文に入れる 1 文, 書けたか) を返す
+    （書けなければ、その理由。読み直し・控えが落ちても書けたことは変えない。止めることは変えない）。"""
+    try:
+        _write_status(project_number, number, JUDGMENT_STATUS)
+    except GhError as exc:
+        return f'Status を{JUDGMENT_STATUS}にできなかった（{exc}）。Status は変えていない', False
+    try:
+        _record_overlay(number, JUDGMENT_STATUS)
+    except (GhError, OSError, ValueError, KeyError):
+        _note_unconfirmed(number)  # 控えに入らなくても、次の load で GitHub の値が入る
+    return f'Status を{JUDGMENT_STATUS}にした', True
 
 
 def _reject_others_task(item: dict, number: int, take: bool) -> None:
@@ -2066,23 +2159,6 @@ def cmd_reopen(number: int, status: str) -> int:
 
 
 # ── new（REST でいちから作る） ─────────────────────────
-_APPROVED_AT_RE = re.compile(r'^approved_at:\s*(\d{4}-\d{2}-\d{2})', re.MULTILINE)
-# 日付の前に強調（`**`）が付く書き方を許す。
-_APPROVED_TABLE_RE = re.compile(r'^\|\s*approved\s*\|\s*\**\s*(\d{4}-\d{2}-\d{2})', re.MULTILINE)
-
-
-def draft_approved_at(path: str) -> str | None:
-    """draft の承認は、frontmatter の `approved_at:` と、表の `| approved |` の
-    2 つの形で読む。"""
-    try:
-        with open(path, encoding='utf-8') as f:
-            text = f.read()
-    except OSError as exc:
-        die(f'{path} を読めなかった: {exc}', 2)
-    match = _APPROVED_AT_RE.search(text) or _APPROVED_TABLE_RE.search(text)
-    return match.group(1) if match else None
-
-
 def create_issue(title: str, body: str, *, label_bug: bool = False, milestone: int | None = None,
                  assignees: list[str] | None = None) -> dict:
     payload: dict = {'title': title, 'body': body}
@@ -2306,9 +2382,11 @@ def new_issue(opts: dict) -> int:
     if opts.get('milestone') is not None and kind != 'feature':
         die('--milestone は種別 feature の issue にだけ渡せる', 2)
     if opts.get('from_draft'):
-        approved = draft_approved_at(opts['from_draft'])
-        if not approved:
-            die(f"{opts['from_draft']} は未承認（approved_at か表の | approved | に日付が無い）", 2)
+        draft_path = opts['from_draft']
+        state, detail = verify_stage_approval(draft_path, _read_draft(draft_path), None, {}, check_status=False)
+        if state != 'ok':  # GHP-R2: 承認は PR の TL の Approve か「記録:」から読む
+            die(f'{draft_path} は未承認: {detail}' if state == 'refused' else f'{draft_path} の承認: {detail}',
+                1 if state == 'error' else 2)
 
     project_number = discover_project_number()
     if field_exists(project_number, KIND_FIELD):
@@ -2379,10 +2457,20 @@ def new_issue(opts: dict) -> int:
     else:
         print(f'  項目「{KIND_FIELD}」が無いため種別を書かなかった（orphans に出る）')
 
+
     for blocker in blocked_by:
         add_blocked_by(number, blocker)
 
     maybe_clear_inherited_milestone(number, opts.get('milestone'))
+
+    # 承認カードの決めること・推奨は項目が正。feature・[操作] の本文にカードがあれば同じ値を項目にも書く（雛形は書かない。GHP-R6.3）。
+    # issue はもうあるので、書けなくても起票は止めず、--sync を案内する（blocked by・milestone はこの前に済ませる）
+    card_values = _card_field_values(body) if kind == FEATURE_KIND or has_mark(opts['title'], OPERATION_MARK) else None
+    if card_values:
+        try:
+            _write_card_fields(project_number, number, *card_values)
+        except GhError as exc:
+            print(f'  承認カードの値を項目に書けなかった（card {number} --sync で写せる）: {exc}')
 
     if kind == 'feature':
         print(f'  feature #{number} を承認待ちで作った。ボードで着手可にすると、子の task が動く')
@@ -2502,25 +2590,171 @@ def _stage_of(section: str) -> str | None:
     return next((stage for stage, names in STAGE_SECTIONS.items() if section in names), None)
 
 
-def _stage_approval(header: dict[str, str], stage: str) -> tuple[bool, str]:
-    """段の承認を (承認されているか, 出どころ or 理由) で返す。
-    status が「承認」で approved_at が日付か PR で始まり、approvals に段の指定が無ければ（既定）全段が承認。
-    approvals に段の指定があるときは、その段の `<段>=PR #n` が要る。"""
-    names = '・'.join(STAGE_SECTIONS[stage])
-    if not header.get('status', '').startswith(_APPROVAL_STATUS):
-        return False, f'status が「{header.get("status") or "空"}」（承認ではない）'
-    approved_at = header.get('approved_at', '')
-    if not (re.match(r'^\d{4}-\d{2}-\d{2}', approved_at) or approved_at.startswith('PR')):
-        return False, f'approved_at が空か、承認の書き方でない（{approved_at or "空"}）'
+# ── 設計の承認を GitHub の PR から読む（GHP-R2） ───────────────────
+# 承認と draft の前後は時刻で比べない。承認した commit の時点の draft と今の draft を、承認の写しの欄
+# （status・approved_at・approvals・merged_into）と §12 履歴を除いて比べる。draft の approved_at は写し。
+_APPROVAL_COPY_FIELD_RE = re.compile(r'^(?:status|approved_at|approvals|merged_into):')
+_HISTORY_SECTION_RE = re.compile(r'^##\s+12\.')
+_RECORD_HEAD_RE = re.compile(r'\bhead\s+([0-9a-f]{40})\b')  # 40 桁だけ（短い oid は branch・tag の名前としても読まれる）
+_HTTP_404 = 'HTTP 404'
+_LEGACY_MERGE_APPROVAL = 'の merge で承認'  # 4.8.0 より前の形（merge が承認だった。R2.10）
+APPROVAL_NO_TL = 'TL が未設定なので承認を読めない（/tkm-harness:config tl <login>）'
+APPROVAL_NO_PR = '承認の PR が無い。PR に Approve か『記録:』を残してから'
+APPROVAL_GH_ERROR = '承認を確かめられなかった（GitHub）'
+
+
+def _approval_tl() -> str:
+    """設計の承認を読む TL の GitHub の名前（TKM_HARNESS_TL。無ければ ''）。"""
+    return _pr_turn_settings()['tl']
+
+
+def approval_body(lines: list[str]) -> list[str]:
+    """承認と比べる draft の中身: 先頭（最初の `## ` まで。_draft_header と同じ）の写しの欄と §12 履歴の節を除く。
+    コードの囲み（``` ・ ~~~）の中の `## ` は節の見出しに数えない。行末の空白と末尾の空行は比べない。"""
+    out: list[str] = []
+    in_header, in_history, in_fence = True, False, False
+    for line in lines:
+        if line.lstrip().startswith(('```', '~~~')):
+            in_fence = not in_fence
+        elif line.startswith('## ') and not in_fence:
+            in_header, in_history = False, bool(_HISTORY_SECTION_RE.match(line))
+        if in_history or (in_header and _APPROVAL_COPY_FIELD_RE.match(line)):
+            continue
+        out.append(line.rstrip())
+    while out and not out[-1]:
+        out.pop()
+    return out
+
+
+def _approval_pr_number(header: dict[str, str], stage: str | None) -> tuple[int | None, str]:
+    """承認を読む PR の番号と、無いときの理由。approvals に段の指定があればその段の PR（R2.6）、無ければ approved_at の PR。"""
     approvals = header.get('approvals', '')
-    staged = [k for k in _STAGE_KEYS if k + '=' in approvals]
-    if not staged:
-        pr = _TABLE_PR_RE.search(approved_at)
-        return True, f'PR #{pr.group(1)}' if pr else approved_at
-    match = re.search(rf'{stage}=(PR\s*#\d+)', approvals)
-    if not match:
-        return False, f'approvals に {stage} の段の承認（{stage}=PR #n）が無い（「{names}」の節の段）'
-    return True, match.group(1)
+    if stage and any(k + '=' in approvals for k in _STAGE_KEYS):
+        match = re.search(rf'{stage}=PR\s*#(\d+)', approvals)
+        if not match:
+            names = '・'.join(STAGE_SECTIONS[stage])
+            return None, f'approvals に {stage} の段の承認（{stage}=PR #n）が無い（「{names}」の節の段）'
+        return int(match.group(1)), ''
+    match = _TABLE_PR_RE.search(header.get('approved_at', ''))
+    return (int(match.group(1)), '') if match else (None, APPROVAL_NO_PR)
+
+
+def _pr_approval_facts(number: int, cache: dict) -> dict | None:
+    """PR #number の承認を読む材料（作者・merge 済みか・変えた file〔消した file は除く〕・commit・レビュー全部・コメント〔書き換えたか〕）。
+    開いた PR・merge 済み・閉じた PR を同じに番号で引く（R2.7）。PR が無ければ None。1 回の実行で同じ PR は 1 回だけ引く
+    （R2.6。cache）。ほかの失敗は GhError。"""
+    key = ('pr', number)
+    if key not in cache:
+        pr = rest('GET', f'repos/{REPO}/pulls/{number}', ok_fail=True)
+        if '_error' in pr:
+            if _HTTP_404 not in pr['_error']:
+                die(f'gh api GET pulls/{number} が失敗した: {pr["_error"]}', 1)
+            cache[key] = None
+            return None
+        files = rest_paginated(f'repos/{REPO}/pulls/{number}/files')
+        commits = rest_paginated(f'repos/{REPO}/pulls/{number}/commits')
+        reviews = rest_paginated(f'repos/{REPO}/pulls/{number}/reviews')
+        comments = rest_paginated(f'repos/{REPO}/issues/{number}/comments')
+        rows = _dict_rows
+        cache[key] = {
+            'author': _login_of(pr),
+            'merged': bool(pr.get('merged_at')),
+            'files': {f.get('filename') for f in rows(files) if f.get('status') != 'removed'},
+            'commits': {c.get('sha') for c in rows(commits) if c.get('sha')},
+            'reviews': [(_login_of(r), r.get('state') or '', r.get('commit_id') or '') for r in rows(reviews)],
+            'comments': [(_login_of(c), c.get('body') or '', c.get('updated_at') != c.get('created_at')) for c in rows(comments)],
+        }
+    return cache[key]
+
+
+def _dict_rows(items: list) -> list[dict]:
+    """REST の一覧のうち dict の行だけ（形の崩れた行は読まない）。"""
+    return [x for x in items if isinstance(x, dict)]
+
+
+def _login_of(row) -> str:
+    """REST の行（PR・レビュー・コメント）の user.login（無ければ ''）。"""
+    return ((row.get('user') or {}).get('login') or '') if isinstance(row, dict) else ''
+
+
+def _draft_at(oid: str, rel: str, cache: dict) -> list[str] | None:
+    """oid の時点の draft の行（GitHub の contents API。手元に commit が無くてもよい。R2.7）。その時点に無い・読めない中身なら None。"""
+    key = ('draft', oid, rel)
+    if key not in cache:
+        got = rest('GET', f'repos/{REPO}/contents/{urllib.parse.quote(rel)}?ref={oid}', ok_fail=True)
+        if not isinstance(got, dict):
+            cache[key] = None  # file でなく dir を指した
+        elif '_error' in got:
+            if _HTTP_404 not in got['_error']:
+                die(f'gh api GET contents（{rel}@{oid[:7]}）が失敗した: {got["_error"]}', 1)
+            cache[key] = None
+        else:
+            try:
+                raw = got.get('content') or ''
+                text = base64.b64decode(raw).decode('utf-8') if got.get('encoding') == 'base64' else raw
+                cache[key] = text.splitlines()
+            except ValueError:
+                cache[key] = None
+    return cache[key]
+
+
+def _repo_relative(path: str, root: str | None = None) -> str:
+    return os.path.relpath(os.path.realpath(path), os.path.realpath(root or _root())).replace(os.sep, '/')
+
+
+def _approval_oids(facts: dict, tl: str) -> list[str]:
+    """承認の commit: TL の APPROVED のレビュー全部の commit（最新の 1 件に限らない。R2.1）と、作者が TL の PR に TL が書いた
+    「記録:」の `head <40 桁の oid>`（R2.2。TL 以外の記録は数えない。R2.8）。記録は書き換えていないもので、oid がその PR の
+    commit のものだけ（書き込み権のある人がコメントを書き換えて別の commit を指せないように）。login は大小を区別しない。"""
+    me = tl.casefold()
+    oids = [oid for who, state, oid in facts['reviews'] if who.casefold() == me and state == 'APPROVED' and oid]
+    if facts['author'].casefold() == me:
+        for who, body, edited in facts['comments']:
+            if who.casefold() != me or edited or not body.lstrip().startswith('記録:'):
+                continue
+            oids += [oid for oid in _RECORD_HEAD_RE.findall(body) if oid in facts.get('commits', ())]
+    return list(dict.fromkeys(oids))
+
+
+def verify_stage_approval(
+    path: str, lines: list[str], stage: str | None, cache: dict, *, check_status: bool = True, root: str | None = None,
+) -> tuple[str, str]:
+    """段（stage。None なら approved_at の PR）の承認を GitHub の PR から読む（GHP-R2）。('ok', 'PR #n…')・('refused', 理由)・
+    ('error', 理由) を返す。起票・coverage・design-merge が同じ判定を使う（R2.9）。"""
+    header = _draft_header(lines)
+    if check_status and not header.get('status', '').startswith(_APPROVAL_STATUS):
+        return 'refused', f'status が「{header.get("status") or "空"}」（承認ではない）'
+    number, why = _approval_pr_number(header, stage)
+    if number is None:
+        return 'refused', why
+    tl = _approval_tl()
+    if not tl:
+        return 'refused', APPROVAL_NO_TL
+    if not REPO:  # design-merge は repo の判定を通らずに来る。リポを決められなければ GitHub を引かない
+        return 'refused', _NO_REPO_MESSAGE
+    rel = _repo_relative(path, root)
+    try:
+        facts = _pr_approval_facts(number, cache)
+        if facts is None:
+            return 'refused', f'PR #{number} が無い（approved_at・approvals の PR 番号を確かめる）'
+        if rel not in facts['files']:
+            return 'refused', f'PR #{number} の変えた file に {rel} が無い'
+        if _LEGACY_MERGE_APPROVAL in header.get('approved_at', ''):
+            if facts['merged']:
+                return 'ok', f'PR #{number}（merge で承認・前の形）'
+            return 'refused', f'PR #{number} は merge されていない（「merge で承認」の形は merge が承認）'
+        oids = _approval_oids(facts, tl)
+        if not oids:
+            return 'refused', f'PR #{number} に TL（{tl}）の Approve も「記録:」（head <oid>）も無い'
+        now = approval_body(lines)
+        for oid in oids:
+            then = _draft_at(oid, rel, cache)
+            if then is not None and approval_body(then) == now:
+                return 'ok', f'PR #{number}（{oid[:7]} の承認）'
+    except GhError as exc:
+        return 'error', f'{APPROVAL_GH_ERROR}: {exc}'
+    return 'refused', (f'PR #{number} の承認のあとで {rel} の中身が変わった。'
+                       f'TL にもう一度頼む（gh pr edit {number} --add-reviewer {tl}）')
 
 
 def _resolve_table_ref(cell: str, known: dict[str, str], prefixes: tuple[str, ...] = ()) -> tuple[str, str]:
@@ -2903,11 +3137,19 @@ def rewrite_task_mark(body: str, *, rev: str | None = None, reread: str | None =
     return body[:begin] + inner + body[finish:]
 
 
-def start_reread_plan(number: int, mark: dict[str, str] | None, reread: bool, root: str | None = None) -> dict[str, str]:
-    """start の止める検査（rev の差・読む束）を通し、止めるなら Status を書く前に die(2)。
+JUDGMENT_NEXT_STEP = '判断の issue を blocked by に張る（gh で）。決まったら人がボードで着手可に戻す'
+
+
+def start_reread_plan(
+    number: int, mark: dict[str, str] | None, reread: bool, root: str | None = None,
+    hold_for_judgment: Callable[[], tuple[str, bool]] | None = None,
+) -> dict[str, str]:
+    """start の止める検査（rev の差・読む束）を通し、止めるなら進行中を書く前に die(2)。
     --reread のとき、rev の差と取り込み済みだけは「読み直した」として抜け、目印に書く内容を返す
     （{'rev': …, 'reread': 日付}。止まる理由が無ければ空＝目印は書き換えない）。
-    失効・[要判断]・見出しなしは --reread でも止める（人が判断する）。reread= が既にある目印は取り込み済みで止めない。"""
+    失効・[要判断]・見出しなしは --reread でも止める（人が判断する）。reread= が既にある目印は取り込み済みで止めない。
+    `[要判断]` で止めるとき hold_for_judgment があれば先に呼び（Status を判断待ちに書く。GHP-R5.1）、返した 1 文を出す
+    （書けたときだけ、次の手〔JUDGMENT_NEXT_STEP〕を添える）。"""
     base = root if root is not None else _root()
     drift = rev_drift(mark, base)
     stops = bundle_stops(mark, base)
@@ -2916,6 +3158,9 @@ def start_reread_plan(number: int, mark: dict[str, str] | None, reread: bool, ro
     hard = [text for kind, text in stops if kind != 'merged']
     merged_now = [] if (reread or already) else merged
     hint = f'読み直してから start {number} --reread'
+    if hard and hold_for_judgment is not None and any(kind == 'judgment' for kind, _text in stops):
+        note, held = hold_for_judgment()
+        die(f'#{number} は着手不可: ' + '・'.join(hard) + f'。{note}' + (f'。{JUDGMENT_NEXT_STEP}' if held else ''), 2)
     if hard:
         die(f'#{number} は着手不可: ' + '・'.join(hard) + '。Status は変えていない。'
             'issue にコメントして止まり、人が束か提案を直してから start をやり直す（失効・[要判断]・見出しなしは読み直しの宣言では通さない）', 2)
@@ -3336,7 +3581,7 @@ def table_unresolved_waves(wave_number: int, cache: dict) -> list[int]:
         items = fetch_all_items(discover_project_number())
         by_number, children_of = _board_index(items)
         waves = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
-        cache['index'] = (by_number, children_of, fetch_extras(waves), fetch_bodies(waves))
+        cache['index'] = (by_number, children_of, fetch_extras(waves), {})  # wave の本文は読まない（GHP-R4.4）
     by_number, children_of, extras, bodies = cache['index']
     return unresolved_wave_numbers(wave_number, by_number, children_of, bodies, extras)
 
@@ -3508,11 +3753,11 @@ def cmd_new_from_table(argv: list[str]) -> int:
     if stage is None:
         print(f'起票 0 件: 表を持つ節「{section}」がどの段（要件・設計・task）にも当たらない')
         return 2
-    approved, detail = _stage_approval(header, stage)
-    if not approved:
+    state, detail = verify_stage_approval(path, lines, stage, {})
+    if state != 'ok':
         names = '」「'.join(STAGE_SECTIONS[stage])
         print(f'起票 0 件: {stage} の段（「{names}」）が承認されていない: {detail}')
-        return 2
+        return 1 if state == 'error' else 2
     pr = _TABLE_PR_RE.search(detail)
     src_pr = f'PR{pr.group(1)}' if pr else ''
     existing = {} if opts['dry_run'] else existing_table_marks(slug)
@@ -3600,8 +3845,7 @@ def cmd_new_from_table(argv: list[str]) -> int:
                 and re.fullmatch(rf'(?:feature\s+)?{re.escape(r["id"])}', (x.get('親') or '').strip())]
             parent = number_of(r['parent'])
             stall = (STALL_BLOCKED if r['blockers'] else
-                     STALL_NO_TASK if not kids else
-                     STALL_HUMAN_ONLY if all(has_mark(x.get('title') or x.get('題名') or '') for x in kids) else '')
+                     STALL_HUMAN_ONLY if kids and all(has_mark(x.get('title') or x.get('題名') or '') for x in kids) else '')
             # 先の wave の注意は stall が空のときだけ足すので、stall があれば板を引かない
             waves_open = [] if stall else table_unresolved_waves(parent, wave_cache)
             card = table_feature_card(r, header, slug, lines, len(kids), stall, waves_open)
@@ -3739,6 +3983,7 @@ def coverage_findings(
     missing: slug → (起票漏れの行, 起票しない行と理由) / stale: 古い版を指す open の issue /
     expired: 失効した提案を指す open の issue / unknown: file の無い提案を指す open の issue。"""
     by_slug: dict[str, dict[str, int]] = {}
+    rows_of: dict[str, dict[str, tuple[int, str]]] = {}  # rows= の行 → (feature の番号, その Status)。GHP-R9.3
     for m in marks:
         src = _SRC_RE.match(m['mark'].get('src', ''))
         if src and m['mark'].get('id'):
@@ -3747,7 +3992,11 @@ def coverage_findings(
             for row_id in (r.strip() for r in m['mark'].get('rows', '').split(',')):
                 if row_id:
                     by_slug[src.group('slug')].setdefault(row_id, m['number'])
-    result: dict[str, list] = {'missing': [], 'unreadable': [], 'stale': [], 'expired': [], 'unknown': [], 'rev_stale': []}
+                    rows_of.setdefault(src.group('slug'), {}).setdefault(row_id, (m['number'], m.get('status') or ''))
+    result: dict[str, list] = {'missing': [], 'unreadable': [], 'stale': [], 'expired': [], 'unknown': [], 'rev_stale': [],
+                               'no_tl': [], 'no_pr': [], 'unverified': [], 'rows_filed': []}
+    base = root if root is not None else _root()
+    tl, cache = _approval_tl(), {}
     for slug, lines in sorted(drafts.items()):
         header = _draft_header(lines)
         # 起票漏れを数えるのは承認の提案だけ（取り込み済み・失効は status が承認でないので、ここで外れる。DS-R3.3）。
@@ -3757,8 +4006,16 @@ def coverage_findings(
         section, rows = table
         stage = _stage_of(section)
         if stage is not None:
-            approved, why = _stage_approval(header, stage)
-            if not approved:
+            # GHP-R2.5・R2.10・R2.11: TL 未設定・PR 番号の無い前の形・確かめられない承認は、起票漏れに数えない
+            number, why = _approval_pr_number(header, stage)
+            if not tl or (number is None and why == APPROVAL_NO_PR):
+                result['no_tl' if not tl else 'no_pr'].append(slug)
+                continue
+            state, why = verify_stage_approval(os.path.join(base, DRAFT_DIR_RELATIVE, slug + '.md'), lines, stage, cache, root=base)
+            if state == 'error':
+                result['unverified'].append((slug, why))
+                continue
+            if state != 'ok':
                 result['unreadable'].append((slug, f'{stage} の段の承認が読めない／無い: {why}'))
                 continue
         if not any(line.strip() == TABLE_HEADING for line in lines):
@@ -3775,6 +4032,8 @@ def coverage_findings(
             if used and row.get('id'):
                 existing.setdefault(row['id'], int(used.group(1)))
         fileable, skipped = plan_table_rows(rows, existing)
+        result['rows_filed'] += [(slug, row['id'], *rows_of[slug][row['id']])
+                                 for row in rows if row.get('id') in rows_of.get(slug, {})]
         result['missing'].append((
             slug, fileable, [(i, why) for i, why in skipped if not why.startswith('すでに起票済み')],
         ))
@@ -3801,6 +4060,48 @@ def coverage_findings(
     return result
 
 
+def coverage_rows_text(found: dict) -> list[str]:
+    """feature の目印の rows= にある表の行（GHP-R9.3）。進みはチェックでなく feature の Status で見る。"""
+    return [f'{slug}: {row_id} は起票済み（#{n} の行。進みは #{n} の Status: {status or "空"}）'
+            for slug, row_id, n, status in found.get('rows_filed', [])]
+
+
+def judgment_rows(items: list[dict], bodies: dict[int, str], root: str | None = None) -> list[str]:
+    """GHP-R5.3: 開いた task の読む束に、その task の要件の `[要判断]` がある（start が止める）ものを、番号・path・行で出す。
+    Status が判断待ちでなければ「判断待ちにする: hirai-task set <n> Status 判断待ち」を 1 行添える（書かない。today・coverage）。"""
+    lines: list[str] = []
+    for i in task_items(items):
+        mark = parse_task_mark(bodies.get(i['number']) or '') if i.get('state') == 'OPEN' else None
+        texts = [text for kind, text in bundle_stops(mark, root) if kind == 'judgment'] if mark else []
+        if not texts:
+            continue
+        status = i.get('status') or ''
+        lines.append(f"  #{i['number']} {(i.get('title') or '')[:40]}（{status or 'Status なし'}）: {'・'.join(texts)}")
+        if status != JUDGMENT_STATUS:
+            lines.append(f"    判断待ちにする: hirai-task set {i['number']} Status {JUDGMENT_STATUS}")
+    return lines
+
+
+def _today_judgment_rows(items: list[dict]) -> list[str] | None:
+    """today の「読む束に要判断がある task」（GHP-R5.3）。開いた task の本文を引けなければ標準エラーに 1 行出して None
+    （読むだけの節なので、today のほかの節は止めない）。"""
+    numbers = [i['number'] for i in task_items(items) if i.get('state') == 'OPEN']
+    try:
+        bodies = fetch_bodies(numbers)
+    except GhError as exc:
+        print(f'読む束の要判断を確かめられなかった（開いた task の本文を引けない）: {exc}', file=sys.stderr)
+        return None
+    return judgment_rows(items, bodies, _root())
+
+
+def _print_judgment_rows(lines: list[str], *, always: bool) -> None:
+    count = sum(1 for line in lines if not line.startswith('    '))
+    if count or always:
+        print(f'読む束に要判断がある task {count} 件（start が止まる。{JUDGMENT_NEXT_STEP}）')
+        for line in lines:
+            print(line)
+
+
 def cmd_coverage() -> int:
     draft_dir = os.path.join(_root(), DRAFT_DIR_RELATIVE)
     drafts: dict[str, list[str]] = {}
@@ -3813,9 +4114,10 @@ def cmd_coverage() -> int:
     numbers = [i['number'] for i in issues]
     states = {i['number']: i.get('state') for i in issues}
     statuses = {i['number']: i.get('status') for i in issues}
+    bodies = fetch_bodies(numbers)
     marks = [
         {'number': n, 'state': states.get(n), 'status': statuses.get(n, ''), 'mark': mark}
-        for n, body in sorted(fetch_bodies(numbers).items())
+        for n, body in sorted(bodies.items())
         if (mark := parse_task_mark(body)) is not None
     ]
     found = coverage_findings(drafts, marks, _root())
@@ -3823,6 +4125,14 @@ def cmd_coverage() -> int:
     missing_total = 0
     for slug, why in found['unreadable']:
         print(f'{slug}: 照合できない（{why}）')
+    if found['no_tl']:
+        print(f'TL 未設定（承認を読めないので、承認済みの提案 {len(found["no_tl"])} 本を起票漏れに数えない。'
+              '/tkm-harness:config tl <login>）')
+    if found['no_pr']:
+        print(f'前の形の承認（PR 番号なし）{len(found["no_pr"])} 件（起票漏れに数えない。起票するときは承認を PR に残し直す）: '
+              + '・'.join(found['no_pr']))
+    for slug, why in found['unverified']:
+        print(f'{slug}: 承認を確かめられなかった（起票漏れに数えない）: {why}')
     for slug, fileable, skipped in found['missing']:
         missing_total += len(fileable)
         print(f'{slug}: 起票漏れ {len(fileable)} 件')
@@ -3830,7 +4140,9 @@ def cmd_coverage() -> int:
             print(f'  {row["id"]} / {row["kind"]} / {row["title"]}')
         for row_id, why in skipped:
             print(f'  （起票しない行 {row_id}: {why}）')
-    if not found['missing'] and not found['unreadable']:
+    for line in coverage_rows_text(found):
+        print(line)
+    if not any(found[k] for k in ('missing', 'unreadable', 'no_tl', 'no_pr', 'unverified')):
         print('承認済みの提案（表あり）は 0 本')
     print(f'古い版を指す issue {len(found["stale"])} 件')
     for m in found['stale']:
@@ -3843,6 +4155,7 @@ def cmd_coverage() -> int:
         print(f'  #{m["number"]} {m["mark"].get("id", "")}（{m.get("status") or "Status なし"}）: {rev_drift_text(m["drift"])}')
     for m in found['unknown']:
         print(f'  （#{m["number"]} の src={m["mark"]["src"]} は {DRAFT_DIR_RELATIVE}/ に file が無い）')
+    _print_judgment_rows(judgment_rows(issues, bodies, _root()), always=True)
     return 0
 
 
@@ -4242,9 +4555,9 @@ def cmd_design_merge(argv: list[str]) -> int:
         die(f'{path} は既に {MERGED_STATUS}（merged_into: {header.get("merged_into") or "空"}）', 2)
     if not status.startswith(_MERGEABLE_STATUSES):
         die(f'{path} の status が「{status or "空"}」で、承認済み（{"・".join(_MERGEABLE_STATUSES)}）でない', 2)
-    approved, detail = _stage_approval({**header, 'status': _APPROVAL_STATUS}, '要件')
-    if not approved:
-        die(f'{path} の要件の段が承認されていない: {detail}', 2)
+    state, detail = verify_stage_approval(path, lines, '要件', {}, check_status=False)
+    if state != 'ok':
+        die(f'{path} の要件の段が承認されていない: {detail}', 1 if state == 'error' else 2)
     domain = header.get('domain', '')
     if not _DOMAIN_NAME_RE.match(domain):
         die(
@@ -4420,13 +4733,19 @@ def _descendants(
     return result
 
 
+def wave_is_done(wave: dict) -> bool:
+    """wave が閉じたか Status=完了 か（完了にする・閉じるのは人。ボードで。GHP-R4.5）。"""
+    return wave.get('state') == 'CLOSED' or wave.get('status') == DONE_STATUS
+
+
 def wave_has_exited(
     wave_number: int, items_by_number: dict[int, dict], children_of: dict[int, list[int]],
     bodies: dict[int, str],
 ) -> tuple[bool, bool]:
-    """(子の条件を満たすか, 出る条件のコマンドの行があるか) を返す。両方 True の
-    ときだけ、この wave は「出た」（後続の wave・feature・task が進んでよい）。子の条件
-    だけ満たしたものは today の wave-holds に出す（1 つ目だけ True・2 つ目 False）。
+    """(子の条件を満たすか, wave が閉じたか Status=完了 か) を返す。両方 True の
+    ときだけ、この wave は「出た」（後続の wave・feature・task が進んでよい。GHP-R4.1）。片方だけの
+    wave は today の wave-holds に出す（子が済んで開いている・閉じたが子孫が未完了。R4.2・R4.3）。
+    bodies は読まない（本文の「出る条件のコマンド」の行のあり・なしで答えを変えない。R4.4）。
     task（種別 空を含む）の子孫が 0 件（子がまだ 1 件も居ない新しい wave・feature だけで
     task がまだ居ない wave を含む）は、子の条件を満たしたとは数えない。"""
     # 数えるのは種別が task（空を含む）の子孫だけ。feature・wave・設計メモの行は数えない
@@ -4445,8 +4764,17 @@ def wave_has_exited(
         d for d in descendants if (d.get('status') or '') not in (DONE_STATUS, HOLD_STATUS)
     ]
     children_condition_met = len(descendants) + len(finished_features) > 0 and len(non_done) == 0
-    has_command_line = bool(_EXIT_LINE_RE.search(bodies.get(wave_number, '') or ''))
-    return children_condition_met, has_command_line
+    return children_condition_met, wave_is_done(items_by_number.get(wave_number) or {})
+
+
+def unfinished_descendant_numbers(
+    wave_number: int, items_by_number: dict[int, dict], children_of: dict[int, list[int]],
+) -> list[int]:
+    """wave の子孫のうち、完了・保留でない task（種別 空を含む）の番号（小さい順。wave-holds の R4.3）。"""
+    return sorted(
+        d['number'] for d in _descendants(wave_number, children_of, items_by_number)
+        if (d.get('kind') or '') not in EXCLUDE_KINDS and (d.get('status') or '') not in (DONE_STATUS, HOLD_STATUS)
+    )
 
 
 def _blocking_wave_numbers(
@@ -4466,12 +4794,12 @@ def unresolved_wave_numbers(
     bodies: dict[int, str], extras: dict[int, dict],
 ) -> list[int]:
     """wave_number を止めている wave のうち「出た」を満たさないものの番号（閉じた wave でも、
-    行が無ければ「出た」を満たさない）。着手可の feature の子は先の wave の門を見ない
+    子孫の task が済んでいなければ「出た」を満たさない。GHP-R4.1）。着手可の feature の子は先の wave の門を見ない
     （ADR-0760）ので、通した wave の番号を出す側（align・unblocked・起票の承認カード）が使う。"""
     unresolved = []
     for blocker in _blocking_wave_numbers(wave_number, items_by_number, extras):
-        met, has_line = wave_has_exited(blocker, items_by_number, children_of, bodies)
-        if not (met and has_line):
+        met, done = wave_has_exited(blocker, items_by_number, children_of, bodies)
+        if not (met and done):
             unresolved.append(blocker)
     return unresolved
 
@@ -4556,21 +4884,15 @@ def fetch_sub_issue_lists(numbers: list[int]) -> dict[int, list[dict]]:
 def close_parents_plan(
     items: list[dict], bodies: dict[int, str], children: dict[int, list[dict]],
 ) -> dict:
-    """閉じる候補の feature・wave を計算する（書き込みはしない・純粋関数）。子は
+    """閉じる候補の feature を計算する（書き込みはしない・純粋関数）。子は
     children（呼び出し側が fetch_sub_issue_lists で先に引く）の state で見る
-    （直下の子が 1 件以上・全部閉じた・閉じた理由は問わない）。wave は、さらに「出る
-    条件のコマンド」の行が本文に無ければ閉じない。"""
+    （直下の子が 1 件以上・全部閉じた・閉じた理由は問わない）。wave は閉じない（完了にする・
+    閉じるのは人。ボードで。GHP-R4.5）。bodies は読まない（本文の行で答えを変えない。R4.4）。"""
     candidates = []
     for i in items:
         kind = i.get('kind')
-        if kind not in (WAVE_KIND, FEATURE_KIND) or i.get('state') != 'OPEN':
+        if kind != FEATURE_KIND or i.get('state') != 'OPEN':
             continue
-        body = bodies.get(i['number']) or ''
-        if kind == WAVE_KIND:
-            if PERMANENT_MARK in body:
-                continue
-            if not _EXIT_LINE_RE.search(body):
-                continue
         kids = children.get(i['number']) or []
         if kids and all(str(k.get('state', '')).lower() == 'closed' for k in kids):
             candidates.append({'number': i['number'], 'kind': kind, 'children_total': len(kids)})
@@ -4628,7 +4950,7 @@ def unblocked_rows(items: list[dict], extras: dict[int, dict], bodies: dict[int,
                 waived_note = _waived_wave_note(unresolved, parent_number)
         title = i.get('title', '')
         if has_mark(title):
-            mark_note = 'start --approved が要る（目印つきの task は set で着手可にしない）'
+            mark_note = f'目印つきの task。{approval_how(number)}'
             rows.append({
                 'number': number, 'title': title, 'set_status': None,
                 'note': f'{mark_note}・{waived_note}' if waived_note else mark_note,
@@ -4967,23 +5289,29 @@ def stuck_rows(items: list[dict], extras: dict[int, dict]) -> list[str]:
     return lines
 
 
+WAVE_HOLD_OPEN_TEXT = 'の子は終わった。出る条件を確かめて、ボードで wave を完了にする'
+
+
 def wave_hold_rows(items: list[dict], bodies: dict[int, str]) -> list[str]:
-    """wave-holds: OPEN の wave だけを見る（閉じた wave・子が 0 件の新しい
-    wave は対象にしない）。子の条件は満たしたが、出る条件のコマンドの
-    行が無い wave（「なし（人の判断）」の行を持つ wave は出さない）。"""
+    """wave-holds: 出ていない wave のうち、人がボードで動かすもの（GHP-R4.2・R4.3）。
+    子孫が済んだのに開いていて完了でない wave は「ボードで wave を完了にする」、閉じた（完了の）のに
+    子孫に未完了の task がある wave は「閉じたが子孫 #m が未完了」。子が 0 件の新しい wave と
+    Status=保留 の wave（常設の wave。R4.6）は出さない。bodies は読まない（R4.4）。"""
     items_by_number, children_of = _board_index(items)
     lines = []
     for i in items:
-        if i.get('kind') != WAVE_KIND or i.get('state') != 'OPEN':
+        if i.get('kind') != WAVE_KIND or i.get('status') == HOLD_STATUS:
             continue
-        met, has_line = wave_has_exited(i['number'], items_by_number, children_of, bodies)
-        if _HUMAN_JUDGMENT_LINE_RE.search(bodies.get(i['number'], '') or ''):
-            continue
-        if met and not has_line:
-            lines.append(
-                f"  出る条件のコマンドの行が無い: #{i['number']} {(i.get('title') or '')[:50]}"
-                '（子の条件は満たしている。コマンドを回して本文に行を書くこと）'
-            )
+        number, title = i['number'], (i.get('title') or '')[:50]
+        met, done = wave_has_exited(number, items_by_number, children_of, bodies)
+        if met and not done:
+            lines.append(f'  #{number} {WAVE_HOLD_OPEN_TEXT}（{title}）')
+        elif done and not met:
+            unfinished = unfinished_descendant_numbers(number, items_by_number, children_of)
+            if unfinished:
+                verb = '閉じた' if i.get('state') == 'CLOSED' else '完了にした'
+                names = '・'.join(f'#{n}' for n in unfinished[:3]) + (' ほか' if len(unfinished) > 3 else ' ')
+                lines.append(f'  #{number} は{verb}が子孫 {names}が未完了（{title}）')
     return lines
 
 
@@ -5168,10 +5496,8 @@ def cmd_close_parents(as_json: bool = False, *, items: list[dict] | None = None)
     project_number = discover_project_number()
     if items is None:
         items = fetch_all_items(project_number)
-    wave_numbers = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
-    bodies = fetch_bodies(wave_numbers)
     children = fetch_sub_issue_lists(_open_parent_candidate_numbers(items))
-    plan = close_parents_plan(items, bodies, children)
+    plan = close_parents_plan(items, {}, children)  # wave の本文は読まない（GHP-R4.4・R4.5）
     candidates = plan.get('close_parents') or []
     if as_json:
         print(json.dumps(plan, ensure_ascii=False))
@@ -5205,8 +5531,7 @@ def cmd_align(as_json: bool = False, *, items: list[dict] | None = None, write: 
     ]
     wave_numbers = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
     extras = fetch_extras(feature_children + wave_numbers + list(ready_features))
-    bodies = fetch_bodies(wave_numbers)
-    plan = align_plan(items, extras, bodies)
+    plan = align_plan(items, extras, {})  # wave の本文は読まない（GHP-R4.4）
     if as_json:
         print(json.dumps(plan, ensure_ascii=False))
     else:
@@ -5225,8 +5550,7 @@ def cmd_unblocked(*, items: list[dict] | None = None) -> int:
     parent_numbers = [i.get('parent_number') for i in items if i.get('parent_number') is not None]
     wave_numbers = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
     extras = fetch_extras(dep_numbers + parent_numbers + wave_numbers)
-    bodies = fetch_bodies(wave_numbers)
-    rows = unblocked_rows(items, extras, bodies)
+    rows = unblocked_rows(items, extras, {})  # wave の本文は読まない（GHP-R4.4）
     if not rows:
         print('依存が解けた task は 0 件')
         return 0
@@ -5375,7 +5699,8 @@ def cmd_today() -> int:
         ready_numbers + review_numbers + dep_numbers + parent_numbers + wave_numbers
     )
     card_numbers = [i['number'] for i, _kind in _card_targets(items)]
-    bodies = fetch_bodies(wave_numbers + card_numbers)
+    bodies = fetch_bodies(card_numbers)  # wave の本文は読まない（GHP-R4.4）
+    judgments = _today_judgment_rows(items)
 
     orphans = orphan_rows(items)
     try:
@@ -5411,6 +5736,18 @@ def cmd_today() -> int:
     if holds:
         print(f'wave-holds {len(holds)} 件')
         for line in holds:
+            print(line)
+    if judgments is not None:
+        _print_judgment_rows(judgments, always=False)
+    try:
+        tl = _approval_tl()
+        approvals = recent_approval_rows({i['number']: i.get('status') or '' for i in items if i.get('number')}, tl) if tl else []
+    except GhError as exc:
+        approvals = []
+        print(f'会話の承認の記録を確かめられなかった: {exc}', file=sys.stderr)
+    if approvals:
+        print(f'会話の承認で着手可にした（直近 {RECENT_APPROVAL_HOURS} 時間）{len(approvals)} 件')
+        for line in approvals:
             print(line)
     if merged:
         print(f'merged-designs {len(merged)} 件')
@@ -5485,8 +5822,6 @@ def cmd_after_merge(pr_number: int) -> int:
     project_number = discover_project_number()
     items = fetch_all_items(project_number)
     items_by_number, _children_of = _board_index(items)
-    wave_numbers = [i['number'] for i in items if i.get('kind') == WAVE_KIND]
-    bodies = fetch_bodies(wave_numbers)
     write_allowed = align_write_allowed(items)
     all_candidates: list[dict] = []
     frontier = set(closing_numbers)
@@ -5500,7 +5835,7 @@ def cmd_after_merge(pr_number: int) -> int:
         visited_parents |= parents
         parent_items = [i for i in items if i.get('number') in parents]
         children = fetch_sub_issue_lists(_open_parent_candidate_numbers(parent_items))
-        plan = close_parents_plan(parent_items, bodies, children)
+        plan = close_parents_plan(parent_items, {}, children)  # wave の本文は読まない・wave は閉じない（GHP-R4.4・R4.5）
         candidates = plan.get('close_parents') or []
         if not candidates:
             break
@@ -5765,8 +6100,9 @@ def board_view(snap: dict, how: str, live: bool = False) -> dict:
     for i in issues:
         if i.get('state') == 'CLOSED' or i.get('status') != READY_STATUS or (i.get('kind') or '') in EXCLUDE_KINDS:
             continue
-        if has_mark(i.get('title') or '', USER_MARK):
-            # [User] は人の作業で、AI が着手するものではない。「着手可なのに着手できない」に数えず、
+        if has_mark(i.get('title') or '', USER_MARK) or has_mark(i.get('title') or '', OPERATION_MARK):
+            # [User] は人の作業で、AI が着手するものではない。着手可の [操作] は start <n> で番号を指すまで待つ（GHP-R3.11）。
+            # どちらも「着手可なのに着手できない」に数えず、
             # 「[User] の人の作業」の区分にだけ出す（ready の判定 ready_block_reason は変えない）。
             continue
         reason = ready_block_reason(i, items_by_number, children_of, extras) \
@@ -5776,8 +6112,8 @@ def board_view(snap: dict, how: str, live: bool = False) -> dict:
     waves = [i['number'] for i in issues if i.get('kind') == WAVE_KIND]
     wave_exit = {}
     for n in waves:
-        met, line = wave_has_exited(n, items_by_number, children_of, bodies)
-        wave_exit[n] = {'met': met, 'line': line, 'human': bool(_HUMAN_JUDGMENT_LINE_RE.search(bodies.get(n, '') or ''))}
+        met, done = wave_has_exited(n, items_by_number, children_of, bodies)
+        wave_exit[n] = {'met': met, 'done': done}
     cards_mod, cards = _load_card_module(), {}
     for i in issues:
         kind = expected_card_kind(i.get('kind') or '', i.get('status') or '', i.get('title') or '', i.get('state') or 'OPEN')
@@ -5785,7 +6121,16 @@ def board_view(snap: dict, how: str, live: bool = False) -> dict:
             continue
         card, problems = cards_mod.read_card(bodies.get(i['number'], ''), kind)
         decide, recommendation = (cards_mod.visible(x) for x in cards_mod.headline(card)) if card else ('', '')
-        cards[i['number']] = {'kind': kind, 'has_card': card is not None, 'decide': decide, 'recommend': recommendation,
+        if kind == 'approval':  # 承認カードの決めること・推奨は項目が正（本文は資料。GHP-R6.1・R6.2）
+            field_decide, field_rec = (i.get('headline') or '').strip(), (i.get('recommend') or '').strip()
+            if field_decide or field_rec:
+                decide, recommendation = cards_mod.visible(field_decide), cards_mod.visible(field_rec)
+            elif card is not None and not problems:
+                decide, recommendation = f"{CARD_HEADLINE_FIELD}未記入（card {i['number']} --sync で本文から写せる）", ''
+            elif card is not None:  # 雛形のまま・形に問題がある（--sync は形の問題で断る）
+                decide, recommendation = f"{CARD_HEADLINE_FIELD}未記入（本文のカードを埋めてから card {i['number']} --sync）", ''
+        has_card = card is not None or (kind == 'approval' and bool((i.get('headline') or '').strip() or (i.get('recommend') or '').strip()))
+        cards[i['number']] = {'kind': kind, 'has_card': has_card, 'decide': decide, 'recommend': recommendation,
                               'deadline': cards_mod.visible((card or {}).get('inline') or '') if kind == 'decision' else '',
                               'problems': problems}
     stalls = {}
@@ -7003,10 +7348,16 @@ CARD_HEADLINE_FIELD = 'ひとこと'  # 承認カードの「決めること」�
 CARD_RECOMMEND_FIELD = '推奨'  # 承認カードの「推奨」を写す項目（単一選択: 承認する・条件つき・承認しない）
 _CARD_USAGE = '使い方: hirai-task card <issue> [--sync] | hirai-task card --lint'
 STALL_BLOCKED = 'feature に未完了の blocked by がある'
-STALL_NO_TASK = '子の open の task が無い（閉じ忘れか、task がまだ無い）'
 STALL_HUMAN_ONLY = '子の open の task が人の作業・保留・判断待ちだけ'
 # カード・スマートフォンの 2 行目に出す短い言い方（カードには内部の語 task を出さない）
-STALL_SHORT = {STALL_BLOCKED: 'blocked by あり', STALL_NO_TASK: '子の作業が無い', STALL_HUMAN_ONLY: '子が人の作業だけ'}
+STALL_SHORT = {STALL_BLOCKED: 'blocked by あり', STALL_HUMAN_ONLY: '子が人の作業だけ'}
+CARD_BODY_DIFFERS = '本文のカードが項目と違う（項目が正。本文は資料）'
+_STALL_SUFFIX_RE = re.compile(r'（今は動かない: [^）]*）$')
+
+
+def _without_stall(value: str) -> str:
+    """項目「ひとこと」の末尾の「（今は動かない: …）」を除いた値（添え書きの有無だけでは本文と違うと言わない）。"""
+    return _STALL_SUFFIX_RE.sub('', (value or '').strip())
 
 
 def _load_card_module():
@@ -7021,7 +7372,7 @@ def _load_card_module():
 
 def expected_card_kind(kind: str, status: str, title: str, state: str = 'OPEN') -> str | None:
     """この行に要るカードの種類（要らなければ None）。判断待ちは判断カード、承認待ちの feature は承認カード。
-    `[操作]`（人の資格・権限が要るが AI が行う操作）は、承認を待つ間（承認待ち・着手可。start --approved の前）だけ
+    `[操作]`（人の資格・権限が要るが AI が行う操作）は、承認を待つ間と、着手可で start <n> を待つ間だけ
     承認カード。保留・依存待ちの [操作] は今は承認の対象でないので要らない。`[User]`（人が行う作業）は人の作業カード。
     判断待ちの [操作] は判断カードとみなし、Status の誤りを見せる。"""
     if state == 'CLOSED' or kind == WAVE_KIND:
@@ -7048,7 +7399,8 @@ def approval_stall_reason(
     extras: dict[int, dict], body: str = '',
 ) -> str:
     """承認待ちの feature を承認しても、子の task が動き出さない理由（動くなら空文字）。
-    ready と同じ門（blocked by）と、子の中身（人の作業・保留・判断待ちだけ、子が無い）を見る。
+    ready と同じ門（blocked by）と、子の中身（人の作業・保留・判断待ちだけ）を見る。子の task が無いのは止まりにしない（作業の
+    単位は feature。GHP-R9.4）。
     先の wave は理由にしない: 承認すれば子は wave の門を越えて動く（ADR-0760。カードの注意に出す）。
     body は feature の本文。チェックリストの行（rows=）があれば作業ありとみなし、子の有無・種類では止まりにしない（HM-R4.3）。"""
     number = feature['number']
@@ -7059,7 +7411,7 @@ def approval_stall_reason(
     kids = [items_by_number[c] for c in children_of.get(number, []) if c in items_by_number]
     open_tasks = [k for k in kids if k.get('state') != 'CLOSED' and (k.get('kind') or '') not in EXCLUDE_KINDS]
     if not open_tasks:
-        return STALL_NO_TASK
+        return ''  # 子の task が無くても、作業の単位は feature なので feature 自体を進められる（GHP-R9.4）
     if all(k.get('status') in (HOLD_STATUS, JUDGMENT_STATUS) or has_mark(k.get('title') or '') for k in open_tasks):
         return STALL_HUMAN_ONLY
     return ''
@@ -7098,14 +7450,47 @@ def cmd_card(argv: list[str]) -> int:
     if item['fields'].get(KIND_FIELD, '') == FEATURE_KIND:
         stall = _stall_reason_for(project_number, number)
         decide = decide + (f'（今は動かない: {STALL_SHORT[stall]}）' if stall else '')
-    item_id = rest_item_id(project_number, number)
-    write_project_item_fields_rest(project_number, item_id, [
-        {'id': rest_field_id(project_number, CARD_HEADLINE_FIELD), 'value': decide},
-        {'id': rest_field_id(project_number, CARD_RECOMMEND_FIELD),
-         'value': rest_option_id(project_number, CARD_RECOMMEND_FIELD, option)},
-    ])
+    # 項目が正（本文は資料。GHP-R6.4）: 空の項目だけ書き、入っている項目が本文と違えば書かずに知らせる
+    now = {CARD_HEADLINE_FIELD: item['fields'].get(CARD_HEADLINE_FIELD, '') or '',
+           CARD_RECOMMEND_FIELD: item['fields'].get(CARD_RECOMMEND_FIELD, '') or ''}
+    want = {CARD_HEADLINE_FIELD: decide, CARD_RECOMMEND_FIELD: option}
+    if any(now[f] and _without_stall(now[f]) != _without_stall(want[f]) for f in want):
+        print(f'#{number} {CARD_BODY_DIFFERS}')
+        return 1
+    if all(now[f] for f in want):
+        print(f'#{number} 項目は本文のカードと同じ（書いていない）')
+        return 0
+    _write_card_fields(project_number, number, decide, option, only=[f for f in want if not now[f]])
     print(f'#{number} 「{CARD_HEADLINE_FIELD}」={decide}・「{CARD_RECOMMEND_FIELD}」={option}')
     return 0
+
+
+def _card_field_values(body: str) -> tuple[str, str] | None:
+    """本文の承認カードの (決めること, 推奨の選択肢)。カードが無い・雛形のまま（<…>）・推奨が読めないなら None（GHP-R6.3）。"""
+    cards = _load_card_module()
+    card, _problems = cards.read_card(body or '', 'approval')
+    if card is None:
+        return None
+    decide, recommendation = cards.headline(card)
+    option = cards.normalize_recommendation(recommendation)
+    if not decide or '<' in decide or not option:
+        return None
+    return decide, option
+
+
+def _write_card_fields(project_number: int, number: int, decide: str, option: str, *, only: list[str] | None = None) -> None:
+    """項目「ひとこと」「推奨」を REST で書く（only があればその項目だけ）。項目が Project に無ければ書かずに 1 行出す。"""
+    missing = [f for f in (CARD_HEADLINE_FIELD, CARD_RECOMMEND_FIELD) if not field_exists(project_number, f)]
+    if missing:
+        print(f'  項目「{"」「".join(missing)}」が無いため、承認カードの値を項目に書かなかった（`hirai-task setup` で足せる）')
+        return
+    fields = []
+    if only is None or CARD_HEADLINE_FIELD in only:
+        fields.append({'id': rest_field_id(project_number, CARD_HEADLINE_FIELD), 'value': decide})
+    if only is None or CARD_RECOMMEND_FIELD in only:
+        fields.append({'id': rest_field_id(project_number, CARD_RECOMMEND_FIELD),
+                       'value': rest_option_id(project_number, CARD_RECOMMEND_FIELD, option)})
+    write_project_item_fields_rest(project_number, rest_item_id(project_number, number), fields)
 
 
 def _stall_reason_for(project_number: int, number: int) -> str:
@@ -7163,10 +7548,9 @@ def cmd_card_lint() -> int:
         if card and kind == 'approval':
             decide, recommendation = cards.headline(card)
             want = decide + (f'（今は動かない: {STALL_SHORT[stall]}）' if stall else '')
-            if i.get('headline') and i['headline'] != want:
-                problems.append(f'項目「{CARD_HEADLINE_FIELD}」が本文のカードと違う（`hirai-task card {i["number"]} --sync` で写し直す）')
-            if i.get('recommend') and i['recommend'] != cards.normalize_recommendation(recommendation):
-                problems.append(f'項目「{CARD_RECOMMEND_FIELD}」が本文のカードと違う（`hirai-task card {i["number"]} --sync` で写し直す）')
+            if ((i.get('headline') and _without_stall(i['headline']) != _without_stall(want))
+                    or (i.get('recommend') and i['recommend'] != cards.normalize_recommendation(recommendation))):
+                problems.append(CARD_BODY_DIFFERS)  # 項目が正。本文は資料（GHP-R6.4）
             if stall and cards.normalize_recommendation(recommendation) == '承認する':
                 warnings.append(f'承認しても動かない（{STALL_SHORT[stall]}）のに推奨が「承認する」')
         if card and kind == 'decision':
@@ -7283,16 +7667,18 @@ def cmd_line(tail: list[str]) -> int:
     --refresh を付けると、出したあとに件数の取り直し（cmd_line_worker。Project の見分けは 24 時間に 1 回・件数と番の数えは
     2 分に 1 回まで）を切り離して背景で起こす。付けない呼び出しは控えを読むだけ
     （画面下は何度も呼ばれるので gh を打たせない）。控えが無い・form が ghp でないときは何も出さず exit 0
-    （呼ぶ側は行が空かで分ける）。ライブラリが無い・bash が無いときも exit 0。"""
+    （呼ぶ側は行が空かで分ける）。ライブラリが無い・bash が無いときも exit 0。--age（画面下）は、件数の控えが 10 分より
+    古いときだけ末尾に「（N 分前）」を添える（GHP-R7.5。会話の始まりは添えない）。"""
     if tail == ['--refresh-worker']:
         return cmd_line_worker()
-    if any(a != '--refresh' for a in tail):
-        die('使い方: hirai-task line [--refresh]', 2)
+    if any(a not in ('--refresh', '--age') for a in tail):
+        die('使い方: hirai-task line [--refresh] [--age]', 2)
     library = _ghp_library()
     if not os.path.isfile(library):
         return 0
     try:
-        res = _ghp_bash('. "$1" && { harness_ghp_line "$2" 2>/dev/null; true; }', timeout=10)
+        # --age は画面下: 件数の控えが 10 分より古いときだけ「（N 分前）」を添える（GHP-R7.5）
+        res = _ghp_bash('. "$1" && { harness_ghp_line "$2" "$3" 2>/dev/null; true; }', 'age' if '--age' in tail else '', timeout=10)
     except Exception:
         return 0
     sys.stdout.write(res.stdout)
@@ -7526,9 +7912,9 @@ def main(argv: list[str]) -> int:
         'hirai-task ready|pending|blocked|show <issue>\n'
         '           new <title> --parent N [--kind ...] ...\n'
         '           new --from-table <draft の path> [--dry-run]\n'
-        '           add <issue> | approve <issue> | start <issue> [--reread] [--take] [--approved <出どころ>]\n'
+        '           add <issue> | approve <issue> | start <issue> [--reread] [--take]\n'
         '           review <issue> | done <issue> [--not-planned <理由>] | reopen <issue> <status>\n'
-        '           set <issue> <field> <value> | sync\n'
+        '           set <issue> <field> <value> | set <issue> Status 着手可 --approved <出どころ> | sync\n'
         '           coverage | impact <draft の path> | design-merge <draft の path>\n'
         '           comments | close-parents [--json] | align [--json] | unblocked | memos\n'
         '           today | after-merge <PR番号>\n'
@@ -7539,7 +7925,7 @@ def main(argv: list[str]) -> int:
         ' [--out <path>] [--refresh | --from <json>]\n'
         '           setup [--title <名前>] [--from-template <owner>/<番号>] [--apply] [--json]\n'
         '           card <issue> [--sync] | card --lint\n'
-        '           line [--refresh]\n'
+        '           line [--refresh] [--age]\n'
         '           onboarding [--refresh] [--json] [--confirm hierarchy]'
     )
     if not argv:
@@ -7549,7 +7935,7 @@ def main(argv: list[str]) -> int:
         return _run_selftest()
     if sub == 'line':  # 控えを読むだけ。GitHub も repo の判定も要らない（土台の session-start・statusline が呼ぶ）。
         return cmd_line(tail)
-    if sub == 'design-merge':  # ローカルの file だけを書く。GitHub も repo の判定も要らない。
+    if sub == 'design-merge':  # ローカルの file だけを書く。GitHub は承認の読み（GET。GHP-R2.9）だけで、リポが決まらなければ断る。
         return cmd_design_merge(tail)
     if sub == 'board':  # 引数は gh より先に確かめる。--from は repo の判定も要らない（cmd_board が見る）。
         return cmd_board(parse_board_args(tail))
@@ -7598,29 +7984,37 @@ def main(argv: list[str]) -> int:
             die('使い方: hirai-task approve <issue 番号>', 2)
         return cmd_approve(_parse_issue_number(tail[0]))
     if sub == 'set':
+        if len(tail) == 5 and tail[3] == '--approved':
+            if tail[1] != 'Status' or tail[2] != READY_STATUS:
+                die(f'--approved は set <issue> Status {READY_STATUS} --approved <出どころ> のときだけ使える', 2)
+            number = _parse_issue_number(tail[0])
+            rc = cmd_set_approved(number, tail[4])
+            if rc == 0:
+                _record_overlay(number, READY_STATUS)
+            return rc
         if len(tail) != 3:
-            die('使い方: hirai-task set <issue> <field> <value>', 2)
+            die(f'使い方: hirai-task set <issue> <field> <value>（会話の承認は set <issue> Status {READY_STATUS} --approved <出どころ>）', 2)
         number = _parse_issue_number(tail[0])
         rc = cmd_set(number, tail[1], tail[2])
         if rc == 0 and tail[1] == 'Status':
             _record_overlay(number, tail[2])
         return rc
     if sub == 'start':
-        usage_start = '使い方: hirai-task start <issue> [--reread] [--take] [--approved <出どころ>]'
+        usage_start = '使い方: hirai-task start <issue> [--reread] [--take]'
         if not tail:
             die(usage_start, 2)
-        flags, approved, reread, take = tail[1:], None, False, False
+        if '--approved' in tail[1:]:
+            die(start_approved_gone(tail[0].lstrip('#')), 2)  # GHP-R3.1: 何も読まず・書かずに案内する
+        flags, reread, take = tail[1:], False, False
         while flags:
             if flags[0] == '--reread' and not reread:
                 reread, flags = True, flags[1:]
             elif flags[0] == '--take' and not take:
                 take, flags = True, flags[1:]
-            elif flags[0] == '--approved' and approved is None and len(flags) >= 2 and not flags[1].startswith('--'):
-                approved, flags = flags[1], flags[2:]
             else:
                 die(usage_start, 2)
         number = _parse_issue_number(tail[0])
-        rc = cmd_start(number, approved, reread, take)
+        rc = cmd_start(number, None, reread, take)
         if rc == 0:
             ensure_assignee(number)  # 先に Assignees を入れてから読み直し、入れた担当も重ねに入れる
             _record_overlay(number, IN_PROGRESS_STATUS)

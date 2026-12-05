@@ -14,7 +14,7 @@ approvals: 要件=PR #<n> 設計=PR #<n> task=PR #<n>
 approved_at:
 merged_into:
 
-`status` は 起案・承認・実装済み・取り込み済み・失効・不採用・保留・撤回 のどれか。`approvals` は段ごとの承認の PR（既定は同じ PR）。`approved_at` は設計の PR を TL が Approve したら「<日付>（PR #<n> の Approve）」と書き（作者が TL の PR は TL が会話で承認し、AI が「記録: …」のコメントを残して「<日付>（PR #<n>。会話の承認の記録）」。merge は承認と書かない）、未承認なら空欄のまま。承認を受けたら §12 に「- <日付> 承認（PR #<n> の Approve）」（作者が TL の PR は「- <日付> 承認（PR #<n>。会話の承認の記録）」）を足す。起案日・起案者・出所は 13 項目のあいだに足してよい。
+`status` は 起案・承認・実装済み・取り込み済み・失効・不採用・保留・撤回 のどれか。`approvals` は段ごとの承認の PR（既定は同じ PR）。`approved_at` は設計の PR を TL が Approve したら「<日付>（PR #<n> の Approve）」と書き（作者が TL の PR は TL が会話で承認し、AI が「記録: <日付> 会話での承認（head <承認を受けた時点の PR の head の 40 桁の oid>）」のコメントを残して「<日付>（PR #<n>。会話の承認の記録）」。merge は承認と書かない）、未承認なら空欄のまま。`status`・`approvals`・`approved_at`・`merged_into` と §12 は承認の写しで、`hirai-task` は承認を PR から読み、承認した時点の draft と今の draft をこの 4 つと §12 を除いて比べる（ほかの行を変えたら TL にもう一度頼む）。承認を受けたら §12 に「- <日付> 承認（PR #<n> の Approve）」（作者が TL の PR は「- <日付> 承認（PR #<n>。会話の承認の記録）」）を足す。起案日・起案者・出所は 13 項目のあいだに足してよい。
 
 ## 1. 問題
 

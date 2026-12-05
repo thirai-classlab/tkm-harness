@@ -183,6 +183,17 @@ case_5() {
   out="$(run_line)"
   case "$out" in "3（承認 2・裁定 1・取り込み 0）／進行中 3／待ち解け —（"*"時点）") ;; *) fail 5 "控えがあれば 1 行を出す" "out=$out"; return ;; esac
   [ ! -e "$calls" ] || { fail 5 "引数なしの line は gh を呼ばない (控えあり)" "呼んだ"; return; }
+  # GHP-R7.5: 画面下（line --age）は件数の控えが 10 分より古いときだけ「（N 分前）」を添える。会話の始まり（引数なしの line）は添えない
+  out="$(run_line --age)"
+  case "$out" in *"分前）") fail 5 "新しい控えに「（N 分前）」を添えた" "out=$out"; return ;; esac
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_counts \"\$f\" 2 1 0 3 \$(( \$(date -u +%s) - 1500 ))"
+  out="$(run_line --age)"
+  case "$out" in *"時点）（25 分前）") ;; *) fail 5 "10 分より古い控えに「（N 分前）」を添える（line --age）" "out=$out"; return ;; esac
+  out="$(run_line)"
+  case "$out" in *"分前）") fail 5 "引数なしの line（会話の始まり）に「（N 分前）」を添えた" "out=$out"; return ;; esac
+  grep -q '" line --age' "$ROOT/scripts/statusline.sh" || { fail 5 "画面下が line --age を呼ばない" "scripts/statusline.sh"; return; }
+  [ ! -e "$calls" ] || { fail 5 "line --age は gh を呼ばない" "呼んだ"; return; }
+  HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_counts \"\$f\" 2 1 0 3"
   # TL の番の数（レビュー・取り込み）が控えにあれば内訳に足し、取り込みはその数を使う（古い控え・TL 未設定は上の形のまま）
   HOME="$h" bash -c ". \"$ROOT/scripts/ghp-path.sh\"; f=\"\$(harness_ghp_cache_file \"$r\")\"; harness_ghp_write_turns \"$r\" 4 5"
   out="$(run_line)"

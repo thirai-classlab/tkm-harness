@@ -9,7 +9,7 @@ hirai_board.py — `hirai-task board` が描く、GitHub Project の全体像（
   repo・project・fetched_at・how（fetched / cached / from）・age_minutes・rows_total・skipped
   issues: [{number, title, state, url, parent_number, status, kind}]（Project の並び順）
   blockers: {番号: [open の blocked by の番号]} ／ open_prs: {番号: [open の PR の番号]}
-  wave_blockers: {wave: [その wave を止める wave]} ／ wave_exit: {wave: {met, line, human}}
+  wave_blockers: {wave: [その wave を止める wave]} ／ wave_exit: {wave: {met（子孫の task が済んだ）, done（wave が閉じたか完了）}}
   not_ready: {番号: ready に出ない理由}（着手可の open な task だけ）／ ready: [番号]
 
 木は種別と親だけで決める: wave → feature（親が wave）→ task（親が feature。種別が空の行も
@@ -138,7 +138,9 @@ def wave_levels(model: dict) -> tuple[dict, set]:
 
 
 def wave_tasks(model: dict, wave: int) -> list:
-    return [t for f in model['feats_of'].get(wave, []) for t in model['tasks_of'][f['number']]]
+    """wave の進みに数える行: feature の子の task。子の task の無い feature は feature 1 件をその Status で数える
+    （作業の単位は feature。本文のチェックリストは数えない。GHP-R9.1）。"""
+    return [t for f in model['feats_of'].get(wave, []) for t in (model['tasks_of'][f['number']] or [f])]
 
 
 def locate(model: dict, number: int) -> tuple:
@@ -157,18 +159,19 @@ def locate(model: dict, number: int) -> tuple:
 
 
 def has_exited(model: dict, wave: int) -> bool:
+    """wave が閉じたか完了で、子孫の task が済んだ（today の wave-holds と同じ判定。GHP-R4.7）。"""
     state = model['data']['wave_exit'].get(wave) or {}
-    return bool(state.get('met') and state.get('line'))
+    return bool(state.get('met') and state.get('done'))
 
 
 def exit_text(model: dict, wave: int) -> str:
     state = model['data']['wave_exit'].get(wave) or {}
-    if state.get('met') and state.get('line'):
+    if state.get('met') and state.get('done'):
         text = '出た'
-    elif state.get('human'):
-        text = '出る条件は人の判断'
     elif state.get('met'):
-        text = '子は済み・出る条件の行なし'
+        text = '子は済み・ボードで完了に'
+    elif state.get('done'):
+        text = '閉じたが子孫が未完了'
     else:
         text = '未'
     return text + ('・循環' if wave in model['cyclic'] else '')
@@ -275,7 +278,7 @@ def summary_rows(model: dict) -> list:
         ('進行中', by_status['進行中'], '', 0),
         ('レビュー中（merge 待ち）', by_status['レビュー中'], f'うち open の PR が無い {no_pr}', 0),
         ('承認待ちの feature（人がボードで着手可にする）', pending_feats, '子の task はこの feature が着手可になるまで ready に出ない', 0),
-        ('うち承認しても動かない', len(data.get('stalls') or {}), 'blocked by・子が人の作業と保留だけ・子が無い', 1),
+        ('うち承認しても動かない', len(data.get('stalls') or {}), 'blocked by・子が人の作業と保留だけ', 1),
         ('うちカード無し・形の問題', sum(1 for c in (data.get('cards') or {}).values() if c['kind'] == 'approval' and c['problems']),
          '承認カード（hirai-task card --lint）', 1),
         ('承認待ちの task', by_status['承認待ち'], '', 0),
@@ -454,7 +457,8 @@ def short(text, width: int = MD_TITLE_WIDTH) -> str:
 
 def ordered_tasks(model: dict) -> list:
     """task を木の順（wave → feature）で。木に入らない task は最後。"""
-    tasks = [t for w in model['waves'] for t in wave_tasks(model, w['number'])]
+    # 一覧は task だけ（進みの数え〔wave_tasks〕は子の task の無い feature も 1 件に数えるが、task の一覧には混ぜない）
+    tasks = [t for w in model['waves'] for f in model['feats_of'].get(w['number'], []) for t in model['tasks_of'][f['number']]]
     tasks += [t for f in model['orphan_feats'] for t in model['tasks_of'][f['number']]]
     return tasks + [i for i, _why in model['untreed'] if is_task(i)]
 
@@ -508,6 +512,9 @@ def your_turn(model: dict, open_tasks: list) -> list:
         ('判断待ち（裁定する）', [t for t in open_tasks if t.get('status') == '判断待ち'], 'card'),
         ('[User] の作業', [t for t in open_tasks if USER_MARK in (t.get('title') or '')], 'card'),
         ('操作の承認', [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and t.get('status') == '承認待ち'], 'card'),
+        ('操作の実行（着手可。start <n> で番号を指す）',
+         [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and USER_MARK not in (t.get('title') or '')
+          and t.get('status') == '着手可'], 'card'),
         ('レビュー中（PR の merge）' + (note if by_pr else ''), merge_rows, merge_suffix),
     ]
 
@@ -685,8 +692,8 @@ def render_graph(model: dict) -> str:
             'orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#52514e"/></marker></defs>')
     legend = '<div class="legend">Status の色: ' + ''.join(f'<span class="kv">{swatch(s)}</span>' for s in STATUS_ORDER) + '</div>'
     note = ('<p class="note">箱 = wave、矢印 = 止めている wave から止められている wave へ。箱の下の帯 = 子 task の Status の内訳。'
-            '赤い破線 = 依存が循環している wave（またはその下流）。「出た」は子の task が完了・保留だけで、'
-            '本文に「出る条件のコマンド: exit 0」の行がある wave。</p>')
+            '赤い破線 = 依存が循環している wave（またはその下流）。「出た」は wave が閉じたか Status が完了で、'
+            '子孫の task が完了・保留だけのもの（wave を完了にするのは人。ボードで）。</p>')
     return (f'<section><h2>wave の依存図</h2>{legend}<div class="scroll"><svg class="graph" width="{width}" '
             f'height="{height}" viewBox="0 0 {width} {height}" role="img" aria-label="wave の依存の図">{defs}'
             f'{"".join(edges)}{"".join(nodes)}</svg></div>{note}</section>')

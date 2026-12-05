@@ -8,8 +8,8 @@
 
 ```
 1. 起案   docs/draft/<slug>.md を プラグイン同梱の templates/draft.md から作る
-2. 承認   user がレビューし、承認したら draft 冒頭の approved_at: に日付か PR 番号を書く
-3. 起票   承認済みの draft だけを issue にする（hirai-task new）。本文から draft へリンクする
+2. 承認   PR の上で TL が Approve する（作者が TL の PR は、会話の承認を「記録: … head <oid>」で PR に残す）。draft 冒頭の approved_at: にその PR 番号を写す
+3. 起票   承認済みの draft だけを issue にする（hirai-task new。承認は PR から読む）。本文から draft へリンクする
 4. 着手   Status が 着手可 になってから hirai-task start で 進行中 にし、実装を始める
 5. 完了   PR の本文に Closes #<番号> を書く。merge で issue が閉じ、Status は 完了 になる
 ```
@@ -33,11 +33,13 @@ search-index-migration.md
 | | 承認前 | 承認後 |
 |---|---|---|
 | 置き場所 | `docs/draft/` | `docs/draft/` (そのまま) |
-| `approved_at:` | 空 | `approved_at: 2026-08-22（チャット）` |
+| `approved_at:` | 空 | `approved_at: 2026-08-22（PR #12 の Approve）` |
 | issue | 作らない | 作る |
 | 実装着手 | しない | する |
 
 承認前の設計を issue にしない。issue になっているものは着手の対象、という区別を保つため。
+
+`approved_at:` は承認の写しで、承認そのものは PR にある。`tasks: github-project` のリポでは、`hirai-task new --from-table`・`--from-draft` が承認を PR から読む（TL の Approve か TL の「記録:」の時点の draft と今の draft を、`status`・`approved_at`・`approvals`・`merged_into` と §12 履歴を除いて比べる）。PR 番号の無い `approved_at:`（日付だけ・「チャット」）や、`TKM_HARNESS_TL` が無いリポでは起票しない。4.8.0 より前の形「（PR #n の merge で承認）」は、PR #n が merge 済みでその draft を変えていれば通る。
 
 ## 承認が要るもの
 

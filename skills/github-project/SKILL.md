@@ -1,31 +1,37 @@
 ---
 name: github-project
-description: GitHub Project でやること（wave・feature・task の issue と Status）を読む・書くとき、hirai-task や gh issue を使う前に読む。「進捗を見せて」「進捗は?」「タスクの状況」「だれが何をしている?」と聞かれたとき（スマートフォンからも）と、task の割り振り・着手・完了のときにも読む。正本・3 段・Status 8 値・着手可は人だけ・完了条件・書き込みはメイン専任・承認カード・進みと割り振りの表（hirai-task load）の決まり。
+description: GitHub Project でやること（wave・feature・task の issue と Status）を読む・書くとき、hirai-task や gh issue を使う前に読む。「進捗を見せて」「進捗は?」「タスクの状況」「だれが何をしている?」と聞かれたとき（スマートフォンからも）と、task の割り振り・着手・完了のときにも読む。正本（欄が正・本文の節は資料）・3 段・Status 8 値・着手の承認（ボードの着手可か TL の会話の承認）・完了条件・書き込みはメイン専任・承認カード・進みと割り振りの表（hirai-task load）の決まり。
 ---
 
 # GitHub Project でのやること管理
 
 `rules/tasks.md`（T1）の `paths:` は `docs/` の書類にしか当たらず、`hirai-task` と `gh` だけで進む作業では読まれない。そのため GitHub Project の形の規範はこの skill に置く（v2.7.0 で `tasks.md` から移した）。
 
-- **正本は Project**: メインエージェントは、やることの正本を GitHub の issue と Project に置き、着手前に `gh issue view <n>` で本文と依存を読む ／ 例: `hirai-task ready` で着手できる issue を出す ／ 失効: 外部トラッカー（Asana / Jira）に正本を移したとき
+- **正本は Project**: メインエージェントは、やることの正本を GitHub の issue と Project に置き、着手前に `hirai-task show <n>` で Status・種別・親・blocked by・Assignees を欄から読んでから、`gh issue view <n>` で本文を読む。本文の節（「担当（案）」「依存（計画の id）」・チェックリスト・承認カード）は資料で、欄と違えば欄が正 ／ 例: `hirai-task ready` で着手できる issue を出す ／ 失効: 外部トラッカー（Asana / Jira）に正本を移したとき
 - **3 段**: メインエージェントは、仕事を wave → feature → task の 3 段（項目「種別」と sub-issue）で組み、PR の形は設定 `pr`（`TKM_HARNESS_PR`）で決める。既定の `feature` は feature ごとに 1 本でその feature の task を全部閉じ、`design-and-feature` は 1 つの feature に設計の PR（base は機能の branch）と機能の PR（base は既定の branch）の 2 本を出す ／ 例: `feature` の形なら feature #10 の PR の本文に `Closes #11`・`Closes #12` を書く ／ 失効: なし
 - **Status は 8 値**: メインエージェントは、Status を次の 8 値で扱う。承認待ち / 着手可 / 判断待ち / 依存待ち / 進行中 / レビュー中 / 完了 / 保留。レビュー中と完了は原則として組込の自動化が動かす（進行中・レビュー中・空 のまま閉じた task は `today` が 完了 にする）。自動化が動かない PR（既定の branch 以外向け）のときだけ `hirai-task review <n>` で レビュー中 にする ／ 例: 既定の branch 向けの PR は出せばレビュー中になる ／ 失効: なし
-- **feature の着手可は人だけ**: メインエージェントは、feature の着手を人がボードで「着手可」にするまで待ち、自分では動かさない ／ 例: feature が着手可で、未完了の blocked by が無ければ（先の wave が出ていなくても。着手可が wave の門を越えてよいの意思表示）、子の task はあとから足したものも `hirai-task start` で着手してよい（feature が承認待ちの間は呼ばない） ／ 失効: なし
+- **feature の着手可はボードか TL の会話の承認で**: メインエージェントは、承認待ちの feature を、人がボードで「着手可」にするか TL が会話で着手を承認するまで待つ。TL が会話で承認したときだけ `hirai-task set <n> Status 着手可 --approved "<出どころ>"` を打つ（TL の gh だけ・承認待ちからだけ。先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を issue に残してから Status を書く。TL でない gh・承認待ち以外の Status からは exit 2） ／ 例: feature が着手可で、未完了の blocked by が無ければ（先の wave が出ていなくても。着手可が wave の門を越えてよいの意思表示）、子の task はあとから足したものも `hirai-task start` で着手してよい（feature が承認待ちの間は呼ばない） ／ 失効: なし
 - **完了条件は検証可能に**: メインエージェントは、issue の完了条件を再現コマンドか観察可能な事実で書く ／ 例: 「ログイン E2E が green」「`GET /health` が 200 を返す」 ／ 失効: なし
 - **書き込みはメイン専任**: サブエージェントは issue を読むだけにし、Status や本文の変更は結果報告でメインに返す ／ 例: 報告に「#12 完了、Status を 完了 へ」と書く ／ 失効: なし
 - **見回りの時機**: メインエージェントは、会話の最初に `hirai-task today`、自分が出した PR の merge の直後に `hirai-task after-merge <PR 番号>` を回す ／ 例: 新しい会話の最初の操作は `today` ／ 失効: 正本を GitHub 以外へ移したとき
-- **見回りが書くもの**: `today` は align・close-parents に加え、閉じたのに Status が 完了 でない task のうち、今の Status が 進行中・レビュー中・空 で、[操作]・[User] でない task（この repo の行だけ）へ Status=完了 だけを書く（[操作]・[User] と、ほかの Status のまま閉じた行は stuck に番号と題を出すだけ。書く直前に読み直して書く相手でなければ飛ばし、1 回 5 件・45 秒まで、残りは次の today。書けない 1 件は理由を出してほかを続け、rate limit・権限の 403 なら残りを打ち切る。align と同じ許可 `- today は書かない: はい` に従う。today に `--json` は無い） ／ 例: `完了にした: #1（進行中 → 完了）題` ／ 失効: 正本を GitHub 以外へ移したとき
-- **見回りが出す警告**: メインエージェントは、today の orphans が出す種別なしの行に「直す: `hirai-task set <n> 種別 task（feature・wave・設計メモならその値）`」を見たら、その行が feature・wave・設計メモなら種別をその値にして打つ。`set`・`start` は相手の種別が空だと同じ直し方つきの stderr に警告 1 行（止めない）。直近 7 日の `no-issue` ラベルの merge（既定の branch 向け。設計の PR もここに数える）は、issue を付け忘れた PR が混じっていないかを見る ／ 例: `no-issue の merge（7 日）3 件: #11・#12・#13` ／ 失効: 正本を GitHub 以外へ移したとき
+- **見回りが書くもの**: `today` は align・close-parents に加え、閉じたのに Status が 完了 でない task のうち、今の Status が 進行中・レビュー中・空 で、[操作]・[User] でない task（この repo の行だけ）へ Status=完了 だけを書く（[操作]・[User] と、ほかの Status のまま閉じた行は stuck に番号と題を出すだけ。書く直前に読み直して書く相手でなければ飛ばし、1 回 5 件・45 秒まで、残りは次の today。書けない 1 件は理由を出してほかを続け、rate limit・権限の 403 なら残りを打ち切る。align と同じ許可 `- today は書かない: はい` に従う。today に `--json` は無い。close-parents は子が全部閉じた feature だけを閉じ、wave は閉じない） ／ 例: `完了にした: #1（進行中 → 完了）題` ／ 失効: 正本を GitHub 以外へ移したとき
+- **見回りが出す警告**: メインエージェントは、today の orphans が出す種別なしの行に「直す: `hirai-task set <n> 種別 task（feature・wave・設計メモならその値）`」を見たら、その行が feature・wave・設計メモなら種別をその値にして打つ。`set`・`start` は相手の種別が空だと同じ直し方つきの stderr に警告 1 行（止めない）。直近 7 日の `no-issue` ラベルの merge（既定の branch 向け。設計の PR もここに数える）は、issue を付け忘れた PR が混じっていないかを見る。wave-holds の「#N の子は終わった。出る条件を確かめて、ボードで wave を完了にする」「#N は閉じたが子孫 #m が未完了」は人に伝える（wave を完了にする・閉じるのは人。「出た」は wave が閉じたか完了で、子孫の task が完了・保留だけのもの。本文の「出る条件のコマンド」の行は読まない。常設の wave は保留にすれば出ない） ／ 例: `no-issue の merge（7 日）3 件: #11・#12・#13` ／ 失効: 正本を GitHub 以外へ移したとき
 
 ## 承認の場所とカード（v2.8.0）
 
-承認は 3 つに分かれる。設計の承認は PR の Approve（PR は Draft で出し、AI が `gh pr edit <n> --add-reviewer <TL>` で TL にレビューを頼み、TL が GitHub の Approve を押したら承認。TL は設定 `TKM_HARNESS_TL`。ラベルは使わない。実装を積んだら同じ TL にもう一度頼み、2 度目の Approve のあと TL が Ready for review にして squash で取り込む。作者が TL の PR は依頼を出せないので、TL が会話で承認し、AI が PR に「記録: …」で始まるコメントを残す）、着手の承認は承認ビュー（人が「着手可」に動かす）、取り込み（merge）は TL がする。取り込みは承認ではなく、AI は承認する・Draft を外す・`gh pr merge` を打つ、をしない。
+承認は 3 つに分かれる。設計の承認は PR の Approve（PR は Draft で出し、AI が `gh pr edit <n> --add-reviewer <TL>` で TL にレビューを頼み、TL が GitHub の Approve を押したら承認。TL は設定 `TKM_HARNESS_TL`。ラベルは使わない。実装を積んだら同じ TL にもう一度頼み、2 度目の Approve のあと TL が Ready for review にして squash で取り込む。作者が TL の PR は依頼を出せないので、TL が会話で承認し、AI が PR に「記録:」で始まり、承認を受けた時点の PR の head を `head <40 桁の oid>` で書いたコメントを残す）、着手の承認は Project の Status=着手可（人が承認ビューで動かすか、TL の会話の承認を受けて AI が `set … --approved` で書く）、取り込み（merge）は TL がする。取り込みは承認ではなく、AI は承認する・Draft を外す・`gh pr merge` を打つ、をしない。
 
-- **着手の承認は承認ビューで受ける**: メインエージェントは、承認待ちの feature の本文の先頭に承認カードを置き、`hirai-task card <n> --sync` で項目「ひとこと」「推奨」に写す ／ 例: 会話では「承認ビューに 3 件あります（推奨: 承認する 2・承認しない 1）」と件数を伝える ／ 失効: 承認を別の場（会議・外部の道具）に移したとき
-- **承認ビューの答えを拾う**: メインエージェントは、会話の最初に `hirai-task comments` で承認ビューの答え（承認しない・直して出し直す・条件つき）を拾い、カードと本文の承認の記録を直す ／ 例: 「直して出し直す: 範囲を画面 1 つに」→ カードを直して `--sync` ／ 失効: なし
+設計の承認は `hirai-task`（`new --from-table`・`new --from-draft`・`coverage`・`design-merge`）が PR から読む。draft の `approvals:`（段ごと）か `approved_at:` の PR 番号の PR で、TL の APPROVED のレビューか、作者が TL の PR に TL が書いた「記録:」（書き換えていないもの。`head` の oid はその PR の commit）の時点の draft と今の draft を、`status`・`approved_at`・`approvals`・`merged_into` と §12 履歴を除いて比べ、同じなら承認と数える。draft の `approved_at` は写しで、PR 番号が無ければ「承認の PR が無い。PR に Approve か『記録:』を残してから」、`TKM_HARNESS_TL` が無ければ「TL が未設定なので承認を読めない（/tkm-harness:config tl <login>）」で起票を断る。承認のあとで中身が変わったら TL にもう一度頼む。
+
+4.8.0 より前の形「（PR #<n> の merge で承認）」は、PR #n が merge 済みでその draft を変えていれば承認と数える（その形では merge が承認だった。中身は比べない）。
+
+- **着手の承認は承認ビューで受ける**: メインエージェントは、承認待ちの feature と `[操作]` の承認カードの「決めること」「推奨」を項目「ひとこと」「推奨」に置く（本文のカードが雛形でなければ `hirai-task new` が書く。項目が空なら `hirai-task card <n> --sync` で本文から写す）。項目が正で、本文のカードは資料（項目が入っていると `--sync` は書かず、本文と違えば「本文のカードが項目と違う（項目が正。本文は資料）」と出す） ／ 例: 会話では「承認ビューに 3 件あります（推奨: 承認する 2・承認しない 1）」と件数を伝える ／ 失効: 承認を別の場（会議・外部の道具）に移したとき
+- **承認ビューの答えを拾う**: メインエージェントは、会話の最初に `hirai-task comments` で承認ビューの答え（承認しない・直して出し直す・条件つき）を拾い、カードと本文の承認の記録を直す ／ 例: 「直して出し直す: 範囲を画面 1 つに」→ 本文のカードを直し、ボードで項目「ひとこと」「推奨」を空にしてから `--sync`（項目が入っていると書かない） ／ 失効: なし
 - **着手は承認のあとに**: メインエージェントは、承認待ちの feature の子の作業を、feature が着手可になってから PR にする ／ 例: feature #12 が承認待ちなら #12 のカードを出して待つ ／ 失効: なし
 - **箱をカードに合わせる**: メインエージェントは、判断待ちには判断カードのある問いだけを置き、人が行う作業は `[User]`（人の作業カード）、人の権限で AI が行う操作は `[操作]`（承認カード）にする ／ 例: 外部の申込を待つ issue は `[User]` にする ／ 失効: なし
+- **`[操作]` は番号を指して進める**: メインエージェントは、承認待ちの `[操作]` を、人がボードで着手可にするか、TL の会話の承認を受けて `hirai-task set <n> Status 着手可 --approved "<出どころ>"` で着手可にしてから行う。着手可の `[操作]` は `ready` と次のタスクに出ず、ボードの「あなたの番」（操作の実行）に出るので、`hirai-task start <n>` で番号を指したときだけ進める ／ 例: 「#41 の操作の実行を始める」→ `hirai-task start 41` ／ 失効: なし
 - **答えが出た判断はその日に閉じる**: メインエージェントは、判断待ちの問いに答えが出たら、出どころ（会議・PR・ADR）を本文に書いてその日のうちに閉じる ／ 例: 「PR #46 で決着。案 A を採用」と書いて閉じる ／ 失効: なし
+- **要判断で止まったら判断待ち**: `hirai-task start` は、着手可の task の読む束に止める `[要判断: …]` があると、Status を判断待ちに書いて exit 2 で止まる。メインエージェントは、判断の issue を blocked by に張り（gh で）、決まったら人がボードで着手可に戻すのを待つ（会話の承認でも、判断待ちからは着手可にしない） ／ 例: `today`・`coverage` が「判断待ちにする: hirai-task set <n> Status 判断待ち」を添えた task は、その 1 行を打つ ／ 失効: なし
 - **カードは今日の分から書く**: メインエージェントは、会話の最初に `hirai-task card --lint` の件数を伝え、カードを書くのは今日着手するものと期限の近い判断に絞る ／ 例: 「カードの抜け: 承認 12・判断 16。今日は #12 と #40 を書く」 ／ 失効: なし
 
 ## 進みと割り振りの表（進捗を聞かれたとき）
@@ -61,7 +67,7 @@ description: GitHub Project でやること（wave・feature・task の issue �
 
 - **2 つのかたまり（4.4.0）**: 表は「サマリー」（全体の進み・残りの内訳・セクションの表・あなたの番）と「作業中の詳細」（自分の担当・ほかの開発者・人ごと・担当の居ないもの）に分かれ、間は空行 2 つ。`hirai-task load --summary`・`--detail` で片方だけ出る。会話の最初の hook はサマリーだけ、振り出し・完了のあとの hook は詳細だけ（頭に全体のサマリー〔wave の表を含む〕）。どの行も幅 120 桁以内。
 - **表の形**: 桁をそろえた平文（Markdown の表は使わない。全角は幅 2 で数える）。1 行目は `全体 完了/全体（%）`・保留を除いた %・期限の残り件数。次に セクションごとに 1 行（完了/全体と「次のタスク」＝そのセクションで着手順がいちばん若い開いている task 1 件と、だれの番か［進行中・レビュー中・着手可・人・判断・承認待ち・依存待ち・保留］と担当者）。その次が「いま動いている」（feature・task の番号・段の語・担当）、「人ごと（開いている task）」（担当者ごと・状態ごと）、「あなたの番」（レビュー待ちの PR〔TL へのレビュー依頼が付いたもの。Draft でも〕・取り込み待ちの PR〔TL の最新のレビューが Approve で、そのあとに TL への依頼が無く、本文に `Closes` があるもの。TL の会話にだけ数える〕・判断待ち・人の作業。そのほかの Draft の PR はエンジニアの番、作者が TL の PR は「作業中（TL 自身）」として、どちらも「作業中の詳細」に出る。TL は設定 `TKM_HARNESS_TL` で、無ければ TL の番は数えない。base が既定の branch でない PR を設計の PR と見るのは `pr` が `design-and-feature` のときだけ）、最後に担当の居ないもの
-- 進捗は申告でなく実物で決まる（段の語は 着手＝20／draft＝50／ready＝60／CI 緑＝70／merge 済み＝90。止まりは CI 赤・衝突の語）: 0 着手前／20 進行中・レビュー中（PR なし）／50 draft の PR／60 ready で CI が走っているか赤・検査なし／70 CI 緑／90 merge 済みで issue が開いている（Status が 完了 の開いた issue も）／100 issue が閉じた。控えに無い（新しい）issue は 0% で、完了に数えない
+- 進捗は申告でなく実物で決まる（段の語は 着手＝20／draft＝50／ready＝60／CI 緑＝70／merge 済み＝90。止まりは CI 赤・衝突の語）: 0 着手前／20 進行中・レビュー中（PR なし）／50 draft の PR／60 ready で CI が走っているか赤・検査なし／70 CI 緑／90 merge 済みで issue が開いている（Status が 完了 の開いた issue も）／100 issue が閉じた。控えに無い（新しい）issue は 0% で、完了に数えない。作業の単位は feature で、子の task の無い feature は feature 1 件をその Status で数える（本文のチェックリストの `[x]` は数えない。チェックリストは資料）
 - **止まっているもの**: CI が赤・PR が衝突している task は、「いま動いている」の段の語（CI 赤・衝突）と、担当の居ないものの行の `#n（CI 赤）` に出る（draft の CI 赤は出さない）
 - **担当の列**: GitHub の Assignees の名前（`TKM_HARNESS_PEOPLE` があれば表示名）から出す。順番は Project の「着手順」（Project に「担当」の項目は足さない）。自分の行は、動いている task（進行中・レビュー中）と「着手順」を付けた開いている task。Assignees の入った feature も担当の表に入る。作業ツリー（Orca）の名前は「いま動いている」の行の注にだけ出し、担当には使わない。閉じた task は出さない
 - **進行中・レビュー中なのに担当の居ないもの**: Assignees が空の 進行中・レビュー中の task（作業ツリー〔Orca の一覧・`git worktree list`〕の名前に番号があっても出す。ほかの開発者の開いている PR がある行は「いま動いている」に GitHub の名前で出す）。0 件なら行ごと出さない。残さない
