@@ -2508,7 +2508,8 @@ def _stage_of(section: str) -> str | None:
 # （status・approved_at・approvals・merged_into）と §12 履歴を除いて比べる。draft の approved_at は写し。
 _APPROVAL_COPY_FIELD_RE = re.compile(r'^(?:status|approved_at|approvals|merged_into):')
 _HISTORY_SECTION_RE = re.compile(r'^##\s+12\.')
-_RECORD_HEAD_RE = re.compile(r'head\s+([0-9a-f]{7,40})\b')
+_RECORD_HEAD_RE = re.compile(r'\bhead\s+([0-9a-f]{40})\b')  # 40 桁だけ（短い oid は branch・tag の名前としても読まれる）
+_HTTP_404 = 'HTTP 404'
 _LEGACY_MERGE_APPROVAL = 'の merge で承認'  # 4.8.0 より前の形（merge が承認だった。R2.10）
 APPROVAL_NO_TL = 'TL が未設定なので承認を読めない（/tkm-harness:config tl <login>）'
 APPROVAL_NO_PR = '承認の PR が無い。PR に Approve か『記録:』を残してから'
@@ -2521,11 +2522,14 @@ def _approval_tl() -> str:
 
 
 def approval_body(lines: list[str]) -> list[str]:
-    """承認と比べる draft の中身: 先頭の写しの欄と §12 履歴の節を除く（行末の空白と末尾の空行は比べない）。"""
+    """承認と比べる draft の中身: 先頭（最初の `## ` まで。_draft_header と同じ）の写しの欄と §12 履歴の節を除く。
+    コードの囲み（``` ・ ~~~）の中の `## ` は節の見出しに数えない。行末の空白と末尾の空行は比べない。"""
     out: list[str] = []
-    in_header, in_history = True, False
+    in_header, in_history, in_fence = True, False, False
     for line in lines:
-        if line.startswith('## '):
+        if line.lstrip().startswith(('```', '~~~')):
+            in_fence = not in_fence
+        elif line.startswith('## ') and not in_fence:
             in_header, in_history = False, bool(_HISTORY_SECTION_RE.match(line))
         if in_history or (in_header and _APPROVAL_COPY_FIELD_RE.match(line)):
             continue
@@ -2548,24 +2552,37 @@ def _approval_pr_number(header: dict[str, str], stage: str | None) -> tuple[int 
     return (int(match.group(1)), '') if match else (None, APPROVAL_NO_PR)
 
 
-def _pr_approval_facts(number: int, cache: dict) -> dict:
-    """PR #number の承認を読む材料（作者・merge 済みか・変えた file・レビュー全部・コメント）。開いた PR・merge 済み・閉じた
-    PR を同じに番号で引く（R2.7）。1 回の実行で同じ PR は 1 回だけ引く（R2.6。cache）。落ちたら GhError。"""
+def _pr_approval_facts(number: int, cache: dict) -> dict | None:
+    """PR #number の承認を読む材料（作者・merge 済みか・変えた file〔消した file は除く〕・commit・レビュー全部・コメント〔書き換えたか〕）。
+    開いた PR・merge 済み・閉じた PR を同じに番号で引く（R2.7）。PR が無ければ None。1 回の実行で同じ PR は 1 回だけ引く
+    （R2.6。cache）。ほかの失敗は GhError。"""
     key = ('pr', number)
     if key not in cache:
-        pr = rest('GET', f'repos/{REPO}/pulls/{number}')
+        pr = rest('GET', f'repos/{REPO}/pulls/{number}', ok_fail=True)
+        if '_error' in pr:
+            if _HTTP_404 not in pr['_error']:
+                die(f'gh api GET pulls/{number} が失敗した: {pr["_error"]}', 1)
+            cache[key] = None
+            return None
         files = rest_paginated(f'repos/{REPO}/pulls/{number}/files')
+        commits = rest_paginated(f'repos/{REPO}/pulls/{number}/commits')
         reviews = rest_paginated(f'repos/{REPO}/pulls/{number}/reviews')
         comments = rest_paginated(f'repos/{REPO}/issues/{number}/comments')
-        login = _login_of
+        rows = _dict_rows
         cache[key] = {
-            'author': login(pr),
-            'merged': bool(isinstance(pr, dict) and pr.get('merged_at')),
-            'files': {f.get('filename') for f in files if isinstance(f, dict)},
-            'reviews': [(login(r), r.get('state') or '', r.get('commit_id') or '') for r in reviews if isinstance(r, dict)],
-            'comments': [(login(c), c.get('body') or '') for c in comments if isinstance(c, dict)],
+            'author': _login_of(pr),
+            'merged': bool(pr.get('merged_at')),
+            'files': {f.get('filename') for f in rows(files) if f.get('status') != 'removed'},
+            'commits': {c.get('sha') for c in rows(commits) if c.get('sha')},
+            'reviews': [(_login_of(r), r.get('state') or '', r.get('commit_id') or '') for r in rows(reviews)],
+            'comments': [(_login_of(c), c.get('body') or '', c.get('updated_at') != c.get('created_at')) for c in rows(comments)],
         }
     return cache[key]
+
+
+def _dict_rows(items: list) -> list[dict]:
+    """REST の一覧のうち dict の行だけ（形の崩れた行は読まない）。"""
+    return [x for x in items if isinstance(x, dict)]
 
 
 def _login_of(row) -> str:
@@ -2578,8 +2595,10 @@ def _draft_at(oid: str, rel: str, cache: dict) -> list[str] | None:
     key = ('draft', oid, rel)
     if key not in cache:
         got = rest('GET', f'repos/{REPO}/contents/{urllib.parse.quote(rel)}?ref={oid}', ok_fail=True)
-        if '_error' in got:
-            if '404' not in got['_error'] and 'Not Found' not in got['_error']:
+        if not isinstance(got, dict):
+            cache[key] = None  # file でなく dir を指した
+        elif '_error' in got:
+            if _HTTP_404 not in got['_error']:
                 die(f'gh api GET contents（{rel}@{oid[:7]}）が失敗した: {got["_error"]}', 1)
             cache[key] = None
         else:
@@ -2592,24 +2611,26 @@ def _draft_at(oid: str, rel: str, cache: dict) -> list[str] | None:
     return cache[key]
 
 
-def _repo_relative(path: str) -> str:
-    return os.path.relpath(os.path.realpath(path), os.path.realpath(_root())).replace(os.sep, '/')
+def _repo_relative(path: str, root: str | None = None) -> str:
+    return os.path.relpath(os.path.realpath(path), os.path.realpath(root or _root())).replace(os.sep, '/')
 
 
 def _approval_oids(facts: dict, tl: str) -> list[str]:
     """承認の commit: TL の APPROVED のレビュー全部の commit（最新の 1 件に限らない。R2.1）と、作者が TL の PR に TL が書いた
-    「記録:」の `head <oid>`（R2.2。TL 以外の記録は数えない。R2.8）。"""
-    oids = [oid for who, state, oid in facts['reviews'] if who == tl and state == 'APPROVED' and oid]
-    if facts['author'] == tl:
-        for who, body in facts['comments']:
-            found = _RECORD_HEAD_RE.search(body) if who == tl and body.lstrip().startswith('記録:') else None
-            if found:
-                oids.append(found.group(1))
+    「記録:」の `head <40 桁の oid>`（R2.2。TL 以外の記録は数えない。R2.8）。記録は書き換えていないもので、oid がその PR の
+    commit のものだけ（書き込み権のある人がコメントを書き換えて別の commit を指せないように）。login は大小を区別しない。"""
+    me = tl.casefold()
+    oids = [oid for who, state, oid in facts['reviews'] if who.casefold() == me and state == 'APPROVED' and oid]
+    if facts['author'].casefold() == me:
+        for who, body, edited in facts['comments']:
+            if who.casefold() != me or edited or not body.lstrip().startswith('記録:'):
+                continue
+            oids += [oid for oid in _RECORD_HEAD_RE.findall(body) if oid in facts.get('commits', ())]
     return list(dict.fromkeys(oids))
 
 
 def verify_stage_approval(
-    path: str, lines: list[str], stage: str | None, cache: dict, *, check_status: bool = True,
+    path: str, lines: list[str], stage: str | None, cache: dict, *, check_status: bool = True, root: str | None = None,
 ) -> tuple[str, str]:
     """段（stage。None なら approved_at の PR）の承認を GitHub の PR から読む（GHP-R2）。('ok', 'PR #n…')・('refused', 理由)・
     ('error', 理由) を返す。起票・coverage・design-merge が同じ判定を使う（R2.9）。"""
@@ -2622,9 +2643,11 @@ def verify_stage_approval(
     tl = _approval_tl()
     if not tl:
         return 'refused', APPROVAL_NO_TL
-    rel = _repo_relative(path)
+    rel = _repo_relative(path, root)
     try:
         facts = _pr_approval_facts(number, cache)
+        if facts is None:
+            return 'refused', f'PR #{number} が無い（approved_at・approvals の PR 番号を確かめる）'
         if rel not in facts['files']:
             return 'refused', f'PR #{number} の変えた file に {rel} が無い'
         if _LEGACY_MERGE_APPROVAL in header.get('approved_at', ''):
@@ -3898,7 +3921,7 @@ def coverage_findings(
             if not tl or (number is None and why == APPROVAL_NO_PR):
                 result['no_tl' if not tl else 'no_pr'].append(slug)
                 continue
-            state, why = verify_stage_approval(os.path.join(base, DRAFT_DIR_RELATIVE, slug + '.md'), lines, stage, cache)
+            state, why = verify_stage_approval(os.path.join(base, DRAFT_DIR_RELATIVE, slug + '.md'), lines, stage, cache, root=base)
             if state == 'error':
                 result['unverified'].append((slug, why))
                 continue
