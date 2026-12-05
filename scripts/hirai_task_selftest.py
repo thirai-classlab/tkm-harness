@@ -516,7 +516,7 @@ def _fake_rest_project_call(
 
 def run_set_approved(specs: dict, number: int, source: str = '2026-12-02 会話の承認', *, login: str = 'example-tl',
                      comments=()) -> tuple[int, str, list]:
-    """set <n> Status 着手可 --approved（cmd_set_approved）を偽 gh で回す（GHP-R3）。(exit code, 断った文, events)。events は
+    """set <n> Status 着手可 --approved（cmd_set_approved）を偽 gh で回す（GHP-R3）。(exit code, 断った文か標準出力, events)。events は
     記録のコメントの POST（'comment', 本文）と項目の書き込み（field, option）を起きた順に並べる。comments は直近のコメント (login, 本文)。"""
     events: list = []
 
@@ -530,9 +530,10 @@ def run_set_approved(specs: dict, number: int, source: str = '2026-12-02 会話�
         return {}
 
     gh_task.run_gh = make_write_gh(specs, record=events, rest_handler=rest_handler)
+    out = io.StringIO()
     try:
-        with redirect_stdout(io.StringIO()):
-            return gh_task.cmd_set_approved(number, source), '', events
+        with redirect_stdout(out):
+            return gh_task.cmd_set_approved(number, source), out.getvalue(), events
     except gh_task.GhError as exc:
         return exc.code, str(exc), events
 
@@ -4221,9 +4222,28 @@ def _card_checks(t, tmp_dir: str) -> None:
         body = f'{gh_task.AI_MARKER}\n記録: 会話の承認で着手可にした（出どころ: 会話の承認 12/02）'
         rc, message, events = run_set_approved(feature, 900, '会話の承認 12/02')
         assert rc == 0 and events == [('comment', body), ('F_Status', f'O_Status_{gh_task.READY_STATUS}')], (rc, message, events)
-        # R3.7 打ち直し: 直近に同じ記録があれば 2 本目を書かず Status だけ
+        assert '記録のコメントを残した' in message, message
+        # R3.7 打ち直し: 直近に TL の同じ記録があれば 2 本目を書かず Status だけ（「残した」とは言わない）
         rc, message, events = run_set_approved(feature, 900, '会話の承認 12/02', comments=[('example-tl', body)])
         assert rc == 0 and events == [('F_Status', f'O_Status_{gh_task.READY_STATUS}')], (rc, message, events)
+        assert '記録のコメントを残した' not in message and '前の記録' in message, message
+        # TL 以外が書いた同じ文は記録と数えない（2 本目を書く）
+        rc, message, events = run_set_approved(feature, 900, '会話の承認 12/02', comments=[('example-dev', body)])
+        assert rc == 0 and [e[0] for e in events] == ['comment', 'F_Status'], (rc, message, events)
+        # login の大小は区別しない
+        rc, message, events = run_set_approved(feature, 900, login='Example-TL')
+        assert rc == 0, (rc, message, events)
+        # 閉じた issue は断る
+        rc, message, events = run_set_approved({900: dict(title='f', status=gh_task.PENDING_STATUS, kind='feature', state='CLOSED')}, 900)
+        assert rc == 2 and events == [], (rc, message, events)
+        # TL が未設定なら、TL でない gh とは別の文で断る
+        saved_tl = gh_task._approval_tl
+        gh_task._approval_tl = lambda: ''
+        try:
+            rc, message, events = run_set_approved(feature, 900)
+        finally:
+            gh_task._approval_tl = saved_tl
+        assert rc == 2 and events == [] and 'TL が未設定' in message and '/tkm-harness:config tl' in message, (rc, message, events)
         # R3.2 開いた blocked by がある feature は断る
         blocked = {900: dict(title='f', status=gh_task.PENDING_STATUS, kind='feature', blockers=[(901, 'OPEN')])}
         rc, message, events = run_set_approved(blocked, 900)
@@ -4311,6 +4331,11 @@ def _card_checks(t, tmp_dir: str) -> None:
         turns = {head: rows for head, rows, _ in board_mod.your_turn(board_mod.build(view), [i for i in view['issues'] if i['kind'] == 'task'])}
         runs = [rows for head, rows in turns.items() if head.startswith('操作の実行')]
         assert runs and [r['number'] for r in runs[0]] == [951], f'あなたの番に着手可の [操作] が出ない: {turns}'
+        both = dict(items[1], number=953, title=f'{gh_task.USER_MARK}{gh_task.OPERATION_MARK} 手で本番へ')
+        view2 = gh_task.board_view(dict(snap, items=items + [both]), 'test')
+        turns2 = {head: rows for head, rows, _ in board_mod.your_turn(board_mod.build(view2), [i for i in view2['issues'] if i['kind'] == 'task'])}
+        runs2 = [rows for head, rows in turns2.items() if head.startswith('操作の実行')]
+        assert [r['number'] for r in runs2[0]] == [951], f'[User] の作業を「操作の実行」にも出した: {turns2}'
 
     t('GHP-R3.11 着手可の [操作] は ready・pick_next に出さず、board の「あなたの番」（操作の実行）に出す', _ready_and_next_skip_ready_operation_task)
 
@@ -12341,7 +12366,13 @@ def main() -> int:
                       'created_at': now, 'updated_at': now,
                       'body': f'{gh_task.AI_MARKER}\n記録: 会話の承認で着手可にした（出どころ: 会話の承認 12/02）'}
             other = dict(record, body=f'{gh_task.AI_MARKER}\nalign:\n- #961 を着手可へ')
-            gh_task.run_gh = make_command_gh(items, paginate={'issues/comments': [record, other]})
+            forged = dict(record, user={'login': 'example-dev'})  # TL 以外が書いた同じ文
+            quoted = dict(record, body=f'{gh_task.AI_MARKER}\n前の文:\n記録: 会話の承認で着手可にした（出どころ: 引用）')
+            no_number = dict(record, issue_url='')
+            items.append({'number': 962, 'type': 'Issue', 'kind': gh_task.FEATURE_KIND, 'status': gh_task.PENDING_STATUS,
+                          'state': 'OPEN', 'title': 'F2', 'parent_number': None})
+            failed = dict(record, issue_url=f'https://api.github.com/repos/{gh_task.REPO}/issues/962')  # Status の書き込みが落ちた
+            gh_task.run_gh = make_command_gh(items, paginate={'issues/comments': [record, other, forged, quoted, no_number, failed]})
             orig_flag = gh_task.MIGRATION_ALIGN_WRITE_ENABLED
             gh_task.MIGRATION_ALIGN_WRITE_ENABLED = False
             out = io.StringIO()
@@ -12352,8 +12383,10 @@ def main() -> int:
                 gh_task.MIGRATION_ALIGN_WRITE_ENABLED = orig_flag
             text = out.getvalue()
             assert rc == 0, text
-            assert '会話の承認で着手可にした（直近 24 時間）1 件' in text, text
-            assert '#960 出どころ: 会話の承認 12/02（example-tl）' in text, text
+            assert '会話の承認で着手可にした（直近 24 時間）2 件' in text, text
+            assert '#960 出どころ: 会話の承認 12/02（example-tl）\n' in text, text
+            assert '#962 出どころ: 会話の承認 12/02（example-tl）。今の Status は承認待ち（書き込みが落ちたかもしれない）' in text, text
+            assert '引用' not in text and 'example-dev' not in text and '  # 出どころ' not in text, text
 
         t('GHP-R3.12 today: 直近 24 時間に会話の承認で着手可にした item を、番号・出どころ・書いた人で出す',
           _today_lists_recent_conversation_approvals)
