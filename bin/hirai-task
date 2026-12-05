@@ -1776,8 +1776,10 @@ def start_approved_gone(number: int | str) -> str:
 
 APPROVED_SOURCE_MAX = 200
 APPROVAL_RECORD_HEAD = '記録: 会話の承認で着手可にした'
-_APPROVAL_RECORD_RE = re.compile(re.escape(APPROVAL_RECORD_HEAD) + r'（出どころ: (.*)）\s*$')
+# 記録のコメントは本文の頭から終わりまでがこの形のもの（ほかのコメントが文を引いても記録と読まない）
+_APPROVAL_RECORD_RE = re.compile(re.escape(AI_MARKER) + r'\n' + re.escape(APPROVAL_RECORD_HEAD) + r'（出どころ: ([^\n]*)）\s*')
 APPROVED_TL_ONLY = '会話の承認で着手可にできるのは TL の会話だけ。人がボードで動かす'
+APPROVED_NO_TL = 'TL が未設定なので会話の承認を受けられない（/tkm-harness:config tl <login>）。人がボードで動かす'
 RECENT_APPROVAL_HOURS = 24
 
 
@@ -1796,11 +1798,19 @@ def _check_approved_source(source: str) -> str:
     return source.strip()
 
 
-def _recent_same_record(number: int, body: str) -> bool:
-    """直近のコメントに同じ記録があるか（GHP-R3.7。記録は残ったが Status が落ちたあとの打ち直しで 2 本目を書かない）。"""
+def _same_login(a: str, b: str) -> bool:
+    return bool(a) and a.casefold() == b.casefold()
+
+
+def _recent_same_record(number: int, body: str, tl: str) -> bool:
+    """直近に TL が書いた同じ記録があるか（GHP-R3.7。記録は残ったが Status が落ちたあとの打ち直しで 2 本目を書かない）。
+    TL 以外が書いた同じ文は記録と数えない。"""
     since = _since_hours(RECENT_APPROVAL_HOURS)
     comments = rest('GET', f'repos/{REPO}/issues/{number}/comments?since={since}&per_page=100')
-    return isinstance(comments, list) and any((c.get('body') or '') == body for c in _dict_rows(comments))
+    if not isinstance(comments, list):
+        return False
+    return any(_same_login(_login_of(c), tl) and (c.get('body') or '').replace('\r\n', '\n').strip() == body.strip()
+               for c in _dict_rows(comments))
 
 
 def cmd_set_approved(number: int, source: str) -> int:
@@ -1808,7 +1818,9 @@ def cmd_set_approved(number: int, source: str) -> int:
     （書いたあとの 1 件の読み直しは呼び出し側）。動かせるのは TL の gh で、承認待ちからだけ。"""
     source = _check_approved_source(source)
     tl = _approval_tl()
-    if not tl or viewer_login().casefold() != tl.casefold():
+    if not tl:
+        die(APPROVED_NO_TL, 2)
+    if not _same_login(viewer_login(), tl):
         die(APPROVED_TL_ONLY, 2)
     project_number = discover_project_number()
     item = _require_item(project_number, number)
@@ -1828,22 +1840,28 @@ def cmd_set_approved(number: int, source: str) -> int:
         if reason:
             die(f'#{number} は --approved でも着手可にしない: {reason}', 2)
     body = approval_record_body(source)
-    if not _recent_same_record(number, body):
+    posted = not _recent_same_record(number, body, tl)
+    if posted:
         rest('POST', f'repos/{REPO}/issues/{number}/comments', {'body': body})
     write_single_select_rest(project_number, number, 'Status', READY_STATUS)
-    print(f'#{number} Status={READY_STATUS}（会話の承認。出どころ: {source}。記録のコメントを残した）')
+    note = '記録のコメントを残した' if posted else '前の記録（直近 24 時間の同じ記録）があるので、記録は足さなかった'
+    print(f'#{number} Status={READY_STATUS}（会話の承認。出どころ: {source}。{note}）')
     return 0
 
 
-def recent_approval_rows(hours: int = RECENT_APPROVAL_HOURS) -> list[str]:
-    """直近 hours 時間に会話の承認で着手可にした item（記録のコメント）を、番号・出どころ・書いた人で 1 行ずつ（GHP-R3.12）。"""
+def recent_approval_rows(statuses: dict[int, str], tl: str, hours: int = RECENT_APPROVAL_HOURS) -> list[str]:
+    """直近 hours 時間に会話の承認で着手可にした item（TL が書いた記録のコメント）を、番号・出どころ・書いた人で 1 行ずつ
+    （GHP-R3.12）。記録のあとで Status が着手可でない item には「書き込みが落ちたかもしれない」を添える。"""
+    since = _since_hours(hours)
     rows = []
-    for c in _dict_rows(rest_paginated(f'repos/{REPO}/issues/comments?since={_since_hours(hours)}')):
-        body = c.get('body') or ''
-        found = _APPROVAL_RECORD_RE.search(body) if body.startswith(AI_MARKER) else None
-        if found:
-            number = (c.get('issue_url') or '').rstrip('/').rsplit('/', 1)[-1]
-            rows.append(f'  #{number} 出どころ: {found.group(1)}（{_login_of(c)}）')
+    for c in _dict_rows(rest_paginated(f'repos/{REPO}/issues/comments?since={since}')):
+        found = _APPROVAL_RECORD_RE.fullmatch((c.get('body') or '').replace('\r\n', '\n'))
+        tail = (c.get('issue_url') or '').rstrip('/').rsplit('/', 1)[-1]
+        if not found or not _same_login(_login_of(c), tl) or not tail.isdigit() or (c.get('created_at') or '') < since:
+            continue
+        status = statuses.get(int(tail), '')
+        late = '' if status in ('', READY_STATUS) else f'。今の Status は{status}（書き込みが落ちたかもしれない）'
+        rows.append(f'  #{tail} 出どころ: {found.group(1)}（{_login_of(c)}）{late}')
     return rows
 
 
@@ -5700,7 +5718,8 @@ def cmd_today() -> int:
     if judgments is not None:
         _print_judgment_rows(judgments, always=False)
     try:
-        approvals = recent_approval_rows()
+        tl = _approval_tl()
+        approvals = recent_approval_rows({i['number']: i.get('status') or '' for i in items if i.get('number')}, tl) if tl else []
     except GhError as exc:
         approvals = []
         print(f'会話の承認の記録を確かめられなかった: {exc}', file=sys.stderr)

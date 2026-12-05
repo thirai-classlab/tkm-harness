@@ -510,7 +510,8 @@ def your_turn(model: dict, open_tasks: list) -> list:
         ('[User] の作業', [t for t in open_tasks if USER_MARK in (t.get('title') or '')], 'card'),
         ('操作の承認', [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and t.get('status') == '承認待ち'], 'card'),
         ('操作の実行（着手可。start <n> で番号を指す）',
-         [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and t.get('status') == '着手可'], 'card'),
+         [t for t in open_tasks if OPERATION_MARK in (t.get('title') or '') and USER_MARK not in (t.get('title') or '')
+          and t.get('status') == '着手可'], 'card'),
         ('レビュー中（PR の merge）' + (note if by_pr else ''), merge_rows, merge_suffix),
     ]
 
