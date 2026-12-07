@@ -926,6 +926,14 @@ def _turn_lines(model: dict) -> list[str]:
     return out
 
 
+def age_line(model: dict, minutes, refetching: bool = False) -> str:
+    """表の先頭の「控えは N 分前の数です（取得 HH:MM）」の 1 行。minutes に '{minutes}' を渡すと、hook が埋める雛形になる。"""
+    clock = re.search(r'\d{4}-\d\d-\d\d (\d\d:\d\d)', str(model.get('fetched_at') or ''))
+    at = f'（取得 {clock.group(1)}）' if clock else ''
+    tail = '背景で取り直しています（手で取り直す: hirai-task load）' if refetching else '取り直す: hirai-task load'
+    return f'控えは {minutes} 分前の数です{at}。{tail}'
+
+
 def render(model: dict, age_minutes: int | None = None, extra: list | tuple = (), part: str = 'both', refetching: bool = False) -> str:
     """桁をそろえた平文を、サマリー（全体の 1 行・残りの内訳・セクションごとの次のタスクと担当・あなたの番）と
     作業中の詳細（いま動いているもの・人ごと・担当の居ないもの）の 2 つのかたまりにして描く（間は空行 2 つ）。part は
@@ -936,10 +944,7 @@ def render(model: dict, age_minutes: int | None = None, extra: list | tuple = ()
     if not model.get('assignees_known', True):
         head += [STALE_NOTE, '']
     if age_minutes is not None:
-        clock = re.search(r'\d{4}-\d\d-\d\d (\d\d:\d\d)', str(model.get('fetched_at') or ''))
-        at = f'（取得 {clock.group(1)}）' if clock else ''
-        tail = '背景で取り直しています（手で取り直す: hirai-task load）' if refetching else '取り直す: hirai-task load'
-        head += [f'控えは {age_minutes} 分前の数です{at}。{tail}', '']
+        head += [age_line(model, age_minutes, refetching), '']
     blocks: list[list[str]] = []
     if part in ('both', 'summary'):
         top = [_heading('サマリー（全体の進み）'), headline(model)]
@@ -978,3 +983,101 @@ def render(model: dict, age_minutes: int | None = None, extra: list | tuple = ()
 def changed(model: dict, previous: dict | None) -> bool:
     """前回の控えと比べて、どれかの段・担当・順番が動いたか（初回は控えが無いので True）。"""
     return (previous or {}).get('signature') != model['signature']
+
+
+# ── 同じ feature の開いた PR・作業ツリーの知らせ（heyapro-app #2508。PR の単位は feature） ──
+SAME_FEATURE_TAIL = 'PR の単位は feature なので、その PR に積む'
+SAME_FEATURE_TREE_TAIL = 'PR の単位は feature なので、その作業ツリーで進めて 1 本の PR に積む'
+SPLIT_TAIL = 'PR の単位は feature なので、1 本の PR にまとめる'
+# 空白は上限つき（本文は PR を開ける人が書けるので、戻り探索が増えない形にする）
+_REFS_RE = re.compile(r'\bRefs?\b[ \t]{0,4}:?[ \t]{0,4}(#\d{1,9}(?:[ \t]{0,4}[,、・]?[ \t]{0,4}#\d{1,9}){0,50})', re.I)
+REFS_BODY_MAX = 20000  # 本文はこの長さまで見る
+_BRANCH_UNSAFE = re.compile(r'[^A-Za-z0-9._/-]')
+
+
+def body_refs(body) -> list[int]:
+    """PR の本文の `Refs #n`（`Refs: #1, #2` も）の番号。別のリポの `owner/repo#n` は拾わない。"""
+    found = set()
+    for m in _REFS_RE.finditer(str(body or '')[:REFS_BODY_MAX]):
+        found |= {int(n) for n in re.findall(r'#(\d+)', m.group(1))}
+    return sorted(found)
+
+
+def _pr_targets(pr: dict) -> set[int]:
+    return set(pr.get('closes') or []) | set(pr.get('refs') or [])
+
+
+def _branch_leaf(pr: dict) -> str:
+    return str(pr.get('head') or '').rsplit('/', 1)[-1]
+
+
+def _units(members: set[int], open_prs: list, tree_names: dict, skip: int | None = None,
+           tree_branches: dict | None = None) -> tuple[list, list]:
+    """feature（members はその feature と子の番号）を Closes・Refs で指す開いた PR と、名前に番号が出る作業ツリー。
+    skip の番号だけを指す PR とその作業ツリーは外す（始めようとしている task 自身のもの）。
+    PR の branch と同じ名前か、同じ branch を持つ作業ツリー（tree_branches: {作業ツリーの名前: branch}）は PR に数える。"""
+    prs = [p for p in open_prs if (_pr_targets(p) & members) - {skip}]
+    heads = {_branch_leaf(p) for p in prs}
+    branches = tree_branches or {}
+    own = tree_names.get(skip) if skip is not None else None
+    trees = sorted(t for t in {tree_names[m] for m in members - {skip} if m in tree_names} - {own}
+                   if t not in heads and str(branches.get(t) or '').rsplit('/', 1)[-1] not in heads)
+    return prs, trees
+
+
+def _safe_branch(head) -> str:
+    """知らせに出す branch の名前（AI の context に入るので、英数字と . _ / - だけを 80 字まで）。"""
+    return _BRANCH_UNSAFE.sub('', str(head or ''))[:80] or '?'
+
+
+def _cat(*pieces: str) -> str:
+    """文をつなぐ。英数字（と #・括弧の外の記号）どうしが隣り合う所だけ半角の空白を入れる（「feature #1798 に PR #2498」「ツリー a がある」）。"""
+    out = ''
+    for piece in pieces:
+        if out and piece and (out[-1].isascii() and out[-1] not in ' ' or piece[0].isascii() and piece[0] not in ' '):
+            out += ' '
+        out += piece
+    return out
+
+
+def _unit_words(prs: list, trees: list, *, branch: bool = True) -> str:
+    parts = []
+    if prs:
+        parts.append('PR ' + '・'.join(f"#{p['number']}" + (f"（branch {_safe_branch(p.get('head'))}）" if branch else '') for p in prs))
+    if trees:
+        parts.append('作業ツリー ' + '・'.join(trees))
+    return _cat(*([parts[0], 'と', parts[1]] if len(parts) == 2 else parts))
+
+
+def same_feature_line(number: int, feature: int, members: set[int], open_prs: list, tree_names: dict,
+                      tree_branches: dict | None = None) -> str:
+    """number（task か feature 自身）を始めるとき、同じ feature #feature にほかの開いた PR か作業ツリーがあれば知らせの 1 行。無ければ空。"""
+    prs, trees = _units(set(members) | {feature}, open_prs, tree_names, skip=number, tree_branches=tree_branches)
+    if not prs and not trees:
+        return ''
+    return _cat(f'同じ feature #{feature}', 'に', _unit_words(prs, trees), 'がある。') + (SAME_FEATURE_TAIL if prs else SAME_FEATURE_TREE_TAIL)
+
+
+def feature_notes(issues: list, open_prs: list, tree_names: dict, tree_branches: dict | None = None) -> dict:
+    """hook が振り出しのあとに出す知らせ。by_issue: {開いている task・feature の番号（文字）: 知らせの 1 行}、
+    split: 開いた PR と作業ツリーが合わせて 2 つ以上に分かれている feature の 1 行ずつ。"""
+    kinds = {i.get('number'): i.get('kind') for i in issues}
+    members: dict[int, set[int]] = {}
+    for i in issues:
+        n, parent = i.get('number'), i.get('parent_number')
+        if kinds.get(n) == 'feature':
+            members.setdefault(n, {n})
+        if parent is not None and kinds.get(parent) == 'feature':
+            members.setdefault(parent, {parent}).add(n)
+    open_numbers = {i.get('number') for i in issues if i.get('state') != 'CLOSED'}
+    by_issue, split = {}, []
+    for feature in sorted(members):
+        group = members[feature]
+        for n in sorted(group & open_numbers):
+            line = same_feature_line(n, feature, group, open_prs, tree_names, tree_branches)
+            if line:
+                by_issue[str(n)] = line
+        prs, trees = _units(group, open_prs, tree_names, tree_branches=tree_branches)
+        if len(prs) + len(trees) >= 2:
+            split.append(_cat(f'feature #{feature}', 'が', _unit_words(prs, trees, branch=False), 'に分かれている。') + SPLIT_TAIL)
+    return {'by_issue': by_issue, 'split': split}

@@ -1656,7 +1656,7 @@ def _load_gh(calls: list, *, rows=None, prs=None, deadline_bodies=None, fail_sea
 
 def _load_checks(t, tmp_dir: str) -> None:
     """load・assign・Assignees・コーディネーターの検査一式（hook は tests/smoke.sh case 7）。控えと割り振りの置き場を一時ディレクトリへ差し替えて走らせる。"""
-    names = ('BOARD_CACHE', 'LOAD_PR_CACHE', 'LOAD_STATE', 'LOAD_OVERLAY')
+    names = ('BOARD_CACHE', 'LOAD_PR_CACHE', 'LOAD_STATE', 'LOAD_OVERLAY', 'LOAD_RENDER')
     orig = {n: getattr(gh_task, n) for n in names}
     orig_run, orig_override, orig_mode = gh_task.run_gh, gh_task.PROJECT_NUMBER_OVERRIDE, gh_task._mode_setting
     entry_coord, entry_ensure = gh_task.is_coordinator, gh_task.ensure_assignee
@@ -3474,6 +3474,147 @@ def _load_checks(t, tmp_dir: str) -> None:
             assert rc == 0 and time.monotonic() - started < 3, f'止まった gh を待ち続けた: {time.monotonic() - started:.1f} 秒'
             assert '時間切れ' in out, out
         t('P2-13 load-repair --stale: 背景の子に全体の締め切りがあり、gh が止まっても締め切りで諦めて exit 0', _child_has_a_deadline)
+
+        def _render_written_with_caches() -> None:
+            fresh()
+            rc, out = _run_main(['load'])
+            assert rc == 0, out
+            with open(gh_task.LOAD_RENDER, encoding='utf-8') as f:
+                r = json.load(f)
+            rc, raw = _run_main(['load', '--cached', '--json'])
+            model = json.loads(raw)
+            assert r['version'] == 1 and r['key'] == gh_task._board_key() and r['signature'] == model['signature'], r
+            assert 'サマリー（全体の進み）' in r['summary'] and '作業中の詳細' not in r['summary'], r['summary'][:200]
+            assert '作業中の詳細' in r['detail'] and 'サマリー（全体の進み）' not in r['detail'], r['detail'][:200]
+            assert r['age_line'].startswith('控えは {minutes} 分前の数です') and isinstance(r['fetched_epoch'], (int, float)), r['age_line']
+            assert set(r['notes']) == {'by_issue', 'split'} and set(r['trees']) == {'numbers', 'names', 'branches'}, r
+            # --cached（hook の前の形）でも書き、gh を叩かない
+            os.remove(gh_task.LOAD_RENDER)
+            before = len(calls)
+            rc, _ = _run_main(['load', '--cached', '--summary'])
+            assert rc == 0 and os.path.exists(gh_task.LOAD_RENDER) and len(calls) == before, (rc, calls[before:])
+            # start・done の重ねを書いたら、gh を叩かずに描き直す（作業ツリーは前回の分）
+            with open(gh_task.LOAD_RENDER, encoding='utf-8') as f:
+                sig0 = json.load(f)['signature']
+            before = len(calls)
+            gh_task._write_overlay(41, status='完了', state='CLOSED')
+            with open(gh_task.LOAD_RENDER, encoding='utf-8') as f:
+                r2 = json.load(f)
+            assert r2['signature'] != sig0 and len(calls) == before, (r2['signature'] == sig0, calls[before:])
+        t('load: 表の文（サマリー・作業中の詳細）・段の印・古さの雛形・同じ feature の知らせを控えと一緒に書く（--cached も。重ねを書いたら gh を叩かずに描き直す。heyapro-app #2507）',
+          _render_written_with_caches)
+
+        def _feature_notes_1208() -> None:
+            # 12-08 の形: #2115・#2181・#2412 の親は #1798。Draft の PR #2498（Refs #2115）・#2504・#2505 が別々。#654 は PR 1 本
+            row = lambda n, kind, parent, state='OPEN': {'number': n, 'kind': kind, 'parent_number': parent, 'state': state}
+            issues = [row(1798, 'feature', 1), row(2115, 'task', 1798), row(2181, 'task', 1798), row(2412, 'task', 1798),
+                      row(2100, 'task', 1798, 'CLOSED'), row(654, 'feature', 1), row(655, 'task', 654)]
+            prs = [{'number': 2498, 'head': 'example-dev/2115-cond-draft-save', 'closes': [], 'refs': [2115]},
+                   {'number': 2504, 'head': 'example-dev/2181-role-color-tokens', 'closes': [2181]},
+                   {'number': 2505, 'head': 'example-dev/2412-agent-purpose-row', 'closes': [2412], 'refs': []},
+                   {'number': 2470, 'head': 'x/655-a', 'closes': [655]}]
+            trees = {2115: '2115-cond-draft-save', 2181: '2181-role-color-tokens', 2412: '2412-agent-purpose-row'}
+            notes = load.feature_notes(issues, prs, trees)
+            assert notes['by_issue']['2412'] == ('同じ feature #1798 に PR #2498（branch example-dev/2115-cond-draft-save）・'
+                                                 '#2504（branch example-dev/2181-role-color-tokens）がある。PR の単位は feature なので、その PR に積む'), notes['by_issue']['2412']
+            assert '#2498' in notes['by_issue']['1798'] and '#2505' in notes['by_issue']['1798'], notes['by_issue']['1798']
+            assert notes['split'] == ['feature #1798 が PR #2498・#2504・#2505 に分かれている。PR の単位は feature なので、1 本の PR にまとめる'], notes['split']
+            assert '655' not in notes['by_issue'] and '2100' not in notes['by_issue'], notes['by_issue']  # 自分の PR だけ・閉じた task は知らせない
+            # PR がまだ無く作業ツリーだけ: 作業ツリーの名前で知らせ、2 つあれば分かれている
+            notes = load.feature_notes(issues, [], trees)
+            assert notes['by_issue']['2412'] == ('同じ feature #1798 に作業ツリー 2115-cond-draft-save・2181-role-color-tokens がある。'
+                                                 'PR の単位は feature なので、その作業ツリーで進めて 1 本の PR に積む'), notes['by_issue']['2412']
+            assert notes['split'] == ['feature #1798 が作業ツリー 2115-cond-draft-save・2181-role-color-tokens・2412-agent-purpose-row に分かれている。'
+                                      'PR の単位は feature なので、1 本の PR にまとめる'], notes['split']
+            # 作業ツリーの名前と branch が違っても、branch が PR の branch と同じなら同じ 1 本（12-08 の 2071-dns-one-zone と PR #2130）
+            notes = load.feature_notes(issues, [{'number': 2130, 'head': 'example-dev/2074-stg-one-zone', 'closes': [2181]}],
+                                       {2115: '2071-dns-one-zone'}, {'2071-dns-one-zone': 'example-dev/2074-stg-one-zone'})
+            assert notes['split'] == [] and '作業ツリー' not in notes['by_issue']['2412'], notes
+            # feature の PR 1 本に子を全部積み、作業ツリーもその PR の branch なら、知らせも分かれもない
+            one = [{'number': 2600, 'head': 'b/1798-all', 'closes': [2115, 2181, 2412]}]
+            notes = load.feature_notes(issues, one, {1798: '1798-all'})
+            assert notes['by_issue']['2412'].startswith('同じ feature #1798 に PR #2600（branch b/1798-all）がある。') and notes['split'] == [], notes
+        t('load: 同じ feature の開いた PR（Closes・Refs）と作業ツリーの知らせ・分かれている feature（12-08 の #1798 の形。heyapro-app #2508）', _feature_notes_1208)
+
+        def _pr_refs() -> None:
+            node = _load_pr(2498, [], comments=[])
+            node['body'] = 'Refs #2115\n関連: Refs: #10, #11\nrefs #13\nRef #14\nPrefs #98 と other/repo#97、Refs other/repo#96'
+            row = gh_task._load_pr_row(node)
+            assert row['refs'] == [10, 11, 13, 14, 2115] and gh_task._valid_pr_row(row), row['refs']
+            row = gh_task._load_pr_row(_load_pr(1, [2]))
+            assert row['refs'] == [] and gh_task._valid_pr_row(row), row
+            assert 'body' in gh_task._LOAD_PR_QUERY.split('merged:')[0] and 'body' not in gh_task._LOAD_PR_QUERY.split('merged:')[1], '本文は開いている PR だけ引く'
+            assert 'body' not in json.dumps(row), '本文そのものを控えに残した'
+        t('load: 開いている PR の本文の Refs #n を拾う（本文は控えに残さない）', _pr_refs)
+
+        def _start_same_feature_note() -> None:
+            def rest_handler(method, path, body):
+                return {'login': 'me'} if (method, path) == ('GET', 'user') else {}
+
+            def spread(args) -> tuple[int, str, str]:
+                return 0, json.dumps({'data': {'repository': {
+                    'issue': {'subIssues': {'nodes': [{'number': n} for n in (2115, 2181, 2412)]}},
+                    'pullRequests': {'nodes': [
+                        {'number': 2498, 'headRefName': 'example-dev/2115-cond-draft-save', 'body': 'Refs #2115', 'closingIssuesReferences': {'nodes': []}},
+                        {'number': 2504, 'headRefName': 'example-dev/2181-role-color-tokens', 'body': '',
+                         'closingIssuesReferences': {'nodes': [{'number': 2181, 'repository': {'nameWithOwner': gh_task.REPO}}]}},
+                        {'number': 9, 'headRefName': 'x', 'body': None,
+                         'closingIssuesReferences': {'nodes': [{'number': 3, 'repository': {'nameWithOwner': gh_task.REPO}}]}}]}}}}), ''
+
+            def run(handler, parent=1798) -> tuple[int, str, str, list]:
+                seen: list = []
+                write = make_write_gh({2412: dict(title='task', status=gh_task.READY_STATUS, kind='task', parent_number=parent)}, rest_handler=rest_handler)
+
+                def fake(args, input_text=None):
+                    if 'subIssues' in ' '.join(args):
+                        seen.append(args)
+                        return handler(args)
+                    return write(args, input_text)
+                gh_task.run_gh = fake
+                out, err = io.StringIO(), io.StringIO()
+                with redirect_stdout(out), redirect_stderr(err):
+                    rc = gh_task.cmd_start(2412, None)
+                return rc, out.getvalue(), err.getvalue(), seen
+            tree_names_now.clear()
+            tree_names_now.update({2412: '2412-agent-purpose-row', 2181: '2181-role-color-tokens'})
+            rc, out, err, seen = run(spread)
+            want = ('同じ feature #1798 に PR #2498（branch example-dev/2115-cond-draft-save）・#2504（branch example-dev/2181-role-color-tokens）がある。'
+                    'PR の単位は feature なので、その PR に積む')
+            assert rc == 0 and len(seen) == 1 and want in out.splitlines(), (rc, out, err)
+            # 引けなくても start は通り、標準エラーに 1 行（止めない）
+            rc, out, err, _ = run(lambda args: (1, '', 'boom'))
+            assert rc == 0 and '同じ feature' not in out and '同じ feature の PR・作業ツリーを確かめられなかった' in err, (rc, out, err)
+            # 親の無い task は引かない
+            rc, out, err, seen = run(spread, parent=None)
+            assert rc == 0 and seen == [] and '同じ feature' not in out, (out, seen)
+            tree_names_now.clear()
+        t('start: 親の feature にほかの開いた PR（Closes・Refs）か作業ツリーがあれば「同じ feature #F に PR #P（branch B）がある。…その PR に積む」を出す（止めない・引けなくても通る・12-08 の形。heyapro-app #2508）',
+          _start_same_feature_note)
+
+        def _git_rev_parse_once() -> None:
+            repo = os.path.realpath(tempfile.mkdtemp(dir=tmp_dir))
+            subprocess.run(['git', 'init', '-q', repo], check=True, capture_output=True)
+            saved_root, real_run, seen = os.environ.get('HIRAI_TASK_ROOT'), subprocess.run, []
+
+            def counting(args, *a, **kw):
+                if list(args[:2]) == ['git', 'rev-parse']:
+                    seen.append(tuple(args))
+                return real_run(args, *a, **kw)
+            os.environ['HIRAI_TASK_ROOT'] = repo
+            gh_task.subprocess.run = counting
+            try:
+                for _ in range(3):
+                    gh_task._shared_state_dir()
+                    gh_task._settings_files()
+            finally:
+                gh_task.subprocess.run = real_run
+                if saved_root is None:
+                    os.environ.pop('HIRAI_TASK_ROOT', None)
+                else:
+                    os.environ['HIRAI_TASK_ROOT'] = saved_root
+            assert sorted(set(seen)) == sorted(seen), f'同じ git rev-parse を 1 回の実行の中で何度も起こした: {seen}'
+        t('git rev-parse は同じ置き場・同じ問いを 1 回の実行で 1 度だけ起こす（負荷が高いと 1 回が重く、is-coordinator が 51 回起こしていた。heyapro-app #2507）', _git_rev_parse_once)
+
     finally:
         for n, v in orig.items():
             setattr(gh_task, n, v)
@@ -3859,6 +4000,8 @@ def _overlay_reread_checks(t, tmp_dir: str) -> None:
         state = {'written': False, 'reads': 0}
 
         def fake(args, input_text=None):
+            if 'subIssues' in ' '.join(args):  # 着手のあとの同じ feature の知らせ（#2508）: 親の feature に PR も子も無い
+                return 0, json.dumps({'data': {'repository': {'issue': {'subIssues': {'nodes': []}}, 'pullRequests': {'nodes': []}}}}), ''
             if args[:3] == ['api', '-X', 'PATCH'] and '/items/' in args[3]:
                 state['written'] = True
             elif state['written'] and 'issue(number:$number) {' in ' '.join(args):
@@ -5702,13 +5845,14 @@ def _onboarding_checks(t, tmp_dir: str) -> None:
 _ISOLATED_PATHS = (
     'FIELDS_CACHE', 'REST_FIELDS_CACHE', 'JOURNAL_PATH', 'COMMENTS_SINCE_CACHE', 'MERGED_DESIGNS_SINCE_CACHE',
     'CLOSED_DONE_CURSOR_CACHE', 'BOARD_CACHE', 'BOARD_HTML', 'LOAD_PR_CACHE', 'LOAD_STATE', 'LOAD_HOOK_STATE', 'LOAD_OVERLAY',
+    'LOAD_RENDER',
 )
 _ISOLATED_NAMES = {
     'FIELDS_CACHE': 'gh-fields.json', 'REST_FIELDS_CACHE': 'gh-fields-rest.json', 'JOURNAL_PATH': 'gh-task-journal.jsonl',
     'COMMENTS_SINCE_CACHE': 'gh-comments-since.json', 'MERGED_DESIGNS_SINCE_CACHE': 'gh-merged-designs-since.json',
     'CLOSED_DONE_CURSOR_CACHE': 'gh-closed-done-cursor.json', 'BOARD_CACHE': 'gh-board-cache.json', 'BOARD_HTML': 'board.html',
     'LOAD_PR_CACHE': 'load_pr_cache.json', 'LOAD_STATE': 'load_state.json', 'LOAD_HOOK_STATE': 'load_hook_state.json',
-    'LOAD_OVERLAY': 'load_overlay.json',
+    'LOAD_OVERLAY': 'load_overlay.json', 'LOAD_RENDER': 'load_render.json',
 }
 
 

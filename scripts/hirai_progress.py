@@ -228,15 +228,19 @@ def limited_runner(seconds: float):
 
 
 def worktree_info(repo: str = '', runner=None, git_runner=None, seconds: float = LOAD_ORCA_SECONDS) -> dict:
-    """作業ツリー（Orca の一覧と `git worktree list`）から {'numbers': 名前に現れる番号の集合, 'names': {番号: 作業ツリーの名前}}。
-    numbers は担当の居ない行から「作業ツリーの担当が実際に動いている task」を外すのに、names は「いま動いている」の担当の列に使う。
+    """作業ツリー（Orca の一覧と `git worktree list`）から {'numbers': 名前に現れる番号の集合, 'names': {番号: 作業ツリーの名前},
+    'branches': {作業ツリーの名前: branch}}。numbers は担当の居ない行から「作業ツリーの担当が実際に動いている task」を外すのに、
+    names は「いま動いている」の担当の列と同じ feature の知らせに、branches は知らせで PR と同じ 1 本かを見るのに使う。
     読み取りだけで、GitHub には出ない。引けないもの（orca が無い・git が失敗・時間切れ）は黙って飛ばす。"""
     numbers: set[int] = set()
     names: dict[int, str] = {}
+    branches: dict[str, str] = {}
 
-    def note(name: str, found: list[int]) -> None:
+    def note(name: str, found: list[int], branch: str = '') -> None:
         for n in found:
             names.setdefault(n, name)
+        if name and branch:
+            branches.setdefault(name, branch.removeprefix('refs/heads/'))
 
     listing = orca_json(['worktree', 'list'], runner or limited_runner(seconds))
     if listing is not None and isinstance(listing.get('worktrees'), list):
@@ -245,13 +249,13 @@ def worktree_info(repo: str = '', runner=None, git_runner=None, seconds: float =
             numbers |= {int(n) for n in _TREE_NUMBER_RE.findall(f"{tree.get('path') or ''} {tree.get('branch') or ''} {name}")}
             found = tree_issue_numbers(tree)
             numbers |= set(found)
-            note(tree_name(tree.get('path')), found)
+            note(tree_name(tree.get('path')), found, str(tree.get('branch') or ''))
     try:
         rc, out = (git_runner or limited_runner(seconds))(['git', 'worktree', 'list', '--porcelain'])
     except (OSError, subprocess.SubprocessError):
-        return {'numbers': numbers, 'names': names}
+        return {'numbers': numbers, 'names': names, 'branches': branches}
     if rc != 0:
-        return {'numbers': numbers, 'names': names}
+        return {'numbers': numbers, 'names': names, 'branches': branches}
     blocks = [b for b in (out or '').split('\n\n') if b.strip()][1:]  # 先頭は本体の checkout（担当ではない）
     for block in blocks:
         path = branch = ''
@@ -262,8 +266,8 @@ def worktree_info(repo: str = '', runner=None, git_runner=None, seconds: float =
                 path = line.split(' ', 1)[1]
             elif line.startswith('branch '):
                 branch = line.split(' ', 1)[1]
-        note(tree_name(path), leading_numbers(tree_name(path), branch))
-    return {'numbers': numbers, 'names': names}
+        note(tree_name(path), leading_numbers(tree_name(path), branch), branch)
+    return {'numbers': numbers, 'names': names, 'branches': branches}
 
 
 def worktree_numbers(repo: str = '', runner=None, git_runner=None, seconds: float = LOAD_ORCA_SECONDS) -> set[int]:

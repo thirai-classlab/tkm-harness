@@ -703,31 +703,36 @@ def task_items(items: list[dict]) -> list[dict]:
 # ── 書く側の準備（field / option の id） ──────────────────
 # field の id の控え（gh-fields.json）。
 # 失敗しても壊さない（一時ファイルへ書いて検証し、成功したときだけ置き換える）。
+# git rev-parse の答えを、1 回の実行の中で覚える（鍵は今のディレクトリと問い）。is-coordinator 1 回で 51 回起こしており、
+# load average 88 の Mac では 1 回が重く、hook の持ち時間を食っていた（heyapro-app #2507）。
+_GIT_ANSWERS: dict[tuple[str, str], str | None] = {}
+
+
+def _rev_parse(cwd: str, flag: str) -> str | None:
+    key = (cwd, flag)
+    if key not in _GIT_ANSWERS:
+        try:
+            proc = subprocess.run(['git', 'rev-parse', flag], cwd=cwd, capture_output=True, text=True, check=True)
+            _GIT_ANSWERS[key] = proc.stdout.strip()
+        except Exception:
+            _GIT_ANSWERS[key] = None
+    return _GIT_ANSWERS[key]
+
+
 def _root() -> str:
     """作業しているリポの作業ツリーのルート（プラグインの置き場所ではない）。
     HIRAI_TASK_ROOT で上書きできる（試験用）。git の外なら今のディレクトリ。"""
     override = os.environ.get('HIRAI_TASK_ROOT', '').strip()
     if override:
         return os.path.abspath(override)
-    try:
-        proc = subprocess.run(
-            ['git', 'rev-parse', '--show-toplevel'],
-            capture_output=True, text=True, check=True,
-        )
-        return proc.stdout.strip() or os.getcwd()
-    except Exception:
-        return os.getcwd()
+    cwd = os.getcwd()
+    return _rev_parse(cwd, '--show-toplevel') or cwd
 
 
 def _git_dir(flag: str) -> str | None:
-    try:
-        proc = subprocess.run(
-            ['git', 'rev-parse', flag],
-            cwd=_root(), capture_output=True, text=True, check=True,
-        )
-        return os.path.abspath(os.path.join(_root(), proc.stdout.strip()))
-    except Exception:
-        return None
+    root = _root()
+    answer = _rev_parse(root, flag)
+    return os.path.abspath(os.path.join(root, answer)) if answer else None
 
 
 def _local_state_dir() -> str:
@@ -2013,6 +2018,7 @@ def _start_feature(project_number: int, number: int, item: dict, reread: bool) -
     item = reread_rewrite_body(number, item, reread_updates)
     write_single_select_rest(project_number, number, 'Status', IN_PROGRESS_STATUS, item_id=item_id)
     print(f'#{number} Status={IN_PROGRESS_STATUS}（feature）')
+    print_same_feature_note(number, number)
     print_reading_bundle(item.get('body') or '')
     return 0
 
@@ -2066,8 +2072,43 @@ def cmd_start(number: int, approved: str | None = None, reread: bool = False, ta
     item = reread_rewrite_body(number, item, reread_updates)
     write_single_select_rest(project_number, number, 'Status', IN_PROGRESS_STATUS, item_id=item_id)
     print(f'#{number} Status={IN_PROGRESS_STATUS}')
+    print_same_feature_note(number, item.get('parent_number'))
     print_reading_bundle(item.get('body') or '')
     return 0
+
+
+_SAME_FEATURE_QUERY = '''
+query($owner:String!, $name:String!, $feature:Int!, $first:Int!) {
+  repository(owner:$owner, name:$name) {
+    issue(number:$feature) { subIssues(first: 100) { nodes { number } } }
+    pullRequests(states: OPEN, first: $first, orderBy: {field: CREATED_AT, direction: DESC}) {
+      nodes { number headRefName body closingIssuesReferences(first: 10) { nodes { number repository { nameWithOwner } } } }
+    }
+  }
+}
+'''
+
+
+def print_same_feature_note(number: int, feature: int | None) -> None:
+    """着手した task（か feature）の親の feature に、ほかの開いた PR（task か feature を Closes・Refs で指すもの）か作業ツリーがあれば、
+    「同じ feature #F に PR #P（branch B）がある。PR の単位は feature なので、その PR に積む」を 1 行出す（heyapro-app #2508）。
+    止めない: 引けない・時間切れは標準エラーに 1 行出して、着手の結果を変えない。親の無い task は引かない。"""
+    if not feature:
+        return
+    try:
+        with _PostStep():
+            data = graphql(_SAME_FEATURE_QUERY, {'owner': OWNER, 'name': REPO_NAME, 'feature': int(feature), 'first': LOAD_PR_LIMIT * 2})
+        repo = data.get('repository') or {}
+        children = (((repo.get('issue') or {}).get('subIssues') or {}).get('nodes') or [])
+        members = {int(feature)} | {c['number'] for c in children if c and isinstance(c.get('number'), int)}
+        prs = [_load_pr_row(n) for n in ((repo.get('pullRequests') or {}).get('nodes') or []) if n]
+        trees = _tree_info(_load_progress_module())
+        line = _load_module().same_feature_line(number, int(feature), members, prs, trees.get('names') or {}, trees.get('branches') or {})
+    except Exception as exc:  # noqa: BLE001 - 知らせが出せないことで、着手の結果を変えない
+        print(f'（同じ feature の PR・作業ツリーを確かめられなかった: {type(exc).__name__}: {exc}）', file=sys.stderr)
+        return
+    if line:
+        print(line)
 
 
 def _hold_for_judgment(project_number: int, number: int) -> tuple[str, bool]:
@@ -6311,6 +6352,8 @@ LOAD_STATE = os.path.join(_shared_state_dir(), 'load-last.json')  # コーディ
 LOAD_HOOK_STATE = os.path.join(_shared_state_dir(), 'load-hook.json')  # hook（load --hook）が前回に出した分。コマンドは進めない
 LOAD_REFETCH_RETRY_SECONDS = 60 * 60  # 控えの自動の取り直しに失敗したあと、繰り返さない間
 LOAD_OVERLAY = os.path.join(_shared_state_dir(), 'load-overlay.json')  # start・done の変更（板の控えが新しくなるまで重ねる）
+LOAD_RENDER = os.path.join(_shared_state_dir(), 'load-render.json')  # hook が読むだけの表の文（load が控えと一緒に書く。heyapro-app #2507）
+LOAD_RENDER_VERSION = 1  # hooks/coordinator-load.sh の scripts/hirai_hook_table.py の RENDER_VERSION と同じ値
 LOAD_PR_LIMIT = 50
 LOAD_OWNER_MAX = 40
 LOAD_ASSIGNEE_CHUNK = 50  # 1 回の問い合わせで Assignees を引く task の数（超えた分は次の問い合わせ）
@@ -6340,6 +6383,7 @@ query($owner:String!, $name:String!, $first:Int!) {
       nodes {
         ''' + _LOAD_PR_NODE + '''
         baseRefName
+        body
         reviewRequests(first: ''' + str(LOAD_PR_REVIEWS) + ''') { nodes { requestedReviewer { ... on User { login } } } }
         latestOpinionatedReviews(first: ''' + str(LOAD_PR_REVIEWS) + ''') { nodes { author { login } state submittedAt } }
         comments(last: ''' + str(LOAD_PR_COMMENTS) + ''') { nodes { body createdAt } }
@@ -6501,7 +6545,8 @@ def _load_pr_row(node: dict, known: dict | None = None) -> dict:
     # GitHub は計算中に UNKNOWN を返す。その間は前の控えの値を使う（衝突の印が消えたり付いたりしない）
     conflict = mergeable == 'CONFLICTING' if mergeable != 'UNKNOWN' else bool((known or {}).get(node.get('number')))
     row = {'number': node.get('number'), 'draft': bool(node.get('isDraft')), 'conflict': conflict,
-           'author': (node.get('author') or {}).get('login') or '', 'head': node.get('headRefName') or '', 'closes': closes, 'checks': rollup.get('state') or ''}
+           'author': (node.get('author') or {}).get('login') or '', 'head': node.get('headRefName') or '', 'closes': closes, 'checks': rollup.get('state') or '',
+           'refs': _load_module().body_refs(node.get('body'))}  # 本文の Refs #n だけ残す（本文は控えに残さない）
     if 'comments' in node:  # 番の数え（TKP-R4）の材料。無い（merged・古い控え）行は、TL の番を 0 件として扱う
         row['base'] = node.get('baseRefName') or ''
         row['review_requests'] = [((x.get('requestedReviewer') or {}).get('login')) or ''
@@ -6593,6 +6638,7 @@ def _valid_pr_row(row) -> bool:
         and isinstance(row.get('closes'), list) and all(isinstance(n, int) for n in row['closes']) \
         and isinstance(row.get('checks'), str) and isinstance(row.get('author'), str) and isinstance(row.get('conflict'), bool) \
         and isinstance(row.get('base', ''), str) and isinstance(row.get('comments', []), list) \
+        and isinstance(row.get('refs', []), list) and all(isinstance(n, int) for n in row.get('refs', [])) \
         and all(isinstance(x, dict) and isinstance(x.get('head'), str) for x in row.get('comments', [])) \
         and isinstance(row.get('review_requests', []), list) and all(isinstance(x, str) for x in row.get('review_requests', [])) \
         and isinstance(row.get('reviews', []), list) \
@@ -6725,6 +6771,7 @@ def _write_overlay(number: int, **fields) -> None:
                    if now - e['at'] < LOAD_OVERLAY_SECONDS and not (e.get('number') == number and _same_key(e.get('key')))]
         entries.append({**fields, 'number': number, 'at': now, 'key': _board_key()})
         _safe_write(LOAD_OVERLAY, json.dumps({'entries': entries}, ensure_ascii=False))
+    _refresh_render()
 
 
 def _reread_clock() -> float:
@@ -6822,8 +6869,9 @@ def _tree_info(progress) -> dict:
     return progress.worktree_info(REPO)
 
 
-def _model_of(load, snap: dict, how: str, *, prs: dict | None, network: bool):
-    """板（snap）から表の材料を組む。start・done の変更を重ね、PR と Assignees を引く（network のとき）。"""
+def _model_of(load, snap: dict, how: str, *, prs: dict | None, network: bool, trees: dict | None = None):
+    """板（snap）から表の材料を組む。start・done の変更を重ね、PR と Assignees を引く（network のとき）。
+    組んだら、hook が読むだけの表の文（LOAD_RENDER）も書く。trees は作業ツリー（無ければ Orca・git から読む）。"""
     view = board_view(snap, how)
     _apply_overlay(view, snap['fetched_epoch'])
     progress = _load_progress_module()
@@ -6835,13 +6883,58 @@ def _model_of(load, snap: dict, how: str, *, prs: dict | None, network: bool):
     else:
         settings = _load_settings(prs, network=False)
     _overlay_prs_assignees(prs, snap['fetched_epoch'])
-    model = load.build(view, prs, settings, _tree_info(progress))
+    trees = _tree_info(progress) if trees is None else trees
+    model = load.build(view, prs, settings, trees)
     now = time.time()
     ages = [max(0, int((now - snap['fetched_epoch']) // 60)), max(0, int((now - prs['fetched_epoch']) // 60))]
     model['age_minutes'] = max(ages)
     if prs['fetched_epoch'] < snap['fetched_epoch']:  # 古い方の控えの時刻を出す
         model['fetched_at'] = datetime.datetime.fromtimestamp(prs['fetched_epoch']).astimezone().strftime('%Y-%m-%d %H:%M:%S %z')
+    _save_render(load, model, view, prs, trees, min(snap['fetched_epoch'], prs['fetched_epoch']))
     return model
+
+
+def _save_render(load, model: dict, view: dict, prs: dict, trees: dict, fetched_epoch: float) -> None:
+    """hook（coordinator-load.sh）が表を作り直さず読むだけで済むよう、表の文（全体のサマリー・作業中の詳細）と、段・担当・順番の印、
+    古さの行の雛形、同じ feature の開いた PR・作業ツリーの知らせを 1 つの控えに書く。書けなくても表と操作の結果は変えない。"""
+    try:
+        detail = load.render(model, part='detail')
+        if not model.get('assignees_known', True):  # 「控えに担当者が無い」の行はサマリーの頭に 1 回だけ
+            detail = detail.removeprefix(load.STALE_NOTE + '\n\n')
+        names = trees.get('names') or {}
+        data = {'version': LOAD_RENDER_VERSION, 'key': _board_key(), 'signature': model['signature'],
+                'summary': load.render(model, part='summary'), 'detail': detail,
+                'fetched_epoch': fetched_epoch, 'age_line': load.age_line(model, '{minutes}'), 'written_epoch': time.time(),
+                'trees': {'numbers': sorted(int(n) for n in trees.get('numbers') or ()), 'names': {str(k): v for k, v in names.items()},
+                          'branches': dict(trees.get('branches') or {})},
+                'notes': load.feature_notes(view['issues'], prs.get('open') or [], names, trees.get('branches') or {})}
+        _safe_write(LOAD_RENDER, json.dumps(data, ensure_ascii=False))
+    except Exception as exc:  # noqa: BLE001 - hook の控えが書けないことで、load・start・done の結果を変えない
+        print(f'警告: hook が読む表の控えを書けなかった（{type(exc).__name__}: {exc}）', file=sys.stderr)
+
+
+def _render_trees() -> dict:
+    """前回の表の控えに書いた作業ツリー（重ねのあとの描き直しは Orca・git を読まない）。無ければ空。"""
+    prior = _load_shared_json(LOAD_RENDER).get('trees')
+    prior = prior if isinstance(prior, dict) else {}
+    names = prior.get('names') if isinstance(prior.get('names'), dict) else {}
+    numbers = prior.get('numbers') if isinstance(prior.get('numbers'), list) else []
+    branches = prior.get('branches') if isinstance(prior.get('branches'), dict) else {}
+    return {'numbers': {n for n in numbers if isinstance(n, int)},
+            'names': {int(k): str(v) for k, v in names.items() if str(k).isdigit()},
+            'branches': {str(k): str(v) for k, v in branches.items()}}
+
+
+def _refresh_render() -> None:
+    """start・done などが重ねを書いたあと、hook が読む表の文を板と PR の控えから描き直す（gh も Orca も叩かない）。
+    担当の会話の start も、コーディネーターの hook が次に読む表に入る。控えが無ければ何もしない。"""
+    try:
+        snap, prs = _any_board_cache(), _cached_load_prs()
+        if snap is None or prs is None:
+            return
+        _model_of(_load_module(), snap, 'cached', prs=prs, network=False, trees=_render_trees())
+    except Exception as exc:  # noqa: BLE001 - 描き直せなくても、書いた操作の結果は変えない
+        print(f'警告: hook が読む表の控えを描き直せなかった（{type(exc).__name__}: {exc}）', file=sys.stderr)
 
 
 def load_model(opts: dict) -> dict:
