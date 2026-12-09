@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# tkm-harness のタスク管理の機能 (hirai-task・ghp-path.sh・coordinator-load.sh・進みの表の入れ方) の自己検証 smoke (14 case)。1 件でも FAIL なら exit 1。
+# tkm-harness のタスク管理の機能 (hirai-task・ghp-path.sh・coordinator-load.sh・進みの表の入れ方) の自己検証 smoke (15 case)。1 件でも FAIL なら exit 1。
 # プラグイン全体の確かめは tests/smoke.sh。
 #
 #   ROOT = このスクリプトの 1 つ上 (プラグインのルート。1 つのプラグインなので土台も同じ)
@@ -265,7 +265,7 @@ case_6() {
   pass 6 "ghp-path.sh は bash 3.2 の書き方で構文が通る"
 }
 
-# case 7: コーディネーターの hook（止めない・100 行以内・知らせを受けたときの 1 行。表の出し方は case 13）
+# case 7: コーディネーターの hook（止めない・100 行以内・知らせを受けたときの 1 行。表の出し方は case 13。表の文の控えが無い土台なので「hirai-task load を打つ」の 1 行）
 case_7() {
   local h="$ROOT/hooks/coordinator-load.sh" cfg="$ROOT/hooks/hooks.json" s out rc lines bad=""
   bash -n "$h" || { fail 7 "coordinator-load.sh の構文" "bash -n が落ちた"; return; }
@@ -274,7 +274,7 @@ case_7() {
   lines="$(wc -l < "$h" | tr -d ' ')"
   [ "$lines" -le 100 ] || { fail 7 "hook は 100 行以内" "$lines 行"; return; }
   s="$(mk)"; mkdir -p "$s/hooks" "$s/bin" "$s/scripts" "$s/repo" "$s/fake"
-  cp "$h" "$s/hooks/"; cp "$ROOT/scripts/hirai_hook_kind.py" "$s/scripts/"
+  cp "$h" "$s/hooks/"; cp "$ROOT/scripts/hirai_hook_kind.py" "$ROOT/scripts/hirai_hook_table.py" "$s/scripts/"
   printf '%s\n' '#!/usr/bin/env bash' 'echo "$@" >> "$FAKE_LOG"' 'pwd -P >> "$FAKE_LOG"' 'exit "${FAKE_RC:-0}"' > "$s/bin/hirai-task"
   printf '%s\n' '#!/usr/bin/env bash' 'echo GH >> "$FAKE_LOG"; exit 1' > "$s/fake/gh"
   chmod +x "$s/bin/hirai-task" "$s/fake/gh"
@@ -288,9 +288,11 @@ case_7() {
   { [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c '
 import json,sys
 d=json.load(sys.stdin)
-assert list(d)==["hookSpecificOutput"], d           # decision・continue など止める口が無い
-h=d["hookSpecificOutput"]; assert h["hookEventName"]=="PostToolUse" and "load --changed" in h["additionalContext"] and set(h)=={"hookEventName","additionalContext"}, h
-'; } || bad="$bad 知らせを受けたのに 1 行が出ない・形が違う(rc=$rc out=$out);"
+assert set(d)=={"systemMessage","hookSpecificOutput"}, d           # decision・continue など止める口が無い
+h=d["hookSpecificOutput"]; assert h["hookEventName"]=="PostToolUse" and set(h)=={"hookEventName","additionalContext"}, h
+for v in (d["systemMessage"], h["additionalContext"]):
+    assert "`hirai-task load`" in v and "\n" not in v, v      # 表の文の控えが無いので黙らず 1 行
+'; } || bad="$bad 知らせを受けたのに 1 行が両方に出ない・形が違う(rc=$rc out=$out);"
   [ "$(head -1 "$s/log")" = "is-coordinator" ] && [ "$(sed -n 2p "$s/log")" = "$(cd "$s/repo" && pwd -P)" ] || bad="$bad 会話の cwd で is-coordinator を呼んでいない($(cat "$s/log"));"
   grep -q GH "$s/log" && bad="$bad gh を叩いた;"
   run7 off term_1 0 Bash "orca orchestration check" '{"messages":[]}'; [ -z "$out" ] && [ "$rc" = 0 ] && [ ! -s "$s/log" ] || bad="$bad 知らせが無いのに出た;"
@@ -308,7 +310,7 @@ h=d["hookSpecificOutput"]; assert h["hookEventName"]=="PostToolUse" and "load --
   { [ "$rc" = 0 ] && [ -z "$out" ]; } || bad="$bad 壊れた入力で落ちたか出た;"
   run7 off term_1 0 Bash "orca orchestration check" "$msg"; [ ! -s "$s/err" ] || bad="$bad 標準エラーに出した($(cat "$s/err"));"
   [ -z "$bad" ] || { fail 7 "コーディネーターの hook" "$bad"; return; }
-  pass 7 "知らせを受けたときだけ足し（load が何も返さなければ案内の 1 行）、担当・他の会話・知らせ無し・失敗では何も出さず exit 0（止める口なし・gh を叩かない）"
+  pass 7 "知らせを受けたときだけ足し（表の文の控えが無ければ「hirai-task load を打って貼る」の 1 行を両方に）、担当・他の会話・知らせ無し・壊れた入力では何も出さず exit 0（止める口なし・gh を叩かない）"
 }
 
 # ---------- 進みの表をコーディネーターの会話へ入れる (TKM-R9。lane E) ----------
@@ -655,37 +657,65 @@ PY
   pass 12 "設定の Project の番号が正の整数でなければ exit 2・数値の 7 も使う・番号があれば projectsV2 を打たない・別のリポの会話の env の番号は効かない・repo の形の誤りは exit 2・一時の上書きが settings に勝つ・setup が設定の repo と番号を使う（壊した写し 9 つで FAIL）"
 }
 
-# case 13: 振り出し・完了のあとに進みの表を出す hook (TKS-R5)。偽の hirai-task で is-coordinator と load --cached の答えを決める
-# 要件 → 検査: R5.1 = 13 通りの振り出し・完了で 1 つの JSON に systemMessage と additionalContext の両方（load は --cached だけ・gh を叩かない）
-#   R5.2 = 対象外のコマンド・担当（1）・判定できない（3）・load の失敗/空/時間切れで 1 バイトも出ず exit 0 / R5.3 = 知らせの 1 行は今までどおり・両方に当たれば表だけ
-#   R5.4 = 10,000 字を超える表は末尾が 1 行に切られる・hooks.json は 1 本のまま / 壊した写し 6 つで FAIL
-mk13() { # mk13 <dir> <hook の写し> [操作の判定の写し]: 偽の hirai-task と偽の gh を置いた土台を作る
-  mkdir -p "$1/hooks" "$1/bin" "$1/scripts" "$1/repo" "$1/fake"; cp "$2" "$1/hooks/coordinator-load.sh"
+# case 13: 振り出し・完了・Ready・Approve のあとに進みの表を出す hook (TKS-R5・heyapro-app #2507)。
+# hook は表を作り直さず、hirai-task load が控えと一緒に書いた表の文（<git の共有の dir>/hirai-task/load-render.json）を読むだけ。偽の hirai-task は is-coordinator だけ答える
+# 要件 → 検査: R5.1 = 振り出し・完了・Ready・Approve の 36 通りで 1 つの JSON に systemMessage と additionalContext の両方（load も gh も呼ばない）
+#   R5.2 = 対象外のコマンド・担当（1）・判定できない（3）では 1 バイトも出ず exit 0 / 表の文が無い・壊れていれば黙らず「hirai-task load を打って貼る」の 1 行を両方に
+#   R5.3 = 知らせの 1 行は今までどおり・両方に当たれば表だけ / R5.4 = 10,000 字を超える表は末尾が 1 行に切られる・hooks.json は 1 本のまま / 壊した写しで FAIL
+mk13() { # mk13 <dir> <hook の写し> [操作の判定の写し] [表を読む側の写し]: 偽の hirai-task と偽の gh と git のリポを置いた土台を作る
+  mkdir -p "$1/hooks" "$1/bin" "$1/scripts" "$1/repo" "$1/fake" "$1/data"; cp "$2" "$1/hooks/coordinator-load.sh"
   cp "${3:-$ROOT/scripts/hirai_hook_kind.py}" "$1/scripts/hirai_hook_kind.py"
+  cp "${4:-$ROOT/scripts/hirai_hook_table.py}" "$1/scripts/hirai_hook_table.py" 2>/dev/null
+  git -C "$1/repo" init -q
   cat > "$1/bin/hirai-task" <<'FAKE'
 #!/usr/bin/env bash
 echo "$@" >> "$FAKE_LOG"
 case "$1" in
   is-coordinator) exit "${FAKE_COORD:-0}" ;;
-  load)
-    case "${FAKE_LOAD:-ok}" in
-      ok) case "$*" in *--summary*) printf '%s\n' '全体 40% (2/5)' 'セクション W1 1/2' ;; *) printf '%s\n' '全体 40% (2/5)' '| 担当 | 進捗 |' '| a | 60% |' ;; esac ;;
-      fail) printf '%s\n' '全体 40% (2/5)' '| a | 60% |'; echo 'エラー' >&2; exit 1 ;;
-      empty) : ;;
-      unchanged) case "$*" in *--summary*) printf '%s\n' '全体 40% (2/5)' 'セクション W1 1/2'; exit 0 ;; *) exit 3 ;; esac ;;
-      sleep) exec python3 -c 'import time; time.sleep(15); print("全体 40% (2/5)"); print("| a | 60% |")' ;;
-      big) python3 -c 'print("あ" * 12000)' ;;
-    esac ;;
 esac
-exit 0
+echo 'hook が hirai-task を is-coordinator 以外で呼んだ' >&2
+exit 1
 FAKE
   printf '%s\n' '#!/usr/bin/env bash' 'echo GH >> "$FAKE_LOG"; exit 1' > "$1/fake/gh"
   chmod +x "$1/bin/hirai-task" "$1/fake/gh"
+  render13 "$1" ok
 }
-run13() { # run13 <土台> <is-coordinator の exit> <load の型> <command> [tool_response]  → out・rc・$1/log
+render13() { # render13 <土台> <ok|big|none|broken>: hirai-task load が書く表の文の控えを置く
+  local f="$1/repo/.git/hirai-task/load-render.json"
+  mkdir -p "$(dirname "$f")"
+  case "$2" in
+    none) rm -f "$f"; return ;;
+    broken) printf '{"version": 1, "summary": ' > "$f"; return ;;
+    oldver) printf '{"version": 0, "summary": "全体 40%%", "detail": ""}' > "$f"; return ;;
+  esac
+  python3 -I - "$f" "$2" <<'PY'
+import json, sys, time
+summary = "━━ サマリー（全体の進み） ━━\n全体 40% (2/5)\nセクション W1 1/2\n"
+detail = "━━ 作業中の詳細（いま動いているもの） ━━\n| a | 60% |\n"
+if sys.argv[2] == "big":
+    detail = "あ" * 12000 + "\n"
+notes = {"by_issue": {"2412": "同じ feature #1798 に PR #2498（branch b/2115-x）・#2504（branch b/2181-y）がある。PR の単位は feature なので、その PR に積む"},
+         "split": ["feature #1798 が PR #2498・#2504・#2505 に分かれている。PR の単位は feature なので、1 本の PR にまとめる"]}
+json.dump({"version": 1, "key": "o/r#7", "signature": {"s": [1, 2]}, "summary": summary, "detail": detail,
+           "fetched_epoch": time.time() - 300, "age_line": "控えは {minutes} 分前の数です（取得 21:51）。取り直す: hirai-task load",
+           "notes": notes, "trees": {"numbers": [], "names": {}}}, open(sys.argv[1], "w"), ensure_ascii=False)
+PY
+}
+run13() { # run13 <土台> <is-coordinator の exit> <command> [tool_response] [keep]  → out・rc・$1/log（keep が無ければ hook の前回の印を消して「動いた」にする）
   : > "$1/log"
-  out="$(python3 -c 'import json,sys;print(json.dumps({"tool_name":"Bash","tool_input":{"command":sys.argv[1]},"tool_response":{"stdout":sys.argv[3]},"cwd":sys.argv[2]}))' "$4" "$1/repo" "${5:-ok}" \
-    | env -i PATH="$1/fake:$PATH" HOME="$1" FAKE_COORD="$2" FAKE_LOAD="$3" FAKE_LOG="$1/log" CLAUDE_PLUGIN_ROOT="$1" bash "$1/hooks/coordinator-load.sh" 2>"$1/err")"; rc=$?
+  [ -n "${5:-}" ] || rm -f "$1/repo/.git/hirai-task/load-hook.json"
+  out="$(python3 -c 'import json,sys;print(json.dumps({"hook_event_name":"PostToolUse","tool_name":"Bash","tool_input":{"command":sys.argv[1]},"tool_response":{"stdout":sys.argv[3]},"cwd":sys.argv[2]}))' "$3" "$1/repo" "${4:-ok}" \
+    | env -i PATH="$1/fake:$PATH" HOME="$1" FAKE_COORD="$2" FAKE_LOG="$1/log" CLAUDE_PLUGIN_ROOT="$1" CLAUDE_PLUGIN_DATA="$1/data" bash "$1/hooks/coordinator-load.sh" 2>"$1/err")"; rc=$?
+}
+both13() { # both13 <python の式（v は各欄の文字）>: out の systemMessage と additionalContext の両方が式を満たす
+  printf '%s' "$out" | python3 -I -c '
+import json,sys
+d=json.load(sys.stdin)
+assert set(d)=={"systemMessage","hookSpecificOutput"}, list(d)
+h=d["hookSpecificOutput"]; assert set(h)=={"hookEventName","additionalContext"}, h
+for v in (d["systemMessage"], h["additionalContext"]):
+    assert eval(sys.argv[1]), (sys.argv[1], v[:300])
+' "$1" 2>/dev/null
 }
 check13() { # check13 <土台> → 壊れている所を文字で返す（空なら全部通った）
   local s="$1" bad="" c t0
@@ -700,6 +730,11 @@ check13() { # check13 <土台> → 壊れている所を文字で返す（空な
     "cd x && hirai-task after-merge 5"
     "bash scripts/gh-task.sh done 12; echo ok"
     "gh pr merge 5 --squash"
+    "gh pr ready 2502"
+    "gh pr review 5 --approve"
+    "gh pr review --approve 5 -b ok"
+    "gh pr review 5 -a"
+    "orca agent launch --worktree issue:12 --agent claude"
     "bash scripts/gh-task.sh --cost start 12"
     "\"\$P/bin/hirai-task\" start 12"
     "GH_TOKEN=x env bash scripts/gh-task.sh done 12"
@@ -723,75 +758,172 @@ check13() { # check13 <土台> → 壊れている所を文字で返す（空な
     "cat > s.md <<-EOF"$'\n'$'\t'"body"$'\n'$'\t'"EOF"$'\n'"hirai-task start 12"
   )
   for c in "${starts[@]}"; do
-    run13 "$s" 0 ok "$c"
-    { [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c '
+    run13 "$s" 0 "$c"
+    { [ "$rc" = 0 ] && both13 '"セクション W1 1/2" in v and "| a | 60% |" in v and "控えは 5 分前の数です" in v' \
+      && printf '%s' "$out" | python3 -I -c '
 import json,sys
-d=json.load(sys.stdin)
-assert set(d)=={"systemMessage","hookSpecificOutput"}, list(d)
-h=d["hookSpecificOutput"]; assert h["hookEventName"]=="PostToolUse" and set(h)=={"hookEventName","additionalContext"}, h
-assert "セクション W1 1/2" in d["systemMessage"] and "セクション W1 1/2" in h["additionalContext"], "wave の表（サマリー）が出ない"
-assert "| a | 60% |" in d["systemMessage"] and "| a | 60% |" in h["additionalContext"] and "人の画面にも出ています" in h["additionalContext"] and "人の画面にも出ています" not in d["systemMessage"]
-' 2>/dev/null; } || bad="$bad [$c] で表が両方に出ない(rc=$rc);"
-    grep -qx 'load --cached --changed --detail --hook' "$s/log" && grep -qx 'load --cached --summary' "$s/log" && ! grep -q 'GH\|--refresh' "$s/log" || bad="$bad [$c] で load --cached --changed --detail と --summary だけを呼んでいない($(tr '\n' ' ' < "$s/log"));"
+d=json.load(sys.stdin); h=d["hookSpecificOutput"]
+assert h["hookEventName"]=="PostToolUse" and "人の画面にも出ています" in h["additionalContext"] and "人の画面にも出ています" not in d["systemMessage"]
+' 2>/dev/null; } || bad="$bad [$c] で表が両方に出ない(rc=$rc out=${out:0:200});"
+    [ "$(cat "$s/log")" = "is-coordinator" ] || bad="$bad [$c] で is-coordinator のほかに hirai-task か gh を呼んだ($(tr '\n' ' ' < "$s/log"));"
   done
   for c in "hirai-task ready" "hirai-task show 1" "git status" "echo hirai-task start 1" "hirai-task start --help" "hirai-task done -h" "gh pr view 5" "orca worktree set --worktree id:1 --display-name x" "orca worktree list" \
+    "gh pr review 5 --comment -b x" "gh pr ready --help" "orca agent list" "echo gh pr ready 5" \
     "orca orchestration send --body \"着手は hirai-task start 12\"" "orca terminal send --text \"gh pr merge はしない\"" \
     "git commit -m \"docs: hirai-task start を直す\"" "grep -n \"hirai-task done\" README.md" "hirai-task start 12 \"閉じない引用" \
     "cat > s.md <<'EOF'"$'\n'"手順"$'\n'"hirai-task start 12"$'\n'"gh pr merge 5"$'\n'"EOF" "cat <<EOF"$'\n'"hirai-task done 1"$'\n'"EOF" \
     "command -v hirai-task" "bash -c 'echo hirai-task start 12'" "for n in 1; do echo hirai-task done \$n; done"; do
-    run13 "$s" 0 ok "$c"; { [ -z "$out" ] && [ "$rc" = 0 ] && [ ! -s "$s/log" ]; } || bad="$bad 対象外 [$c] で出たか呼んだ;"
+    run13 "$s" 0 "$c"; { [ -z "$out" ] && [ "$rc" = 0 ] && [ ! -s "$s/log" ]; } || bad="$bad 対象外 [$c] で出たか呼んだ;"
   done
-  run13 "$s" 1 ok "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ] && ! grep -q '^load' "$s/log"; } || bad="$bad 担当の会話（is-coordinator=1）で出たか load を呼んだ;"
-  run13 "$s" 3 ok "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad 判定できない（3）で出た;"
-  run13 "$s" 0 unchanged "hirai-task start 1"
-  { [ "$rc" = 0 ] && printf '%s' "$out" | python3 -c 'import json,sys; d=json.load(sys.stdin); assert d["systemMessage"]=="全体 40% (2/5)\nセクション W1 1/2" and d["hookSpecificOutput"]["additionalContext"].endswith("全体 40% (2/5)\nセクション W1 1/2"), d' 2>/dev/null; } || bad="$bad 動いていないとき全体のサマリー（wave の表）が両方に出ない(out=$out);"
-  for c in fail empty; do run13 "$s" 0 "$c" "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad load が $c なのに出たか exit が 0 でない;"; done
-  t0="$(python3 -c 'import time;print(time.time())')"
-  run13 "$s" 0 sleep "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad load が時間切れなのに出たか exit が 0 でない;"
-  python3 -c 'import sys,time; sys.exit(0 if time.time()-float(sys.argv[1]) < 12 else 1)' "$t0" || bad="$bad hook が 8 秒で切らず 12 秒以上待った;"
-  run13 "$s" 0 big "hirai-task start 1"
+  run13 "$s" 1 "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad 担当の会話（is-coordinator=1）で出た;"
+  run13 "$s" 3 "hirai-task start 1"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad 判定できない（3）で出た;"
+  # 前回の印: 表を出したら印を書く（hirai-task の load --hook と同じ形）。動いていなければ全体のサマリーだけ
+  run13 "$s" 0 "hirai-task start 1"
+  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1])); assert d=={"key":"o/r#7","signature":{"s":[1,2]}}, d' "$s/repo/.git/hirai-task/load-hook.json" 2>/dev/null \
+    || bad="$bad 表を出したあと hook の前回の印（load-hook.json）を書かない;"
+  run13 "$s" 0 "hirai-task start 1" ok keep
+  { [ "$rc" = 0 ] && both13 '"セクション W1 1/2" in v and "| a | 60% |" not in v'; } || bad="$bad 動いていないとき全体のサマリーだけが両方に出ない(out=${out:0:300});"
+  # 表の文が無い・壊れている: 黙らず「hirai-task load を打って、出力を切らずに本文へ貼る」の 1 行を両方に
+  for c in none broken oldver; do
+    render13 "$s" "$c"; run13 "$s" 0 "hirai-task start 1"
+    { [ "$rc" = 0 ] && both13 '"`hirai-task load`" in v and "出力を切らずに本文へ貼" in v and v.count("\n") <= 1'; } || bad="$bad 表の文が $c のとき黙った・1 行でない(out=${out:0:200});"
+    run13 "$s" 0 "orca orchestration check --wait" '{"messages":[{"id":"msg_ab12"}]}'
+    { [ "$rc" = 0 ] && both13 '"`hirai-task load`" in v'; } || bad="$bad 表の文が $c のとき、知らせを受けても黙った;"
+  done
+  render13 "$s" big; run13 "$s" 0 "hirai-task start 1"
   printf '%s' "$out" | python3 -c '
 import json,sys
 d=json.load(sys.stdin)
 for v in (d["systemMessage"], d["hookSpecificOutput"]["additionalContext"]):
     assert len(v)<=10000 and v.endswith("（続きは hirai-task load）") and v.count("\n")>=1, (len(v), v[-30:])
 ' 2>/dev/null || bad="$bad 10,000 字を超える表が切られない;"
-  run13 "$s" 0 unchanged "orca orchestration check --wait" '{"messages":[{"id":"msg_ab12"}]}'
+  render13 "$s" ok
+  run13 "$s" 0 "hirai-task start 1"
+  run13 "$s" 0 "orca orchestration check --wait" '{"messages":[{"id":"msg_ab12"}]}' keep
   printf '%s' "$out" | grep -q 'load --changed' && ! printf '%s' "$out" | grep -q systemMessage || bad="$bad 動いていない知らせが案内の 1 行でない($out);"
-  run13 "$s" 0 ok "orca orchestration check --wait" 'ok'
+  run13 "$s" 0 "orca orchestration check --wait" 'ok'
   printf '%s' "$out" | grep -q systemMessage && printf '%s' "$out" | grep -q '担当からの知らせ' || bad="$bad 知らせで動いた表が出ない($out);"
-  run13 "$s" 0 ok "hirai-task start 1 && orca orchestration check --wait" '{"messages":[{"id":"msg_ab12"}]}'
+  run13 "$s" 0 "hirai-task start 1 && orca orchestration check --wait" '{"messages":[{"id":"msg_ab12"}]}'
   [ "$(printf '%s' "$out" | wc -l | tr -d ' ')" = 0 ] && printf '%s' "$out" | grep -q '| a | 60% |' && ! printf '%s' "$out" | grep -q 'load --changed' || bad="$bad 両方に当たったとき表だけでない;"
+  t0="$(python3 -c 'import time;print(time.time())')"
+  run13 "$s" 0 "gh pr merge 5 --merge"
+  python3 -c 'import sys,time; sys.exit(0 if time.time()-float(sys.argv[1]) < 5 else 1)' "$t0" || bad="$bad hook が 5 秒以上かかった;"
   printf '%s' "$bad"
 }
 case_13() {
-  local h="$ROOT/hooks/coordinator-load.sh" s d bad v
+  local h="$ROOT/hooks/coordinator-load.sh" k="$ROOT/scripts/hirai_hook_kind.py" tb="$ROOT/scripts/hirai_hook_table.py" s d bad v src dst
   bash -n "$h" || { fail 13 "coordinator-load.sh の構文" "bash -n が落ちた"; return; }
+  [ -f "$tb" ] || { fail 13 "表を読む側 scripts/hirai_hook_table.py がある" "無い"; return; }
   s="$(mk)"; mk13 "$s" "$h"
   bad="$(check13 "$s")"
   [ -z "$bad" ] || { fail 13 "進みの表の hook" "$bad"; return; }
-  # 壊した写し 10 個（10 は --changed を外す）: gh pr merge の判定を外す・systemMessage を出さない・is-coordinator を見ない・表を切らない・時間切れで切らない・exit の検査を外す・heredoc の本文を除かない・制御の語を飛ばさない・bash -c の文を見ない
-  local k="$ROOT/scripts/hirai_hook_kind.py" src
-  for v in 1 2 3 4 5 6 7 8 9 10; do
+  # 壊した写し 11 個: merge・ready・Approve の判定を外す・is-coordinator を見ない・表を切らない・systemMessage を出さない・表の文が無いとき黙る・前回の印を書かない・heredoc の本文を除かない・制御の語を飛ばさない・bash -c の文を見ない
+  for v in 1 2 3 4 5 6 7 8 9 10 11; do
     d="$(mk)"; mk13 "$d" "$h"; src="$h"; dst="$d/hooks/coordinator-load.sh"
     case "$v" in
-      1) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/return rest\[:2\] == \["pr", "merge"\]/return False/' "$src" > "$dst" ;;
-      2) sed 's/emit(cut(head + table), cut(table))/emit(cut(head + table))/' "$src" > "$dst" ;;
-      3) sed 's/^"\$task" is-coordinator .*$/true/' "$src" > "$dst" ;;
-      4) sed 's/return text if len(text) <= LIMIT else .*$/return text/' "$src" > "$dst" ;;
-      5) sed 's/timeout=8/timeout=60/' "$src" > "$dst" ;;
-      6) sed 's/detail = r.stdout.strip() if r.returncode == 0 else ""/detail = r.stdout.strip()/' "$src" > "$dst" ;;
-      7) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/^    return "".join(out)$/    return cmd/' "$src" > "$dst" ;;
-      8) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/^CTRL = .*$/CTRL = ()/' "$src" > "$dst" ;;
-      9) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/return starts(r\[1\], depth + 1, match)/return False/' "$src" > "$dst" ;;
-      10) sed 's/"load", "--cached", "--changed"/"load", "--cached"/' "$src" > "$dst" ;;
+      1) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/(\["pr", "merge"\], \["pr", "ready"\])/(["pr", "ready"],)/' "$src" > "$dst" ;;
+      2) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/(\["pr", "merge"\], \["pr", "ready"\])/(["pr", "merge"],)/' "$src" > "$dst" ;;
+      3) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/any(a in ("--approve", "-a") for a in rest\[2:\])/False/' "$src" > "$dst" ;;
+      4) sed 's/^"\$task" is-coordinator .*$/true/' "$src" > "$dst" ;;
+      5) src="$tb"; dst="$d/scripts/hirai_hook_table.py"; sed 's/return text if len(text) <= LIMIT else .*$/return text/' "$src" > "$dst" ;;
+      6) src="$tb"; dst="$d/scripts/hirai_hook_table.py"; sed 's/ctx, message = cut(head + body), cut(body)/ctx, message = cut(head + body), None/' "$src" > "$dst" ;;
+      7) src="$tb"; dst="$d/scripts/hirai_hook_table.py"; sed 's/return fallback(event, why)/return 0/' "$src" > "$dst" ;;
+      8) src="$tb"; dst="$d/scripts/hirai_hook_table.py"; sed 's/^        save_mark(.*$/        pass/' "$src" > "$dst" ;;
+      9) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/^    return "".join(out)$/    return cmd/' "$src" > "$dst" ;;
+      10) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/^CTRL = .*$/CTRL = ()/' "$src" > "$dst" ;;
+      11) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/return starts(r\[1\], depth + 1, match)/return False/' "$src" > "$dst" ;;
     esac
     cmp -s "$src" "$dst" && { fail 13 "壊した写し $v を作れた" "sed が当たらず元と同じ"; return; }
     [ -n "$(check13 "$d")" ] || { fail 13 "壊した写し $v で検査が FAIL する" "壊したのに通った"; return; }
   done
   python3 -c 'import json,sys; d=json.load(open(sys.argv[1]))["hooks"]; assert len(d["PostToolUse"])==1 and d["PostToolUse"][0]["hooks"][0]["timeout"]==10' "$ROOT/hooks/hooks.json" 2>/dev/null \
-    || { fail 13 "hooks.json の PostToolUse は 1 本・timeout 10 秒（load の 8 秒より長い）" "形が違う"; return; }
-  pass 13 "振り出し・完了の 31 通り（bash -c・for・while・if・{ }・( )・!・env・timeout・time・nice・command・exec・sudo・heredoc を含む）で表が systemMessage と additionalContext の両方に出る（load --cached --changed --detail と --summary だけ。サマリー〔wave の表〕も出す。動いていなければ全体のサマリー（wave の表を含む）だけ）。対象外（引用の中の文・閉じない引用を含む）・担当・判定不能・load 失敗（表を出して exit 1 も）/空/時間切れでは出ず、時間切れは 8 秒で切り、10,000 字で切る。知らせは動いていれば表・いなければ案内の 1 行（壊した写し 10 個で FAIL）"
+    || { fail 13 "hooks.json の PostToolUse は 1 本・timeout 10 秒" "形が違う"; return; }
+  pass 13 "振り出し・完了・Ready・Approve の 36 通り（bash -c・for・while・if・{ }・( )・!・env・timeout・time・nice・command・exec・sudo・heredoc を含む）で、控えの表の文（load-render.json）を読むだけで表が systemMessage と additionalContext の両方に出る（hirai-task は is-coordinator だけ・gh なし・5 秒以内。前回の印を書き、動いていなければサマリーだけ）。対象外・担当・判定不能では出ず、表の文が無い・壊れていれば黙らず「hirai-task load を打って貼る」の 1 行を両方に出す。10,000 字で切る。知らせは動いていれば表・いなければ案内の 1 行（壊した写し 11 個で FAIL）"
+}
+
+# case 15: TL が ! で打った gh pr merge・ready を UserPromptSubmit で拾う（heyapro-app #2507 の 4）と、
+#          振り出しのあとに同じ feature の開いた PR・作業ツリーを知らせる（#2508 の 2）。! は PostToolUse も UserPromptSubmit も起こさない（Claude Code 2.1.330 で実測）ので、
+#          次の UserPromptSubmit で transcript を前回の印から読む
+run15() { # run15 <土台> <is-coordinator の exit> <transcript> → out・rc・$1/log
+  : > "$1/log"; rm -f "$1/repo/.git/hirai-task/load-hook.json"
+  out="$(python3 -c 'import json,sys;print(json.dumps({"hook_event_name":"UserPromptSubmit","session_id":"s1","transcript_path":sys.argv[1],"cwd":sys.argv[2],"prompt":"なんで表が出ないの","permission_mode":"default"}))' "$3" "$1/repo" \
+    | env -i PATH="$1/fake:$PATH" HOME="$1" FAKE_COORD="$2" FAKE_LOG="$1/log" CLAUDE_PLUGIN_ROOT="$1" CLAUDE_PLUGIN_DATA="$1/data" bash "$1/hooks/coordinator-load.sh" 2>"$1/err")"; rc=$?
+}
+line15() { # line15 <transcript> <user|assistant> <文>: transcript に 1 行足す（Claude Code の形）
+  python3 -I -c 'import datetime,json,sys
+role, text = sys.argv[2], sys.argv[3]
+msg = {"role": role, "content": text if role == "user" else [{"type": "text", "text": text}]}
+at = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+open(sys.argv[1], "a").write(json.dumps({"type": role, "message": msg, "uuid": "u", "timestamp": at}, ensure_ascii=False) + "\n")' "$@"
+}
+check15() { # check15 <土台> → 壊れている所を文字で返す
+  local s="$1" bad="" t="$1/t.jsonl" c
+  : > "$t"
+  line15 "$t" user "進めて"; line15 "$t" assistant "はい"
+  line15 "$t" user "<bash-input>gh pr merge 2489 --merge</bash-input>"
+  line15 "$t" user "<bash-stdout>merged</bash-stdout><bash-stderr></bash-stderr>"
+  run15 "$s" 0 "$t"
+  { [ "$rc" = 0 ] && both13 '"セクション W1 1/2" in v' && printf '%s' "$out" | python3 -I -c '
+import json,sys
+d=json.load(sys.stdin); h=d["hookSpecificOutput"]
+assert h["hookEventName"]=="UserPromptSubmit" and "gh pr merge 2489" in h["additionalContext"], h' 2>/dev/null; } || bad="$bad ! の gh pr merge のあとの UserPromptSubmit で表が両方に出ない(rc=$rc out=${out:0:300});"
+  run15 "$s" 0 "$t"; { [ -z "$out" ] && [ ! -s "$s/log" ]; } || bad="$bad 前回の印から先に ! が無いのに出たか is-coordinator を呼んだ(out=${out:0:100});"
+  python3 -I -c 'import sys; open(sys.argv[1], "a").write("{\"type\":\"user\",\"x\":\"bash-input\",\"y\":" + "[" * 100000 + "]" * 100000 + "}\n")' "$t"
+  line15 "$t" user "<bash-input>GH_TOKEN=ghp_secret123 X=\"a b\" gh pr ready 2502</bash-input>"
+  run15 "$s" 0 "$t"; { both13 '"セクション W1 1/2" in v' && printf '%s' "$out" | grep -q 'GH_TOKEN=\*\*\* X=\*\*\* gh pr ready 2502' && ! printf '%s' "$out" | grep -q 'ghp_secret\|a b'; } || bad="$bad 深い入れ子の行のあとの ! の gh pr ready で出ないか、代入の値を伏せない(${out:0:300});"
+  line15 "$t" user "<bash-input>git status</bash-input>"; line15 "$t" assistant "<bash-input>gh pr merge 1</bash-input> と打ってください"
+  line15 "$t" user "次は gh pr merge 5 を打つ?"
+  line15 "$t" user "記録の例: <bash-input>gh pr merge 5</bash-input> の行が残る"
+  run15 "$s" 0 "$t"; { [ -z "$out" ] && [ ! -s "$s/log" ]; } || bad="$bad 対象外の !・AI の文・普通の入力の中の文で出た;"
+  line15 "$t" user "<bash-input>gh pr merge 7 --merge</bash-input>"
+  run15 "$s" 1 "$t"; [ -z "$out" ] || bad="$bad 担当の会話で ! の表が出た;"
+  run15 "$s" 0 "$t"; [ -z "$out" ] || bad="$bad 担当の会話で読んだ ! を、印を進めずにもう一度出した;"
+  run15 "$s" 0 "$s/nothing.jsonl"; { [ -z "$out" ] && [ "$rc" = 0 ]; } || bad="$bad transcript が無いのに出たか落ちた;"
+  printf '%s' "{\"type\":\"user\",\"timestamp\":\"$(date -u +%Y-%m-%dT%H:%M:%S.000Z)\",\"message\":{\"role\":\"user\",\"content\":\"<bash-input>gh pr merge 9</bash-" >> "$t"
+  run15 "$s" 0 "$t"; [ -z "$out" ] || bad="$bad 書きかけの行で出た;"
+  printf '%s\n' "input>\"}}" >> "$t"
+  run15 "$s" 0 "$t"; both13 '"セクション W1 1/2" in v' || bad="$bad 書きかけだった行が書き終わったあとに出ない;"
+  # 記録が縮んだ（印が大きすぎる）・印が無い: 末尾を読むが、30 分より前の ! は出さない（今の ! は出す）
+  : > "$t"; line15 "$t" user "<bash-input>gh pr merge 11</bash-input>"
+  run15 "$s" 0 "$t"; { both13 '"セクション W1 1/2" in v' && printf '%s' "$out" | grep -q 'gh pr merge 11'; } || bad="$bad 記録が縮んだあとの ! で出ない;"
+  rm -rf "$s/data/bang-marks"; : > "$t"
+  python3 -I -c 'import json,sys
+old = {"type": "user", "timestamp": "2026-01-01T00:00:00.000Z", "message": {"role": "user", "content": "<bash-input>gh pr merge 12</bash-input>"}}
+open(sys.argv[1], "a").write(json.dumps(old) + "\n")' "$t"
+  run15 "$s" 0 "$t"; [ -z "$out" ] || bad="$bad 印が無いとき、30 分より前の ! を出した;"
+  # 同じ feature の知らせ（#2508）: 振り出しの番号があればその task の行、無ければ分かれている feature の行。表より先に置く。完了では出さない
+  for c in "hirai-task start 2412" "hirai-task assign 2412 me 1" "orca worktree set --worktree id:1 --issue 2412" "orca orchestration worker-start --worktree issue:2412 --agent claude --spec x" \
+    "orca orchestration worker-start --name 2412-agent-purpose-row --agent claude --spec x"; do
+    run13 "$s" 0 "$c"
+    both13 '"同じ feature #1798 に PR #2498" in v and v.index("同じ feature #1798") < v.index("セクション W1 1/2")' || bad="$bad [$c] のあとに同じ feature の知らせが表より先に両方へ出ない(out=${out:0:300});"
+  done
+  run13 "$s" 0 "orca orchestration worker-start --agent claude --spec-file s.md"
+  both13 '"feature #1798 が PR #2498・#2504・#2505 に分かれている" in v' || bad="$bad 番号の無い振り出しで、分かれている feature の知らせが出ない;"
+  for c in "hirai-task done 2412" "gh pr merge 5" "hirai-task start 12"; do
+    run13 "$s" 0 "$c"; both13 '"同じ feature" not in v and "に分かれている" not in v' || bad="$bad [$c] で関係ない知らせが出た;"
+  done
+  printf '%s' "$bad"
+}
+case_15() {
+  local h="$ROOT/hooks/coordinator-load.sh" k="$ROOT/scripts/hirai_hook_kind.py" tb="$ROOT/scripts/hirai_hook_table.py" s d bad v src dst
+  [ -f "$tb" ] || { fail 15 "表を読む側 scripts/hirai_hook_table.py がある" "無い"; return; }
+  s="$(mk)"; mk13 "$s" "$h"
+  bad="$(check15 "$s")"
+  [ -z "$bad" ] || { fail 15 "! の取り込み・Ready と同じ feature の知らせ" "$bad"; return; }
+  # 壊した写し: UserPromptSubmit で transcript を読まない・印を進めない・知らせを出さない
+  for v in 1 2 3; do
+    d="$(mk)"; mk13 "$d" "$h"
+    case "$v" in
+      1) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/if event == "UserPromptSubmit":/if False:/' "$src" > "$dst" ;;
+      2) src="$k"; dst="$d/scripts/hirai_hook_kind.py"; sed 's/^    save_bang_mark(.*$/    pass/' "$src" > "$dst" ;;
+      3) src="$tb"; dst="$d/scripts/hirai_hook_table.py"; sed 's/notes = launch_notes(render, numbers) if is_launch else \[\]/notes = []/' "$src" > "$dst" ;;
+    esac
+    cmp -s "$src" "$dst" && { fail 15 "壊した写し $v を作れた" "sed が当たらず元と同じ"; return; }
+    [ -n "$(check15 "$d")" ] || { fail 15 "壊した写し $v で検査が FAIL する" "壊したのに通った"; return; }
+  done
+  python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["hooks"]["UserPromptSubmit"]; c=[h for e in d for h in e["hooks"] if "coordinator-load.sh" in h["command"]]; assert len(c)==1 and c[0]["timeout"]<=10' "$ROOT/hooks/hooks.json" 2>/dev/null \
+    || { fail 15 "hooks.json の UserPromptSubmit に coordinator-load.sh が 1 本（10 秒以内）" "形が違う"; return; }
+  pass 15 "TL が ! で打った gh pr merge・ready を、次の UserPromptSubmit で transcript の前回の印から読んで表を両方に出す（1 回だけ・対象外の !・AI の文・書きかけの行・担当では出ない）。振り出しのあとに同じ feature の開いた PR・作業ツリーの知らせを表より先に両方へ出す（番号が無ければ分かれている feature。完了では出さない。壊した写し 3 つで FAIL）"
 }
 
 # case 14: コマンドが表を出したあとでも、hook は人の画面と context に出す（本物の bin/hirai-task と hook・偽の gh と orca・使い捨ての git リポと HOME）
@@ -965,11 +1097,11 @@ case_14() {
   [ -z "$bad" ] || { fail 14 "コマンドが表を出したあとの hook" "$bad"; return; }
   # 壊した写し: hook がコマンドと同じ印を使う形に戻すと FAIL する
   d="$(mk)"; cp -R "$ROOT/bin" "$ROOT/hooks" "$ROOT/scripts" "$d/"
-  sed 's/"--detail", "--hook"/"--detail"/' "$ROOT/hooks/coordinator-load.sh" > "$d/hooks/coordinator-load.sh"
-  cmp -s "$ROOT/hooks/coordinator-load.sh" "$d/hooks/coordinator-load.sh" && { fail 14 "壊した写しを作れた" "sed が当たらない"; return; }
+  sed 's/"load-hook.json"/"load-last.json"/' "$ROOT/scripts/hirai_hook_table.py" > "$d/scripts/hirai_hook_table.py"
+  cmp -s "$ROOT/scripts/hirai_hook_table.py" "$d/scripts/hirai_hook_table.py" && { fail 14 "壊した写しを作れた" "sed が当たらない"; return; }
   [ -n "$(check14 "$d")" ] || { fail 14 "壊した写しで検査が FAIL する" "壊したのに通った"; return; }
   pass 14 "assign が表を出したあとも hook は表を出し、動いていなければ全体のサマリー、知らせはコマンドで当てる（0 件は黙る。印をコマンドと共有すると FAIL）"
 }
 
-for n in ${SMOKE_CASES:-1 2 3 4 5 6 7 8 9 10 11 12 13 14}; do "case_$n"; done
+for n in ${SMOKE_CASES:-1 2 3 4 5 6 7 8 9 10 11 12 13 14 15}; do "case_$n"; done
 [ "$FAILED" -eq 0 ] && echo "ALL PASS" || { echo "FAILED"; exit 1; }

@@ -4,6 +4,21 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.9.0
+コーディネーターの会話で、進みの表が出ない・1 つの feature に PR が何本もできる、が続いたのを直す（heyapro-app #2506・#2507・#2508）。
+
+- **負荷が高くても表が出る**（#2507）: 振り出し・完了のあとの表を、hook の中で作り直さず、`hirai-task load` が控えを書くときに一緒に書いた表の文（`<git の共有の dir>/hirai-task/load-render.json`）を読むだけにした。12-08 の夜（load average 88）は表の取り出しが 3.74 秒かかって 2 秒で打ち切られ、表が空になって何も出なかった。担当の会話の `start`・`done` などが重ねを書いたときも、gh を叩かずに表の文を描き直す。あわせて `hirai-task` は、同じ `git rev-parse` を 1 回の実行の中で 1 度だけ起こす（`is-coordinator` 1 回で 51 回起こしていた）
+- **黙らない**（#2507）: 表を出す場面で表の文が無い・読めないときは、「`hirai-task load` を打って、出力を切らずに本文へ貼る」の 1 行を人の画面と会話の両方に出す（今までは 1 バイトも出さなかった）
+- **Ready・Approve でも出る**（#2507）: `gh pr ready` と `gh pr review --approve`（`-a`）のあとにも表を出す。`orca agent launch` も振り出しに数える
+- **TL が `!` で打った取り込み・Ready を拾う**（#2507）: `!` で打ったコマンドは PostToolUse も UserPromptSubmit も起こさない（Claude Code 2.1.330 で実測。公式の文書には書かれていない）。そのため同じ hook を UserPromptSubmit にも結び、次の入力のときに会話の記録（transcript）を前回の印から読んで、`!` の `gh pr merge`・`gh pr ready` などがあれば同じ表を出す（1 回だけ。印は `$CLAUDE_PLUGIN_DATA/bang-marks/`。自動処理の本数は 6 のまま）
+- **同じ feature の PR・作業ツリーを知らせる**（#2508）: `hirai-task start <n>` は、親の feature にほかの開いた PR（task か feature を `Closes`・`Refs` で指すもの）か作業ツリーがあれば「同じ feature #F に PR #P（branch B）がある。PR の単位は feature なので、その PR に積む」を出す（止めない。引けなければ標準エラーに 1 行で、着手は通る）。コーディネーターの hook も振り出しのあとに同じ知らせを表の前に出す（番号の無い振り出しでは、PR・作業ツリーが 2 つ以上に分かれている feature）。`load` は開いている PR の本文の `Refs #n` も読む（本文は控えに残さない）
+- **手順書**: skill `github-project` の「担当を Orca で立てるとき」に「担当は feature ごとに 1 つ」（立てる前に親の feature を引き、同じ feature の PR・作業ツリーにまとめる）を足し、hook の説明を直した。README の hook の説明も同じ
+- **導入先への影響**:
+  - プラグインを更新すると、次の `hirai-task load`（か `start`・`done`・`assign`）から表の文が書かれ、hook がそれを読む。更新した直後でまだ書かれていなければ、hook は「`hirai-task load` を打って貼る」の 1 行を出すので、1 回打つ
+  - UserPromptSubmit の hook が 1 本増える（同じ `coordinator-load.sh`）。コーディネーターでない会話・`!` の無い入力では python を 1 回起こして何も出さない
+  - `start` が GitHub に 1 回問い合わせを足す（親の feature の子と開いている PR）。親の無い task は問い合わせない
+  - 着手の Assignees（`start` で空なら自分を入れ、ほかの人なら警告して上書きしない）は 4.8.1 のまま。12-08 の #2497・#2499・#2500 で Assignees が空だったのは、`start` を打たずに PR を出し、GitHub の自動化が「承認待ち」から「レビュー中」へ動かしたため
+
 ## 4.8.2
 やることの正本を GitHub Project に一本化する設計（[docs/draft/tkm-harness-ghp-source.md](docs/draft/tkm-harness-ghp-source.md)）の 3 本目（終わり）。wave の「出た」と着手の承認を Project の Status で、設計の承認を PR で決め、承認カードの決めること・推奨は項目「ひとこと」「推奨」を正にし、進みを feature の Status で数える。issue の本文の節と draft の `approved_at` は資料・写しになる。
 
