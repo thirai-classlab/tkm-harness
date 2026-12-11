@@ -103,7 +103,8 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   チェックリストの行を指す blocked by は付けられないので警告する）。印のある task は今までどおり issue。
   coverage は目印の rows= の id を起票済みと数える（HM-R4.4）。
   表の列が今の形（| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |。「担当」は足してよい）でないとき、
-  または表に行があるのに起票できる行が 0 件（起票済み・[要判断] 以外の理由）のときは、0 件で黙らず exit 2 で理由と
+  列の数が見出しと合わない行があるとき、または表に行があるのに起票できる行が 0 件（起票済み・[要判断] と、それを
+  親・依存に持つ行以外の理由。feature・task 以外の kind の行だけ、も止める）のときは、0 件で黙らず exit 2 で理由と
   今の形の列を出す（--dry-run も同じ。heyapro-app #2449）。
 
   approve は廃止: 「approve は廃止。feature をボードで着手可に」と出して
@@ -2608,8 +2609,9 @@ def _draft_header(lines: list[str]) -> dict[str, str]:
 _OLD_TABLE_HEADING_RE = re.compile(r'^###\s+8-3\.\s*task の表\s*$')
 
 
-def _table_section_and_rows(lines: list[str], *, accept_old: bool = False) -> tuple[str, list[dict[str, str]]] | None:
-    """「### 11-3. 表」（accept_old なら「### 8-3. task の表」も）を持つ節の名前と、表の行（列名 → 値）。表が無ければ None。"""
+def _find_table(lines: list[str], *, accept_old: bool = False) -> tuple[str, list[str], list[list[str]]] | None:
+    """「### 11-3. 表」（accept_old なら「### 8-3. task の表」も）を持つ節の名前・見出しの列・データの行（セルの並び。
+    列の数が見出しと合わない行も含む）。表が無ければ None。"""
     section = ''
     in_fence = False
     for index, line in enumerate(lines):
@@ -2631,16 +2633,31 @@ def _table_section_and_rows(lines: list[str], *, accept_old: bool = False) -> tu
                 break
         if len(rows) < 2:
             return None
-        head = rows[0]
-        return section, [dict(zip(head, r)) for r in rows[2:] if len(r) == len(head)]
+        return section, rows[0], rows[2:]
     return None
 
 
-def table_missing_columns(rows: list[dict[str, str]]) -> list[str]:
-    """表の行に無い今の形の列（TABLE_COLUMNS の順）。行が無ければ空（列を確かめられない）。"""
-    if not rows:
-        return []
-    return [c for c in TABLE_COLUMNS if c not in rows[0]]
+def _table_section_and_rows(lines: list[str], *, accept_old: bool = False) -> tuple[str, list[dict[str, str]]] | None:
+    """「### 11-3. 表」（accept_old なら「### 8-3. task の表」も）を持つ節の名前と、表の行（列名 → 値）。表が無ければ None。
+    列の数が見出しと合わない行は入れない（new --from-table は table_shape_refusal で先に止める）。"""
+    table = _find_table(lines, accept_old=accept_old)
+    if table is None:
+        return None
+    section, head, data = table
+    return section, [dict(zip(head, r)) for r in data if len(r) == len(head)]
+
+
+def table_shape_refusal(head: list[str], data: list[list[str]]) -> str:
+    """表の形が new --from-table の読める形でなければ止める文（1 行）。読めれば空。
+    列が今の形でない（前の形の表）・列の数が見出しと合わない行がある（セルの中の `|` など。黙って落とさない）。"""
+    missing = [c for c in TABLE_COLUMNS if c not in head]
+    if missing:
+        return f'起票 0 件: 前の形の表。列を今の形に直す（無い列: {"・".join(missing)}。今の形: {TABLE_COLUMNS_LINE}）'
+    bad = [r[0] if r else '?' for r in data if len(r) != len(head)]
+    if bad:
+        return (f'起票 0 件: 表の {len(bad)} 行は列の数が見出し（{len(head)} 列）と合わない（{"・".join(bad)}。'
+                f'セルの中の `|` を外すか、列を今の形に直す: {TABLE_COLUMNS_LINE}）')
+    return ''
 
 
 def table_refusal_when_none_fileable(rows: list[dict[str, str]], fileable: list[dict],
@@ -2649,7 +2666,14 @@ def table_refusal_when_none_fileable(rows: list[dict[str, str]], fileable: list[
     止めないときは空。0 件で黙って終わると、承認済みの task が起票されないまま止まる（#2449）。"""
     if not rows or fileable:
         return []
-    bad = [(i, why) for i, why in skipped if not why.startswith(_TABLE_BENIGN_SKIPS)]
+    benign: set[str] = set()
+    bad: list[tuple[str, str]] = []
+    for i, why in skipped:  # 表の順。親・依存は先の行なので、先に飛ばした行の id が分かっている
+        ref = re.match(r'^(?:親|止める依存)を解けない: (\S+) はこの表で先に起票される行にない', why)
+        if why.startswith(_TABLE_BENIGN_SKIPS) or (ref and ref.group(1) in benign):
+            benign.add(i)  # 起票済み・[要判断] の行と、それを親・依存に持つ行（裁定のあとで起票される）
+        else:
+            bad.append((i, why))
     if not bad:
         return []
     return [f'起票 0 件: 表の {len(rows)} 行のうち起票できる行が 0 件（前の形の表なら、列を今の形に直す: {TABLE_COLUMNS_LINE}）',
@@ -3819,9 +3843,10 @@ def cmd_new_from_table(argv: list[str]) -> int:
         print(f'起票 0 件: {path} は新しい形の提案（先頭に id_prefix: があり、「{TABLE_HEADING}」を持つ。design-structure.md は対象外）でない')
         return 2
     section, rows = table
-    missing = table_missing_columns(rows)
-    if missing:
-        print(f'起票 0 件: 前の形の表。列を今の形に直す（無い列: {"・".join(missing)}。今の形: {TABLE_COLUMNS_LINE}）')
+    _section, head, data = _find_table(lines)
+    shape = table_shape_refusal(head, data)
+    if shape:
+        print(shape)
         return 2
     stage = _stage_of(section)
     if stage is None:
