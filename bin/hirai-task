@@ -102,6 +102,10 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   書く（HM-R4.3。既にある feature なら本文の末尾へ足す。親が素の `#番号` の行は、その issue が feature のときだけ。
   チェックリストの行を指す blocked by は付けられないので警告する）。印のある task は今までどおり issue。
   coverage は目印の rows= の id を起票済みと数える（HM-R4.4）。
+  表の列が今の形（| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |。「担当」は足してよい）でないとき、
+  列の数が見出しと合わない行があるとき、または表に行があるのに起票できる行が 0 件（起票済み・[要判断] と、それを
+  親・依存に持つ行以外の理由。feature・task 以外の kind の行だけ、も止める）のときは、0 件で黙らず exit 2 で理由と
+  今の形の列を出す（--dry-run も同じ。heyapro-app #2449）。
 
   approve は廃止: 「approve は廃止。feature をボードで着手可に」と出して
   exit 2。feature の承認待ち→着手可は、人がボードで動かすか TL の会話の承認を受けて set … --approved（着手可の feature の子の承認待ちは
@@ -161,6 +165,8 @@ memos / today / after-merge）:
   close-parents: 直下の子が 1 件以上あり（REST の issues/{親}/sub_issues が 1 件以上）、
     全部閉じた（閉じた理由は問わない・not planned も閉じた数に入れる）種別 feature の issue を閉じる。wave は閉じない
     （wave を完了にする・閉じるのは人。ボードで。GHP-R4.5）。Status は書かない（進み具合は帯で見る）。
+    子が全部閉じても、本文に未チェックの `- [ ]` が残る feature（と本文を読めなかった feature）は閉じず、
+    「本文に未チェックが残る」の理由つきで出す（GHP-R4.8。heyapro-app #2449）。
 
   unblocked: 一覧を出すだけで書かない。対象は依存待ちの task のうち、task 自身と
     親の feature に未完了の blocked by が無いもの。先祖の wave を止める wave が「出た」
@@ -252,7 +258,9 @@ memos / today / after-merge）:
                "to": "着手可"|"依存待ち", "from": "承認待ち"|"着手可"}, ...],
                "skipped": [<int>, ...]}, ...]}
     close-parents: {"close_parents": [{"number": <int>, "kind": "feature",
-               "children_total": <int>}, ...]}
+               "children_total": <int>}, ...],
+               "kept_open": [{"number": <int>, "kind": "feature", "children_total": <int>,
+               "reason": "本文に未チェックが残る"|"本文を読めていない", "unchecked": <int>（未チェックのときだけ）}, ...]}
     どちらも「今の対象」を表す（dry-run の計算を JSON にしたもの）。`--json` は
     書き込まないので、実際に書いたかどうかとは無関係（上の「書き込みの許可」）。
 
@@ -1260,9 +1268,21 @@ def ready_rows(items: list[dict], extras: dict[int, dict]) -> list[dict]:
 _CHECKLIST_OPEN_RE = re.compile(r'^\s*[-*]\s+\[ \]', re.MULTILINE)
 
 
+_HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
+
+
 def checklist_open_count(body: str) -> int:
-    """本文のチェックリストの未完（`- [ ]`）の行数。feature の本文が task の代わりに持つ行（HM-R4.2）。"""
-    return len(_CHECKLIST_OPEN_RE.findall(body or ''))
+    """本文のチェックリストの未完（`- [ ]`）の行数。feature の本文が task の代わりに持つ行（HM-R4.2）。
+    コードの囲み（``` ・ ~~~）と HTML のコメントの中の行は数えない（雛形・例の写しで feature が閉じられなくならないように）。"""
+    kept: list[str] = []
+    in_fence = False
+    for line in _HTML_COMMENT_RE.sub('', body or '').splitlines():
+        if line.lstrip().startswith(('```', '~~~')):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            kept.append(line)
+    return len(_CHECKLIST_OPEN_RE.findall('\n'.join(kept)))
 
 
 def ready_feature_rows(items: list[dict], extras: dict[int, dict]) -> list[dict]:
@@ -2561,6 +2581,12 @@ _TABLE_NUMBER_RE = re.compile(r'#(\d+)')
 _TABLE_PR_RE = re.compile(r'PR\s*#(\d+)')
 _TABLE_SECTION_RE = re.compile(r'^##\s+(?:\d+\.\s*)?(.+?)\s*(?:（.*）)?\s*$')
 _TABLE_FROM_ARGS = '使い方: hirai-task new --from-table <draft の path> [--dry-run]'
+# 11-3 の表の今の形の列（templates/draft.md と同じ。「担当」は足してよい列）。前の形（`| ID | 題 | 親 | … |`）を
+# 0 件で黙って通さない（heyapro-app #2449・12-06 の事故）。
+TABLE_COLUMNS = ('id', 'kind', 'stream', '題名', '親', '止める依存', '要件', '完了条件')
+TABLE_COLUMNS_LINE = '| ' + ' | '.join(TABLE_COLUMNS) + ' |'
+# 0 件でも正しい（打ち直し・裁定待ち）飛ばしの理由の頭。これ以外の理由だけで 0 件なら止める。
+_TABLE_BENIGN_SKIPS = ('すでに起票済み', f'{UNDECIDED_MARK}]')
 
 
 def parse_table_args(argv: list[str]) -> dict:
@@ -2599,8 +2625,9 @@ def _draft_header(lines: list[str]) -> dict[str, str]:
 _OLD_TABLE_HEADING_RE = re.compile(r'^###\s+8-3\.\s*task の表\s*$')
 
 
-def _table_section_and_rows(lines: list[str], *, accept_old: bool = False) -> tuple[str, list[dict[str, str]]] | None:
-    """「### 11-3. 表」（accept_old なら「### 8-3. task の表」も）を持つ節の名前と、表の行（列名 → 値）。表が無ければ None。"""
+def _find_table(lines: list[str], *, accept_old: bool = False) -> tuple[str, list[str], list[list[str]]] | None:
+    """「### 11-3. 表」（accept_old なら「### 8-3. task の表」も）を持つ節の名前・見出しの列・データの行（セルの並び。
+    列の数が見出しと合わない行も含む）。表が無ければ None。"""
     section = ''
     in_fence = False
     for index, line in enumerate(lines):
@@ -2622,9 +2649,51 @@ def _table_section_and_rows(lines: list[str], *, accept_old: bool = False) -> tu
                 break
         if len(rows) < 2:
             return None
-        head = rows[0]
-        return section, [dict(zip(head, r)) for r in rows[2:] if len(r) == len(head)]
+        return section, rows[0], rows[2:]
     return None
+
+
+def _table_section_and_rows(lines: list[str], *, accept_old: bool = False) -> tuple[str, list[dict[str, str]]] | None:
+    """「### 11-3. 表」（accept_old なら「### 8-3. task の表」も）を持つ節の名前と、表の行（列名 → 値）。表が無ければ None。
+    列の数が見出しと合わない行は入れない（new --from-table は table_shape_refusal で先に止める）。"""
+    table = _find_table(lines, accept_old=accept_old)
+    if table is None:
+        return None
+    section, head, data = table
+    return section, [dict(zip(head, r)) for r in data if len(r) == len(head)]
+
+
+def table_shape_refusal(head: list[str], data: list[list[str]]) -> str:
+    """表の形が new --from-table の読める形でなければ止める文（1 行）。読めれば空。
+    列が今の形でない（前の形の表）・列の数が見出しと合わない行がある（セルの中の `|` など。黙って落とさない）。"""
+    missing = [c for c in TABLE_COLUMNS if c not in head]
+    if missing:
+        return f'起票 0 件: 前の形の表。列を今の形に直す（無い列: {"・".join(missing)}。今の形: {TABLE_COLUMNS_LINE}）'
+    bad = [r[0] if r else '?' for r in data if len(r) != len(head)]
+    if bad:
+        return (f'起票 0 件: 表の {len(bad)} 行は列の数が見出し（{len(head)} 列）と合わない（{"・".join(bad)}。'
+                f'セルの中の `|` を外すか、列を今の形に直す: {TABLE_COLUMNS_LINE}）')
+    return ''
+
+
+def table_refusal_when_none_fileable(rows: list[dict[str, str]], fileable: list[dict],
+                                     skipped: list[tuple[str, str]]) -> list[str]:
+    """表に行があるのに起票できる行が 0 件で、飛ばした理由に起票済み・[要判断] 以外があれば、止める文（行ごと）を返す。
+    止めないときは空。0 件で黙って終わると、承認済みの task が起票されないまま止まる（#2449）。"""
+    if not rows or fileable:
+        return []
+    benign: set[str] = set()
+    bad: list[tuple[str, str]] = []
+    for i, why in skipped:  # 表の順。親・依存は先の行なので、先に飛ばした行の id が分かっている
+        ref = re.match(r'^(?:親|止める依存)を解けない: (\S+) はこの表で先に起票される行にない', why)
+        if why.startswith(_TABLE_BENIGN_SKIPS) or (ref and ref.group(1) in benign):
+            benign.add(i)  # 起票済み・[要判断] の行と、それを親・依存に持つ行（裁定のあとで起票される）
+        else:
+            bad.append((i, why))
+    if not bad:
+        return []
+    return [f'起票 0 件: 表の {len(rows)} 行のうち起票できる行が 0 件（前の形の表なら、列を今の形に直す: {TABLE_COLUMNS_LINE}）',
+            *[f'  {i}: {why}' for i, why in bad]]
 
 
 def _stage_of(section: str) -> str | None:
@@ -3790,6 +3859,11 @@ def cmd_new_from_table(argv: list[str]) -> int:
         print(f'起票 0 件: {path} は新しい形の提案（先頭に id_prefix: があり、「{TABLE_HEADING}」を持つ。design-structure.md は対象外）でない')
         return 2
     section, rows = table
+    _section, head, data = _find_table(lines)
+    shape = table_shape_refusal(head, data)
+    if shape:
+        print(shape)
+        return 2
     stage = _stage_of(section)
     if stage is None:
         print(f'起票 0 件: 表を持つ節「{section}」がどの段（要件・設計・task）にも当たらない')
@@ -3803,6 +3877,10 @@ def cmd_new_from_table(argv: list[str]) -> int:
     src_pr = f'PR{pr.group(1)}' if pr else ''
     existing = {} if opts['dry_run'] else existing_table_marks(slug)
     fileable, skipped = plan_table_rows(rows, existing)
+    refusal = table_refusal_when_none_fileable(rows, fileable, skipped)
+    if refusal:
+        print('\n'.join(refusal))
+        return 2
     kind_of = {x.get('id', ''): x.get('kind', '') for x in rows}
     parent_text = {x.get('id', ''): x.get('親', '') for x in rows}
 
@@ -4922,22 +5000,68 @@ def fetch_sub_issue_lists(numbers: list[int]) -> dict[int, list[dict]]:
     }
 
 
+CLOSE_PARENTS_UNCHECKED_REASON = '本文に未チェックが残る'
+CLOSE_PARENTS_UNREAD_REASON = '本文を読めていない'
+
+
+def _features_with_all_children_closed(items: list[dict], children: dict[int, list[dict]]) -> list[int]:
+    """開いた種別 feature のうち、直下の子が 1 件以上あり全部閉じたものの番号（閉じた理由は問わない）。"""
+    numbers = []
+    for i in items:
+        if i.get('kind') != FEATURE_KIND or i.get('state') != 'OPEN':
+            continue
+        kids = children.get(i['number']) or []
+        if kids and all(str(k.get('state', '')).lower() == 'closed' for k in kids):
+            numbers.append(i['number'])
+    return numbers
+
+
 def close_parents_plan(
     items: list[dict], bodies: dict[int, str], children: dict[int, list[dict]],
 ) -> dict:
     """閉じる候補の feature を計算する（書き込みはしない・純粋関数）。子は
     children（呼び出し側が fetch_sub_issue_lists で先に引く）の state で見る
     （直下の子が 1 件以上・全部閉じた・閉じた理由は問わない）。wave は閉じない（完了にする・
-    閉じるのは人。ボードで。GHP-R4.5）。bodies は読まない（本文の行で答えを変えない。R4.4）。"""
-    candidates = []
-    for i in items:
-        kind = i.get('kind')
-        if kind != FEATURE_KIND or i.get('state') != 'OPEN':
+    閉じるのは人。ボードで。GHP-R4.5）。wave の本文は読まない（R4.4）。
+    子が全部閉じた feature でも、本文に未チェックの `- [ ]` が残るもの・本文を読めていない（bodies に無い）ものは
+    閉じず、理由つきで kept_open に並べる（GHP-R4.8。BE・FE をチェックリストの行にした feature が、設計の task を
+    閉じただけで閉じないように。heyapro-app #2449）。"""
+    candidates: list[dict] = []
+    kept: list[dict] = []
+    kids_of = {n: len(children.get(n) or []) for n in _features_with_all_children_closed(items, children)}
+    for number, total in kids_of.items():
+        entry = {'number': number, 'kind': FEATURE_KIND, 'children_total': total}
+        if number not in bodies:
+            kept.append({**entry, 'reason': CLOSE_PARENTS_UNREAD_REASON})
             continue
-        kids = children.get(i['number']) or []
-        if kids and all(str(k.get('state', '')).lower() == 'closed' for k in kids):
-            candidates.append({'number': i['number'], 'kind': kind, 'children_total': len(kids)})
-    return {'close_parents': candidates}
+        unchecked = checklist_open_count(bodies[number])
+        if unchecked:
+            kept.append({**entry, 'unchecked': unchecked, 'reason': CLOSE_PARENTS_UNCHECKED_REASON})
+            continue
+        candidates.append(entry)
+    return {'close_parents': candidates, 'kept_open': kept}
+
+
+def close_parents_plan_with_bodies(items: list[dict], children: dict[int, list[dict]]) -> dict:
+    """子が全部閉じた feature の本文だけを引いてから close_parents_plan を計算する（GHP-R4.8）。"""
+    by_number = {i['number']: i for i in items}
+    # 本文はこの repo の番号で引く。別 repo の feature は引かない（別の issue の本文を読まない）ので「読めていない」で閉じない
+    numbers = [n for n in _features_with_all_children_closed(items, children) if _same_repo(by_number[n], REPO)]
+    bodies: dict[int, str] = {}
+    if numbers:
+        try:
+            bodies = fetch_bodies(numbers)
+        except GhError as exc:
+            # 読めなければ閉じない側に倒す（close_parents_plan が「本文を読めていない」で kept_open に並べる）
+            print(f'警告: close-parents: feature の本文を読めなかったので、この回は閉じない: {exc}', file=sys.stderr)
+    return close_parents_plan(items, bodies, children)
+
+
+def print_kept_open(plan: dict) -> None:
+    """閉じなかった feature（GHP-R4.8）を 1 件 1 行で出す。"""
+    for k in plan.get('kept_open') or []:
+        extra = f"・未チェック {k['unchecked']} 行" if k.get('unchecked') else ''
+        print(f"  #{k['number']:<4} は閉じない（{k['reason']}{extra}。行を済ませるか、行を issue にしてから）")
 
 
 def unblocked_rows(items: list[dict], extras: dict[int, dict], bodies: dict[int, str]) -> list[dict]:
@@ -5538,16 +5662,18 @@ def cmd_close_parents(as_json: bool = False, *, items: list[dict] | None = None)
     if items is None:
         items = fetch_all_items(project_number)
     children = fetch_sub_issue_lists(_open_parent_candidate_numbers(items))
-    plan = close_parents_plan(items, {}, children)  # wave の本文は読まない（GHP-R4.4・R4.5）
+    plan = close_parents_plan_with_bodies(items, children)  # wave の本文は読まない（GHP-R4.4・R4.5）。feature は本文の未チェックを見る（R4.8）
     candidates = plan.get('close_parents') or []
     if as_json:
         print(json.dumps(plan, ensure_ascii=False))
-    elif not candidates:
-        print('閉じる親は 0 件')
     else:
-        print(f'閉じる親 {len(candidates)} 件')
-        for c in candidates:
-            print(f"  #{c['number']:<4}（{c['kind']}・子 {c['children_total']} 件）")
+        if not candidates:
+            print('閉じる親は 0 件')
+        else:
+            print(f'閉じる親 {len(candidates)} 件')
+            for c in candidates:
+                print(f"  #{c['number']:<4}（{c['kind']}・子 {c['children_total']} 件）")
+        print_kept_open(plan)
     # --json は dry-run 専用（この JSON を読む一括処理があるとき、書き込みが起きると
     # 事故になる）。
     if not as_json and candidates and align_write_allowed(items):
@@ -5865,6 +5991,7 @@ def cmd_after_merge(pr_number: int) -> int:
     items_by_number, _children_of = _board_index(items)
     write_allowed = align_write_allowed(items)
     all_candidates: list[dict] = []
+    all_kept: list[dict] = []
     frontier = set(closing_numbers)
     visited_parents: set[int] = set()
     while True:
@@ -5876,8 +6003,9 @@ def cmd_after_merge(pr_number: int) -> int:
         visited_parents |= parents
         parent_items = [i for i in items if i.get('number') in parents]
         children = fetch_sub_issue_lists(_open_parent_candidate_numbers(parent_items))
-        plan = close_parents_plan(parent_items, {}, children)  # wave の本文は読まない・wave は閉じない（GHP-R4.4・R4.5）
+        plan = close_parents_plan_with_bodies(parent_items, children)  # wave は閉じない（GHP-R4.4・R4.5）・本文の未チェック（R4.8）
         candidates = plan.get('close_parents') or []
+        all_kept.extend(plan.get('kept_open') or [])
         if not candidates:
             break
         all_candidates.extend(candidates)
@@ -5890,6 +6018,7 @@ def cmd_after_merge(pr_number: int) -> int:
         print(f'閉じる親 {len(all_candidates)} 件')
         for c in all_candidates:
             print(f"  #{c['number']:<4}（{c['kind']}・子 {c['children_total']} 件）")
+    print_kept_open({'kept_open': all_kept})
     items = _done_closed_features(project_number, items, closing_numbers, write_allowed)
     cmd_unblocked(items=items)
     budget = _RereadBudget()  # 閉じた issue の件数ぶん読み直しても、締め切りと Project の番号は全体で 1 つ

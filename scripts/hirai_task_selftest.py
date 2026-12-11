@@ -8246,6 +8246,111 @@ def main() -> int:
 
         t('new --from-table: 新しい形（id_prefix: と 11-3 の表）でない draft は断る', _from_table_refuses_old_form)
 
+        # ── #2449（heyapro-app 12-06 の事故）: 前の形の列の表を 0 件で黙らない ──
+        _OLD_COLUMNS_TABLE = (
+            '| ID | 題 | 親 | 止める依存 | 要件 | 完了条件 |\n|---|---|---|---|---|---|\n'
+            '| TBL-01 | 土台を書く | feature #900 | — | TBL-R1 | テストが通る |\n'
+            '| TBL-02 | 命名を決める | feature #900 | — | TBL-R2 | — |\n'
+        )
+
+        def _swap_table(path: str, table: str) -> str:
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+            start = text.index('| id | kind |')
+            end = text.index('\n\n## 12.')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text[:start] + table.rstrip('\n') + text[end:])
+            return path
+
+        def _from_table_stops_on_old_columns() -> None:
+            for extra in (('--dry-run',), ()):
+                calls: list[dict] = []
+                orig_new_issue, orig_existing = gh_task.new_issue, gh_task.existing_table_marks
+                gh_task.new_issue = lambda opts: calls.append(opts) or 1
+                gh_task.existing_table_marks = lambda slug: {}
+                try:
+                    rc, out = _from_table(_swap_table(_table_draft('tbl-oldcols.md'), _OLD_COLUMNS_TABLE), *extra)
+                finally:
+                    gh_task.new_issue, gh_task.existing_table_marks = orig_new_issue, orig_existing
+                assert rc == 2 and not calls, f'{extra}: exit {rc}・起票 {len(calls)} 件\n{out}'
+                assert '前の形の表' in out and '列を今の形に直す' in out, f'{extra}: 理由が出ていない: {out}'
+                assert '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |' in out, f'{extra}: 今の形の列が出ていない: {out}'
+                assert '無い列: id・kind・stream・題名' in out, f'{extra}: 足りない列が出ていない: {out}'
+
+        t('new --from-table: 列が前の形（kind の列が無い）の表は 0 件で黙らず exit 2「前の形の表。列を今の形に直す」（--dry-run も。#2449）',
+          _from_table_stops_on_old_columns)
+
+        def _from_table_stops_when_no_row_fileable() -> None:
+            # 列は今の形でも、kind が空・feature/task 以外の行だけで起票できる行が 0 件なら黙らずに止める
+            table = (
+                '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |\n|---|---|---|---|---|---|---|---|\n'
+                '| TBL-01 |  | Infra | 土台を書く | feature #900 | — | TBL-R1 | テストが通る |\n'
+                '| TBL-02 | 作業 | Infra | 命名を決める | feature #900 | — | TBL-R2 | — |\n'
+            )
+            for extra in (('--dry-run',), ()):
+                calls: list[dict] = []
+                orig_new_issue, orig_existing = gh_task.new_issue, gh_task.existing_table_marks
+                gh_task.new_issue = lambda opts: calls.append(opts) or 1
+                gh_task.existing_table_marks = lambda slug: {}
+                try:
+                    rc, out = _from_table(_swap_table(_table_draft('tbl-nofile.md'), table), *extra)
+                finally:
+                    gh_task.new_issue, gh_task.existing_table_marks = orig_new_issue, orig_existing
+                assert rc == 2 and not calls, f'{extra}: exit {rc}・起票 {len(calls)} 件\n{out}'
+                assert '起票できる行が 0 件' in out and 'TBL-01' in out and 'TBL-02' in out, f'{extra}: 理由が出ていない: {out}'
+                assert '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |' in out, f'{extra}: 今の形の列が出ていない: {out}'
+
+        t('new --from-table: 表に行があるのに起票できる行が 0 件（起票済み・[要判断] 以外の理由）なら exit 2 で止める（--dry-run も。#2449）',
+          _from_table_stops_when_no_row_fileable)
+
+        def _from_table_stops_on_rows_with_wrong_cell_count() -> None:
+            # セルの中の `|` で列の数が見出しと合わない行を、黙って落とさない（全部落ちると 0 件で終わっていた）
+            table = (
+                '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |\n|---|---|---|---|---|---|---|---|\n'
+                '| TBL-01 | task | Infra | 土台を書く | feature #900 | — | TBL-R1 | a | b |\n'
+                '| TBL-03 | task | Infra | [操作] 本番へ出す | feature #900 | — | TBL-R1 | exit 0 |\n'
+            )
+            for extra in (('--dry-run',), ()):
+                calls: list[dict] = []
+                orig_new_issue, orig_existing = gh_task.new_issue, gh_task.existing_table_marks
+                gh_task.new_issue = lambda opts: calls.append(opts) or 1
+                gh_task.existing_table_marks = lambda slug: {}
+                try:
+                    rc, out = _from_table(_swap_table(_table_draft('tbl-cells.md'), table), *extra)
+                finally:
+                    gh_task.new_issue, gh_task.existing_table_marks = orig_new_issue, orig_existing
+                assert rc == 2 and not calls, f'{extra}: exit {rc}・起票 {len(calls)} 件\n{out}'
+                assert '列の数が見出し（8 列）と合わない' in out and 'TBL-01' in out, f'{extra}: 理由が出ていない: {out}'
+
+        t('new --from-table: 列の数が見出しと合わない行があれば黙って落とさず exit 2（--dry-run も。#2449）',
+          _from_table_stops_on_rows_with_wrong_cell_count)
+
+        def _from_table_pending_decision_children_are_benign() -> None:
+            # [要判断] の feature と、それを親・依存に持つ task だけで 0 件なら、裁定待ちの正しい 0 件（止めない）
+            table = (
+                '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |\n|---|---|---|---|---|---|---|---|\n'
+                '| TBL-F1 | feature | — | 登録 [要判断: TBL-Q1] | wave #704 | — | — | — |\n'
+                '| TBL-01 | task | FE | 入力欄 | TBL-F1 | — | TBL-R1 | テストが通る |\n'
+                '| TBL-02 | task | FE | 確認 | feature #900 | TBL-01 | TBL-R1 | テストが通る |\n'
+            )
+            rc, out = _from_table(_swap_table(_table_draft('tbl-pending.md'), table), '--dry-run')
+            assert rc == 0 and '起票する 0 件' in out and '起票しない 3 件' in out, f'exit {rc}\n{out}'
+
+        t('new --from-table: [要判断] の行と、それを親・依存に持つ行だけの 0 件は止めない（exit 0）',
+          _from_table_pending_decision_children_are_benign)
+
+        def _from_table_all_filed_is_still_ok() -> None:
+            # 起票済みと [要判断] だけで 0 件になるのは正しい 0 件（打ち直し）なので止めない
+            orig_existing = gh_task.existing_table_marks
+            gh_task.existing_table_marks = lambda slug: {'TBL-01': 321, 'TBL-03': 322}
+            try:
+                rc, out = _from_table(_table_draft('tbl-allfiled.md'))
+            finally:
+                gh_task.existing_table_marks = orig_existing
+            assert rc == 0 and '起票する 0 件' in out, f'exit {rc}\n{out}'
+
+        t('new --from-table: 起票済みと [要判断] だけで 0 件になる打ち直しは止めない（exit 0）', _from_table_all_filed_is_still_ok)
+
         # ── start・show の読む束 / coverage / impact / design-merge（#816〜#818） ──
         def _ds_tree(files: dict[str, str]) -> str:
             root = os.path.realpath(tempfile.mkdtemp(dir=cache_tmp_dir))
@@ -9493,7 +9598,9 @@ def main() -> int:
                                                      summaries={381: {'total': 1, 'completed': 1}})
                     with redirect_stdout(io.StringIO()):
                         rc = gh_task.main(argv)
-                    reads = [q for q in log if '{ number body }' in q]  # 本文をまとめて引く読み（fetch_bodies）
+                    # 本文をまとめて引く読み（fetch_bodies）のうち wave #380 のもの。feature #381 の本文は close-parents が
+                    # 未チェックを見るために引いてよい（GHP-R4.8）
+                    reads = [q for q in log if '{ number body }' in q and re.search(r'issue\(number:\s*380\)', q)]
                     assert rc == 0 and reads == [], f'{argv}: wave の本文を引いた: {reads}'
             finally:
                 gh_task.MIGRATION_ALIGN_WRITE_ENABLED = orig_flag
@@ -10720,7 +10827,7 @@ def main() -> int:
 
         def _close_parents_closes_fully_closed_parent() -> None:
             items = [{'number': 101, 'kind': gh_task.FEATURE_KIND, 'state': 'OPEN', 'title': 'f'}]
-            plan = gh_task.close_parents_plan(items, {}, {101: [{'state': 'closed'}] * 3})
+            plan = gh_task.close_parents_plan(items, {101: '## やること\n- [x] A-01: 済み\n'}, {101: [{'state': 'closed'}] * 3})
             assert plan['close_parents'] == [
                 {'number': 101, 'kind': 'feature', 'children_total': 3},
             ], plan
@@ -10754,7 +10861,7 @@ def main() -> int:
             items = [{'number': 104, 'kind': gh_task.WAVE_KIND, 'state': 'OPEN', 'title': 'P1'},
                      {'number': 105, 'kind': gh_task.FEATURE_KIND, 'state': 'OPEN', 'title': 'F'}]
             children = {104: [{'state': 'closed'}] * 2, 105: [{'state': 'closed'}]}
-            for bodies in ({104: '- 出る条件のコマンド: exit 0（2026-09-28・abc1234）\n'}, {}):
+            for bodies in ({104: '- 出る条件のコマンド: exit 0（2026-09-28・abc1234）\n', 105: ''}, {105: ''}):
                 plan = gh_task.close_parents_plan(items, bodies, children)
                 assert plan['close_parents'] == [
                     {'number': 105, 'kind': 'feature', 'children_total': 1},
@@ -10764,6 +10871,79 @@ def main() -> int:
             'GHP-R4.5 close-parents は、直下の子が全部閉じても wave は閉じない（本文の exit 0 の行のあり・なしによらない。feature だけ閉じる）',
             _close_parents_never_closes_wave,
         )
+
+        # ── #2449（heyapro-app 12-06 の事故）: 本文に未チェックが残る feature は閉じない（GHP-R4.8） ──
+        def _close_parents_keeps_feature_with_unchecked_rows() -> None:
+            items = [{'number': 106, 'kind': gh_task.FEATURE_KIND, 'state': 'OPEN', 'title': 'F'},
+                     {'number': 107, 'kind': gh_task.FEATURE_KIND, 'state': 'OPEN', 'title': 'G'}]
+            bodies = {106: '## やること\n- [x] F-01: 設計\n- [ ] F-02: BE\n- [ ] F-03: FE\n', 107: '- [x] G-01: 済み\n'}
+            children = {106: [{'state': 'closed'}], 107: [{'state': 'closed'}]}
+            plan = gh_task.close_parents_plan(items, bodies, children)
+            assert plan['close_parents'] == [
+                {'number': 107, 'kind': 'feature', 'children_total': 1},
+            ], f'未チェックが残る feature を閉じた・済んだ feature を閉じない: {plan}'
+            assert plan['kept_open'] == [
+                {'number': 106, 'kind': 'feature', 'children_total': 1, 'unchecked': 2,
+                 'reason': gh_task.CLOSE_PARENTS_UNCHECKED_REASON},
+            ], plan
+            assert '本文に未チェックが残る' in gh_task.CLOSE_PARENTS_UNCHECKED_REASON
+
+        t('GHP-R4.8 close-parents は、子が全部閉じても本文に未チェックの - [ ] が残る feature を閉じず、理由つきで kept_open に並べる（#2449）',
+          _close_parents_keeps_feature_with_unchecked_rows)
+
+        def _close_parents_keeps_feature_whose_body_is_unread() -> None:
+            # 本文を読めていない候補は「未チェックが無い」とみなさない（黙って閉じない）
+            items = [{'number': 108, 'kind': gh_task.FEATURE_KIND, 'state': 'OPEN', 'title': 'F'}]
+            plan = gh_task.close_parents_plan(items, {}, {108: [{'state': 'closed'}]})
+            assert plan['close_parents'] == [] and [k['number'] for k in plan['kept_open']] == [108], plan
+            assert plan['kept_open'][0]['reason'] == gh_task.CLOSE_PARENTS_UNREAD_REASON, plan
+
+        t('GHP-R4.8 close-parents は本文を読めていない feature を閉じない（#2449）', _close_parents_keeps_feature_whose_body_is_unread)
+
+        def _close_parents_ignores_unchecked_in_fences_and_comments() -> None:
+            items = [{'number': 110, 'kind': gh_task.FEATURE_KIND, 'state': 'OPEN', 'title': 'F'}]
+            body = '## やること\n- [x] F-01: 済み\n\n```md\n- [ ] 例の行\n```\n<!-- 雛形\n- [ ] 写し\n-->\n~~~\n- [ ] 例\n~~~\n'
+            plan = gh_task.close_parents_plan(items, {110: body}, {110: [{'state': 'closed'}]})
+            assert [c['number'] for c in plan['close_parents']] == [110] and plan['kept_open'] == [], plan
+            assert gh_task.checklist_open_count(body + '- [ ] F-02: 残り\n') == 1
+
+        t('GHP-R4.8 close-parents はコードの囲み・HTML のコメントの中の - [ ] を未チェックに数えない（#2449）',
+          _close_parents_ignores_unchecked_in_fences_and_comments)
+
+        def _close_parents_does_not_read_other_repo_bodies() -> None:
+            # 別 repo の feature の本文をこの repo の番号で引かない（別の issue を読まない）。読めていないので閉じない
+            other = f'https://github.com/{gh_task.REPO}-other/issues/111'
+            items = [{'number': 111, 'kind': gh_task.FEATURE_KIND, 'state': 'OPEN', 'title': 'F', 'url': other}]
+            asked: list = []
+            real_fetch = gh_task.fetch_bodies
+            gh_task.fetch_bodies = lambda numbers: asked.append(list(numbers)) or {}
+            try:
+                plan = gh_task.close_parents_plan_with_bodies(items, {111: [{'state': 'closed'}]})
+            finally:
+                gh_task.fetch_bodies = real_fetch
+            assert asked == [], f'別 repo の本文を引いた: {asked}'
+            assert plan['close_parents'] == [] and plan['kept_open'][0]['reason'] == gh_task.CLOSE_PARENTS_UNREAD_REASON, plan
+
+        t('GHP-R4.8 close-parents は別 repo の feature の本文を引かず、閉じない（#2449）', _close_parents_does_not_read_other_repo_bodies)
+
+        def _close_parents_survives_body_read_failure() -> None:
+            # 本文を引けなくても止まらず、その回は閉じない（読めていない理由で並べ、標準エラーに 1 行）
+            items = [{'number': 109, 'kind': gh_task.FEATURE_KIND, 'state': 'OPEN', 'title': 'F'}]
+            real_fetch = gh_task.fetch_bodies
+
+            def failing_fetch(numbers):
+                raise gh_task.GhError('偽の本文の読みの失敗', 1)
+            gh_task.fetch_bodies = failing_fetch
+            err = io.StringIO()
+            try:
+                with redirect_stderr(err):
+                    plan = gh_task.close_parents_plan_with_bodies(items, {109: [{'state': 'closed'}]})
+            finally:
+                gh_task.fetch_bodies = real_fetch
+            assert plan['close_parents'] == [] and plan['kept_open'][0]['reason'] == gh_task.CLOSE_PARENTS_UNREAD_REASON, plan
+            assert '本文を読めなかった' in err.getvalue(), err.getvalue()
+
+        t('GHP-R4.8 close-parents は本文を引けなくても止まらず、その回は閉じない（#2449）', _close_parents_survives_body_read_failure)
 
         # ── unblocked ────────────────────────────────────────────
         def _unblocked_ignores_blocked_task() -> None:
@@ -12252,6 +12432,62 @@ def main() -> int:
             assert json.loads(out.getvalue())['close_parents'] == [], out.getvalue()
 
         t('close-parents は open の子が 1 件でも残る親を閉じない（#516）', _close_parents_keeps_parent_with_open_child)
+
+        def _close_parents_command_reads_bodies_and_keeps_unchecked() -> None:
+            items = [{
+                'number': 652, 'kind': gh_task.FEATURE_KIND, 'status': gh_task.READY_STATUS,
+                'state': 'OPEN', 'title': 'F', 'parent_number': None,
+            }]
+            write_log: list[tuple] = []
+            gh_task.run_gh = make_command_gh(
+                items, bodies={652: '## やること\n- [ ] F-02: BE\n'},
+                summaries={652: {'total': 1, 'completed': 1}}, write_log=write_log,
+            )
+            orig_flag = gh_task.MIGRATION_ALIGN_WRITE_ENABLED
+            gh_task.MIGRATION_ALIGN_WRITE_ENABLED = True
+            try:
+                out = io.StringIO()
+                with redirect_stdout(out):
+                    rc = gh_task.main(['close-parents', '--json'])
+                plan = json.loads(out.getvalue())
+                out2 = io.StringIO()
+                with redirect_stdout(out2):
+                    rc2 = gh_task.main(['close-parents'])
+            finally:
+                gh_task.MIGRATION_ALIGN_WRITE_ENABLED = orig_flag
+            assert rc == 0 and rc2 == 0
+            assert plan['close_parents'] == [] and [k['number'] for k in plan['kept_open']] == [652], plan
+            assert not any(op == 'PATCH' for op, *_ in write_log), f'未チェックが残る feature を閉じた: {write_log}'
+            assert '#652' in out2.getvalue() and '本文に未チェックが残る' in out2.getvalue(), out2.getvalue()
+
+        t('GHP-R4.8 close-parents（コマンド）は候補の feature の本文を読み、未チェックが残れば閉じずに理由を出す（#2449）',
+          _close_parents_command_reads_bodies_and_keeps_unchecked)
+
+        def _after_merge_keeps_feature_with_unchecked_rows() -> None:
+            # 12-06 の形: 設計の task を閉じた PR の after-merge でも、BE・FE の行が残る feature は閉じない
+            items = [{'number': 653, 'type': 'Issue', 'kind': gh_task.FEATURE_KIND, 'status': gh_task.IN_PROGRESS_STATUS,
+                      'state': 'OPEN', 'title': 'F', 'parent_number': None},
+                     {'number': 654, 'type': 'Issue', 'kind': 'task', 'status': gh_task.DONE_STATUS,
+                      'state': 'CLOSED', 'title': '設計', 'parent_number': 653}]
+            write_log: list[tuple] = []
+            gh_task.run_gh = make_command_gh(
+                items, bodies={653: '## やること\n- [ ] F-02: BE\n- [ ] F-03: FE\n'}, closing_refs={81: [654]},
+                children={653: [{'number': 654, 'state': 'closed', 'state_reason': 'completed'}]}, write_log=write_log,
+            )
+            orig_flag = gh_task.MIGRATION_ALIGN_WRITE_ENABLED
+            gh_task.MIGRATION_ALIGN_WRITE_ENABLED = True
+            out = io.StringIO()
+            try:
+                with redirect_stdout(out), redirect_stderr(io.StringIO()):
+                    rc = gh_task.main(['after-merge', '81'])
+            finally:
+                gh_task.MIGRATION_ALIGN_WRITE_ENABLED = orig_flag
+            closes = [w for w in write_log if w[0] == 'PATCH' and w[1].endswith('/issues/653')]
+            assert rc == 0 and closes == [], f'after-merge が未チェックの残る feature を閉じた: {write_log}'
+            assert '閉じる親は 0 件' in out.getvalue() and '#653' in out.getvalue() and '未チェック 2 行' in out.getvalue(), out.getvalue()
+
+        t('GHP-R4.8 after-merge も、本文に未チェックが残る feature を閉じずに理由を出す（12-06 の形。#2449）',
+          _after_merge_keeps_feature_with_unchecked_rows)
 
         # ── main([...]) を実際に走らせる（書き込みの有無を見る） ──
         def _close_parents_command_lists_but_does_not_write_when_switch_off() -> None:
