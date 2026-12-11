@@ -102,6 +102,9 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
   書く（HM-R4.3。既にある feature なら本文の末尾へ足す。親が素の `#番号` の行は、その issue が feature のときだけ。
   チェックリストの行を指す blocked by は付けられないので警告する）。印のある task は今までどおり issue。
   coverage は目印の rows= の id を起票済みと数える（HM-R4.4）。
+  表の列が今の形（| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |。「担当」は足してよい）でないとき、
+  または表に行があるのに起票できる行が 0 件（起票済み・[要判断] 以外の理由）のときは、0 件で黙らず exit 2 で理由と
+  今の形の列を出す（--dry-run も同じ。heyapro-app #2449）。
 
   approve は廃止: 「approve は廃止。feature をボードで着手可に」と出して
   exit 2。feature の承認待ち→着手可は、人がボードで動かすか TL の会話の承認を受けて set … --approved（着手可の feature の子の承認待ちは
@@ -2561,6 +2564,12 @@ _TABLE_NUMBER_RE = re.compile(r'#(\d+)')
 _TABLE_PR_RE = re.compile(r'PR\s*#(\d+)')
 _TABLE_SECTION_RE = re.compile(r'^##\s+(?:\d+\.\s*)?(.+?)\s*(?:（.*）)?\s*$')
 _TABLE_FROM_ARGS = '使い方: hirai-task new --from-table <draft の path> [--dry-run]'
+# 11-3 の表の今の形の列（templates/draft.md と同じ。「担当」は足してよい列）。前の形（`| ID | 題 | 親 | … |`）を
+# 0 件で黙って通さない（heyapro-app #2449・12-06 の事故）。
+TABLE_COLUMNS = ('id', 'kind', 'stream', '題名', '親', '止める依存', '要件', '完了条件')
+TABLE_COLUMNS_LINE = '| ' + ' | '.join(TABLE_COLUMNS) + ' |'
+# 0 件でも正しい（打ち直し・裁定待ち）飛ばしの理由の頭。これ以外の理由だけで 0 件なら止める。
+_TABLE_BENIGN_SKIPS = ('すでに起票済み', f'{UNDECIDED_MARK}]')
 
 
 def parse_table_args(argv: list[str]) -> dict:
@@ -2625,6 +2634,26 @@ def _table_section_and_rows(lines: list[str], *, accept_old: bool = False) -> tu
         head = rows[0]
         return section, [dict(zip(head, r)) for r in rows[2:] if len(r) == len(head)]
     return None
+
+
+def table_missing_columns(rows: list[dict[str, str]]) -> list[str]:
+    """表の行に無い今の形の列（TABLE_COLUMNS の順）。行が無ければ空（列を確かめられない）。"""
+    if not rows:
+        return []
+    return [c for c in TABLE_COLUMNS if c not in rows[0]]
+
+
+def table_refusal_when_none_fileable(rows: list[dict[str, str]], fileable: list[dict],
+                                     skipped: list[tuple[str, str]]) -> list[str]:
+    """表に行があるのに起票できる行が 0 件で、飛ばした理由に起票済み・[要判断] 以外があれば、止める文（行ごと）を返す。
+    止めないときは空。0 件で黙って終わると、承認済みの task が起票されないまま止まる（#2449）。"""
+    if not rows or fileable:
+        return []
+    bad = [(i, why) for i, why in skipped if not why.startswith(_TABLE_BENIGN_SKIPS)]
+    if not bad:
+        return []
+    return [f'起票 0 件: 表の {len(rows)} 行のうち起票できる行が 0 件（前の形の表なら、列を今の形に直す: {TABLE_COLUMNS_LINE}）',
+            *[f'  {i}: {why}' for i, why in bad]]
 
 
 def _stage_of(section: str) -> str | None:
@@ -3790,6 +3819,10 @@ def cmd_new_from_table(argv: list[str]) -> int:
         print(f'起票 0 件: {path} は新しい形の提案（先頭に id_prefix: があり、「{TABLE_HEADING}」を持つ。design-structure.md は対象外）でない')
         return 2
     section, rows = table
+    missing = table_missing_columns(rows)
+    if missing:
+        print(f'起票 0 件: 前の形の表。列を今の形に直す（無い列: {"・".join(missing)}。今の形: {TABLE_COLUMNS_LINE}）')
+        return 2
     stage = _stage_of(section)
     if stage is None:
         print(f'起票 0 件: 表を持つ節「{section}」がどの段（要件・設計・task）にも当たらない')
@@ -3803,6 +3836,10 @@ def cmd_new_from_table(argv: list[str]) -> int:
     src_pr = f'PR{pr.group(1)}' if pr else ''
     existing = {} if opts['dry_run'] else existing_table_marks(slug)
     fileable, skipped = plan_table_rows(rows, existing)
+    refusal = table_refusal_when_none_fileable(rows, fileable, skipped)
+    if refusal:
+        print('\n'.join(refusal))
+        return 2
     kind_of = {x.get('id', ''): x.get('kind', '') for x in rows}
     parent_text = {x.get('id', ''): x.get('親', '') for x in rows}
 

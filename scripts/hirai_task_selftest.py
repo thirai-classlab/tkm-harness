@@ -8246,6 +8246,75 @@ def main() -> int:
 
         t('new --from-table: 新しい形（id_prefix: と 11-3 の表）でない draft は断る', _from_table_refuses_old_form)
 
+        # ── #2449（heyapro-app 12-06 の事故）: 前の形の列の表を 0 件で黙らない ──
+        _OLD_COLUMNS_TABLE = (
+            '| ID | 題 | 親 | 止める依存 | 要件 | 完了条件 |\n|---|---|---|---|---|---|\n'
+            '| TBL-01 | 土台を書く | feature #900 | — | TBL-R1 | テストが通る |\n'
+            '| TBL-02 | 命名を決める | feature #900 | — | TBL-R2 | — |\n'
+        )
+
+        def _swap_table(path: str, table: str) -> str:
+            with open(path, encoding='utf-8') as f:
+                text = f.read()
+            start = text.index('| id | kind |')
+            end = text.index('\n\n## 12.')
+            with open(path, 'w', encoding='utf-8') as f:
+                f.write(text[:start] + table.rstrip('\n') + text[end:])
+            return path
+
+        def _from_table_stops_on_old_columns() -> None:
+            for extra in (('--dry-run',), ()):
+                calls: list[dict] = []
+                orig_new_issue, orig_existing = gh_task.new_issue, gh_task.existing_table_marks
+                gh_task.new_issue = lambda opts: calls.append(opts) or 1
+                gh_task.existing_table_marks = lambda slug: {}
+                try:
+                    rc, out = _from_table(_swap_table(_table_draft('tbl-oldcols.md'), _OLD_COLUMNS_TABLE), *extra)
+                finally:
+                    gh_task.new_issue, gh_task.existing_table_marks = orig_new_issue, orig_existing
+                assert rc == 2 and not calls, f'{extra}: exit {rc}・起票 {len(calls)} 件\n{out}'
+                assert '前の形の表' in out and '列を今の形に直す' in out, f'{extra}: 理由が出ていない: {out}'
+                assert '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |' in out, f'{extra}: 今の形の列が出ていない: {out}'
+                assert 'kind' in out and '題名' in out, f'{extra}: 足りない列が出ていない: {out}'
+
+        t('new --from-table: 列が前の形（kind の列が無い）の表は 0 件で黙らず exit 2「前の形の表。列を今の形に直す」（--dry-run も。#2449）',
+          _from_table_stops_on_old_columns)
+
+        def _from_table_stops_when_no_row_fileable() -> None:
+            # 列は今の形でも、kind が空・feature/task 以外の行だけで起票できる行が 0 件なら黙らずに止める
+            table = (
+                '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |\n|---|---|---|---|---|---|---|---|\n'
+                '| TBL-01 |  | Infra | 土台を書く | feature #900 | — | TBL-R1 | テストが通る |\n'
+                '| TBL-02 | 作業 | Infra | 命名を決める | feature #900 | — | TBL-R2 | — |\n'
+            )
+            for extra in (('--dry-run',), ()):
+                calls: list[dict] = []
+                orig_new_issue, orig_existing = gh_task.new_issue, gh_task.existing_table_marks
+                gh_task.new_issue = lambda opts: calls.append(opts) or 1
+                gh_task.existing_table_marks = lambda slug: {}
+                try:
+                    rc, out = _from_table(_swap_table(_table_draft('tbl-nofile.md'), table), *extra)
+                finally:
+                    gh_task.new_issue, gh_task.existing_table_marks = orig_new_issue, orig_existing
+                assert rc == 2 and not calls, f'{extra}: exit {rc}・起票 {len(calls)} 件\n{out}'
+                assert '起票できる行が 0 件' in out and 'TBL-01' in out and 'TBL-02' in out, f'{extra}: 理由が出ていない: {out}'
+                assert '| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |' in out, f'{extra}: 今の形の列が出ていない: {out}'
+
+        t('new --from-table: 表に行があるのに起票できる行が 0 件（起票済み・[要判断] 以外の理由）なら exit 2 で止める（--dry-run も。#2449）',
+          _from_table_stops_when_no_row_fileable)
+
+        def _from_table_all_filed_is_still_ok() -> None:
+            # 起票済みと [要判断] だけで 0 件になるのは正しい 0 件（打ち直し）なので止めない
+            orig_existing = gh_task.existing_table_marks
+            gh_task.existing_table_marks = lambda slug: {'TBL-01': 321, 'TBL-03': 322}
+            try:
+                rc, out = _from_table(_table_draft('tbl-allfiled.md'))
+            finally:
+                gh_task.existing_table_marks = orig_existing
+            assert rc == 0 and '起票する 0 件' in out, f'exit {rc}\n{out}'
+
+        t('new --from-table: 起票済みと [要判断] だけで 0 件になる打ち直しは止めない（exit 0）', _from_table_all_filed_is_still_ok)
+
         # ── start・show の読む束 / coverage / impact / design-merge（#816〜#818） ──
         def _ds_tree(files: dict[str, str]) -> str:
             root = os.path.realpath(tempfile.mkdtemp(dir=cache_tmp_dir))
