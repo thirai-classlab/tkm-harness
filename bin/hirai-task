@@ -165,6 +165,8 @@ memos / today / after-merge）:
   close-parents: 直下の子が 1 件以上あり（REST の issues/{親}/sub_issues が 1 件以上）、
     全部閉じた（閉じた理由は問わない・not planned も閉じた数に入れる）種別 feature の issue を閉じる。wave は閉じない
     （wave を完了にする・閉じるのは人。ボードで。GHP-R4.5）。Status は書かない（進み具合は帯で見る）。
+    子が全部閉じても、本文に未チェックの `- [ ]` が残る feature（と本文を読めなかった feature）は閉じず、
+    「本文に未チェックが残る」の理由つきで出す（GHP-R4.8。heyapro-app #2449）。
 
   unblocked: 一覧を出すだけで書かない。対象は依存待ちの task のうち、task 自身と
     親の feature に未完了の blocked by が無いもの。先祖の wave を止める wave が「出た」
@@ -256,7 +258,9 @@ memos / today / after-merge）:
                "to": "着手可"|"依存待ち", "from": "承認待ち"|"着手可"}, ...],
                "skipped": [<int>, ...]}, ...]}
     close-parents: {"close_parents": [{"number": <int>, "kind": "feature",
-               "children_total": <int>}, ...]}
+               "children_total": <int>}, ...],
+               "kept_open": [{"number": <int>, "kind": "feature", "children_total": <int>,
+               "reason": "本文に未チェックが残る"|"本文を読めていない", "unchecked": <int>（未チェックのときだけ）}, ...]}
     どちらも「今の対象」を表す（dry-run の計算を JSON にしたもの）。`--json` は
     書き込まないので、実際に書いたかどうかとは無関係（上の「書き込みの許可」）。
 
@@ -1264,9 +1268,21 @@ def ready_rows(items: list[dict], extras: dict[int, dict]) -> list[dict]:
 _CHECKLIST_OPEN_RE = re.compile(r'^\s*[-*]\s+\[ \]', re.MULTILINE)
 
 
+_HTML_COMMENT_RE = re.compile(r'<!--.*?-->', re.DOTALL)
+
+
 def checklist_open_count(body: str) -> int:
-    """本文のチェックリストの未完（`- [ ]`）の行数。feature の本文が task の代わりに持つ行（HM-R4.2）。"""
-    return len(_CHECKLIST_OPEN_RE.findall(body or ''))
+    """本文のチェックリストの未完（`- [ ]`）の行数。feature の本文が task の代わりに持つ行（HM-R4.2）。
+    コードの囲み（``` ・ ~~~）と HTML のコメントの中の行は数えない（雛形・例の写しで feature が閉じられなくならないように）。"""
+    kept: list[str] = []
+    in_fence = False
+    for line in _HTML_COMMENT_RE.sub('', body or '').splitlines():
+        if line.lstrip().startswith(('```', '~~~')):
+            in_fence = not in_fence
+            continue
+        if not in_fence:
+            kept.append(line)
+    return len(_CHECKLIST_OPEN_RE.findall('\n'.join(kept)))
 
 
 def ready_feature_rows(items: list[dict], extras: dict[int, dict]) -> list[dict]:
@@ -4984,22 +5000,68 @@ def fetch_sub_issue_lists(numbers: list[int]) -> dict[int, list[dict]]:
     }
 
 
+CLOSE_PARENTS_UNCHECKED_REASON = '本文に未チェックが残る'
+CLOSE_PARENTS_UNREAD_REASON = '本文を読めていない'
+
+
+def _features_with_all_children_closed(items: list[dict], children: dict[int, list[dict]]) -> list[int]:
+    """開いた種別 feature のうち、直下の子が 1 件以上あり全部閉じたものの番号（閉じた理由は問わない）。"""
+    numbers = []
+    for i in items:
+        if i.get('kind') != FEATURE_KIND or i.get('state') != 'OPEN':
+            continue
+        kids = children.get(i['number']) or []
+        if kids and all(str(k.get('state', '')).lower() == 'closed' for k in kids):
+            numbers.append(i['number'])
+    return numbers
+
+
 def close_parents_plan(
     items: list[dict], bodies: dict[int, str], children: dict[int, list[dict]],
 ) -> dict:
     """閉じる候補の feature を計算する（書き込みはしない・純粋関数）。子は
     children（呼び出し側が fetch_sub_issue_lists で先に引く）の state で見る
     （直下の子が 1 件以上・全部閉じた・閉じた理由は問わない）。wave は閉じない（完了にする・
-    閉じるのは人。ボードで。GHP-R4.5）。bodies は読まない（本文の行で答えを変えない。R4.4）。"""
-    candidates = []
-    for i in items:
-        kind = i.get('kind')
-        if kind != FEATURE_KIND or i.get('state') != 'OPEN':
+    閉じるのは人。ボードで。GHP-R4.5）。wave の本文は読まない（R4.4）。
+    子が全部閉じた feature でも、本文に未チェックの `- [ ]` が残るもの・本文を読めていない（bodies に無い）ものは
+    閉じず、理由つきで kept_open に並べる（GHP-R4.8。BE・FE をチェックリストの行にした feature が、設計の task を
+    閉じただけで閉じないように。heyapro-app #2449）。"""
+    candidates: list[dict] = []
+    kept: list[dict] = []
+    kids_of = {n: len(children.get(n) or []) for n in _features_with_all_children_closed(items, children)}
+    for number, total in kids_of.items():
+        entry = {'number': number, 'kind': FEATURE_KIND, 'children_total': total}
+        if number not in bodies:
+            kept.append({**entry, 'reason': CLOSE_PARENTS_UNREAD_REASON})
             continue
-        kids = children.get(i['number']) or []
-        if kids and all(str(k.get('state', '')).lower() == 'closed' for k in kids):
-            candidates.append({'number': i['number'], 'kind': kind, 'children_total': len(kids)})
-    return {'close_parents': candidates}
+        unchecked = checklist_open_count(bodies[number])
+        if unchecked:
+            kept.append({**entry, 'unchecked': unchecked, 'reason': CLOSE_PARENTS_UNCHECKED_REASON})
+            continue
+        candidates.append(entry)
+    return {'close_parents': candidates, 'kept_open': kept}
+
+
+def close_parents_plan_with_bodies(items: list[dict], children: dict[int, list[dict]]) -> dict:
+    """子が全部閉じた feature の本文だけを引いてから close_parents_plan を計算する（GHP-R4.8）。"""
+    by_number = {i['number']: i for i in items}
+    # 本文はこの repo の番号で引く。別 repo の feature は引かない（別の issue の本文を読まない）ので「読めていない」で閉じない
+    numbers = [n for n in _features_with_all_children_closed(items, children) if _same_repo(by_number[n], REPO)]
+    bodies: dict[int, str] = {}
+    if numbers:
+        try:
+            bodies = fetch_bodies(numbers)
+        except GhError as exc:
+            # 読めなければ閉じない側に倒す（close_parents_plan が「本文を読めていない」で kept_open に並べる）
+            print(f'警告: close-parents: feature の本文を読めなかったので、この回は閉じない: {exc}', file=sys.stderr)
+    return close_parents_plan(items, bodies, children)
+
+
+def print_kept_open(plan: dict) -> None:
+    """閉じなかった feature（GHP-R4.8）を 1 件 1 行で出す。"""
+    for k in plan.get('kept_open') or []:
+        extra = f"・未チェック {k['unchecked']} 行" if k.get('unchecked') else ''
+        print(f"  #{k['number']:<4} は閉じない（{k['reason']}{extra}。行を済ませるか、行を issue にしてから）")
 
 
 def unblocked_rows(items: list[dict], extras: dict[int, dict], bodies: dict[int, str]) -> list[dict]:
@@ -5600,16 +5662,18 @@ def cmd_close_parents(as_json: bool = False, *, items: list[dict] | None = None)
     if items is None:
         items = fetch_all_items(project_number)
     children = fetch_sub_issue_lists(_open_parent_candidate_numbers(items))
-    plan = close_parents_plan(items, {}, children)  # wave の本文は読まない（GHP-R4.4・R4.5）
+    plan = close_parents_plan_with_bodies(items, children)  # wave の本文は読まない（GHP-R4.4・R4.5）。feature は本文の未チェックを見る（R4.8）
     candidates = plan.get('close_parents') or []
     if as_json:
         print(json.dumps(plan, ensure_ascii=False))
-    elif not candidates:
-        print('閉じる親は 0 件')
     else:
-        print(f'閉じる親 {len(candidates)} 件')
-        for c in candidates:
-            print(f"  #{c['number']:<4}（{c['kind']}・子 {c['children_total']} 件）")
+        if not candidates:
+            print('閉じる親は 0 件')
+        else:
+            print(f'閉じる親 {len(candidates)} 件')
+            for c in candidates:
+                print(f"  #{c['number']:<4}（{c['kind']}・子 {c['children_total']} 件）")
+        print_kept_open(plan)
     # --json は dry-run 専用（この JSON を読む一括処理があるとき、書き込みが起きると
     # 事故になる）。
     if not as_json and candidates and align_write_allowed(items):
@@ -5927,6 +5991,7 @@ def cmd_after_merge(pr_number: int) -> int:
     items_by_number, _children_of = _board_index(items)
     write_allowed = align_write_allowed(items)
     all_candidates: list[dict] = []
+    all_kept: list[dict] = []
     frontier = set(closing_numbers)
     visited_parents: set[int] = set()
     while True:
@@ -5938,8 +6003,9 @@ def cmd_after_merge(pr_number: int) -> int:
         visited_parents |= parents
         parent_items = [i for i in items if i.get('number') in parents]
         children = fetch_sub_issue_lists(_open_parent_candidate_numbers(parent_items))
-        plan = close_parents_plan(parent_items, {}, children)  # wave の本文は読まない・wave は閉じない（GHP-R4.4・R4.5）
+        plan = close_parents_plan_with_bodies(parent_items, children)  # wave は閉じない（GHP-R4.4・R4.5）・本文の未チェック（R4.8）
         candidates = plan.get('close_parents') or []
+        all_kept.extend(plan.get('kept_open') or [])
         if not candidates:
             break
         all_candidates.extend(candidates)
@@ -5952,6 +6018,7 @@ def cmd_after_merge(pr_number: int) -> int:
         print(f'閉じる親 {len(all_candidates)} 件')
         for c in all_candidates:
             print(f"  #{c['number']:<4}（{c['kind']}・子 {c['children_total']} 件）")
+    print_kept_open({'kept_open': all_kept})
     items = _done_closed_features(project_number, items, closing_numbers, write_allowed)
     cmd_unblocked(items=items)
     budget = _RereadBudget()  # 閉じた issue の件数ぶん読み直しても、締め切りと Project の番号は全体で 1 つ
