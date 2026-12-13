@@ -73,7 +73,7 @@ Project の Workflows（`/workflows`）で、**次の On 5 本を On に、Off 6
 ## 5. wave と feature の作り方
 
 - **wave**: 種別 wave の issue。Project の中での行の並び順が wave の並び（ボードで行を並べ替える）。終わりの無い仕事は常設の wave に置き、その wave の Status は保留にする（保留の wave は `today` の wave-holds に出ない）
-  - **「出た」**: wave が閉じたか Status=完了 で、子孫の task が全部 完了・保留（閉じたものを含む）なら「出た」（後続の wave の task が進む）。wave を完了にする・閉じるのは人（ボードで。`close-parents` は feature だけを閉じ、wave は閉じない）。子が済んだのに開いた wave は `today` の wave-holds に「#N の子は終わった。出る条件を確かめて、ボードで wave を完了にする」、閉じたのに子孫に未完了がある wave は「#N は閉じたが子孫 #m が未完了」と出る。本文の出る条件は資料で、`- 出る条件のコマンド: …` の行と `- 常設: はい` の行は道具が読まない（人の判断で出る wave も、判断したらボードで完了にする）
+  - **「出た」**: wave が閉じたか Status=完了 で、子孫の task が全部 完了・保留（閉じたものを含む）なら「出た」（後続の wave の task が進む）。wave を完了にする・閉じるのは人（ボードで。`close-parents` は feature だけを閉じ、wave は閉じない。本文に未チェックの `- [ ]` が残る feature も閉じない）。子が済んだのに開いた wave は `today` の wave-holds に「#N の子は終わった。出る条件を確かめて、ボードで wave を完了にする」、閉じたのに子孫に未完了がある wave は「#N は閉じたが子孫 #m が未完了」と出る。本文の出る条件は資料で、`- 出る条件のコマンド: …` の行と `- 常設: はい` の行は道具が読まない（人の判断で出る wave も、判断したらボードで完了にする）
 - **feature**: 種別 feature の issue。wave の sub-issue にする（wave × 機能）
 - **task**: 種別 task の issue。feature の sub-issue にする。起票は `/tkm-harness:new-task`（`hirai-task new`）が種別と親を付けて Project に入れる
 - **期日**: Milestone は期日のある出す段だけに付ける
