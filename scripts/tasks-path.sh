@@ -334,6 +334,8 @@ _harness_setting_files() {
 # _harness_main_dir <toplevel> -> 本体の checkout (git-common-dir の親) を stdout。git でない・.git でない所なら空。
 _harness_main_dir() {
   local common
+  _harness_resolve "${1:-$PWD}"
+  [ -n "$_HR_TOP" ] || return 0   # git でない・toplevel が HOME か祖先（ホームの git）なら本体は無い (~/.claude/settings.local.json に書かない)
   common="$(git -C "${1:-$PWD}" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
   [ "${common##*/}" = ".git" ] && printf '%s' "${common%/*}"
   return 0
@@ -744,7 +746,8 @@ harness_pm_install_dir() {
   local root f="${HOME:-}/.claude/plugins/installed_plugins.json" p common
   root="$(harness_top "${1:-${CLAUDE_PROJECT_DIR:-$PWD}}")"
   [ -f "$f" ] && command -v python3 >/dev/null 2>&1 || return 1
-  common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
+  common=""; _harness_resolve "$root"   # ホームの git は common を引かない (_harness_main_dir と同じ)
+  [ -z "$_HR_TOP" ] || common="$(git -C "$root" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || true)"
   p="$(python3 -I -c 'import json,os,re,subprocess,sys
 d = json.load(open(sys.argv[1]))
 root = os.path.realpath(sys.argv[3]).rstrip("/")

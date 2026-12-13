@@ -6548,8 +6548,11 @@ def _settings_files() -> list[str]:
     top = _root()
     files = []
     common = _git_dir('--git-common-dir')
-    if common and os.path.basename(common) == '.git':
-        files.append(os.path.join(os.path.dirname(common), '.claude', 'settings.local.json'))
+    main = os.path.dirname(common) if common and os.path.basename(common) == '.git' else ''
+    home = os.path.realpath(os.path.expanduser('~'))
+    # ホームの git（本体がホームかその祖先）は本体として読まない（土台の _harness_main_dir と同じ）
+    if main and not (home + os.sep).startswith(os.path.realpath(main).rstrip(os.sep) + os.sep):
+        files.append(os.path.join(main, '.claude', 'settings.local.json'))
     files += [os.path.join(top, '.claude', 'settings.local.json'), os.path.join(top, '.claude', 'settings.json')]
     home = os.path.expanduser('~')
     if home and home != '~':

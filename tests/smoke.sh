@@ -4288,6 +4288,12 @@ except Exception: print("")' "$1"; }
             o="$(_init_run "$aw/mj/p" "$aw/mj/home" "$blk")"
             { case "$o" in *"kept   $aw/mj/home/.claude/mode.yml"*) true ;; *) false ;; esac && [ ! -e "$aw/mj/p/.claude/settings.local.json" ] && [ ! -e "$aw/mj/p/.claude/mode.yml" ]; } \
               || abad="$abad /init project がホーム側の mode.yml (loop) があるのにプロジェクトへ進め方を書いた"
+            # ホームが git のリポでも、その下の git でないプロジェクトの答えをホームの settings.local.json に書かない
+            rm -rf "$aw/mx"; mkdir -p "$aw/mx/home/work/p1" "$aw/mx/home/work/p2"; git -C "$aw/mx/home" init -q . 2>/dev/null
+            ( cd "$aw/mx/home/work/p1" && env CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$aw/mx/home" bash -c "${blk/MODE=normal/MODE=loop}" ) >/dev/null 2>&1
+            o="$(cd "$aw/mx/home/work/p2" && env CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$aw/mx/home" bash -c "$blk" 2>&1)"
+            { [ ! -e "$aw/mx/home/.claude/settings.local.json" ] && [ "$(_init_mm "$aw/mx/home/work/p1/.claude/settings.local.json")" = loop ] && [ "$(_init_mm "$aw/mx/home/work/p2/.claude/settings.local.json")" = normal ]; } \
+              || abad="$abad /init project がホームの git のリポの ~/.claude/settings.local.json に書いた (または別プロジェクトの答えを捨てた)"
           fi
         else
           grep -q 'TKM_HARNESS_TASKS' "$aw/mu/home/.claude/mode.yml" 2>/dev/null || abad="$abad 壊した init の block (user の sed 無効) でも user のホームに案内が写らない (確かめが空振り)"
