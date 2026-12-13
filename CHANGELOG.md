@@ -5,7 +5,7 @@
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
 ## 4.9.2
-`/tkm-harness:init` が、進め方（`TKM_HARNESS_MODE`）を `.claude/settings.local.json` に書かなかったのを直す。4.1.0（進め方の本体を settings.local.json に移した版）から 4.9.0 までの /init が当たる。
+`/tkm-harness:init` が、進め方（`TKM_HARNESS_MODE`）を `.claude/settings.local.json` に書かなかったのを直す。4.1.0（進め方の本体を settings.local.json に移した版）から 4.9.1 までの /init が当たる。
 
 - **直したこと**: 手順 6 で settings.local.json に書くかを、`mode.yml` を置く**前**に決める（`commands/init.md`）。今までは置いたあとに `harness_setting mode` を見ていたので、いま置いた `mode.yml` の値を「決まっている」と数えて何も書かなかった。`harness_mode` は `mode.yml` から同じ値を返すので、終了条件では気づけなかった（2026-12-07 に本リポで /init を打って見つけた）
 - **書かないとき（今までどおり）**: `mode.yml` が前から在る（質問 3 を飛ばす条件）か、settings（本体と toplevel の settings.local.json・toplevel の settings.json・ホームの settings.json）に進め方が前から在るとき。既存の値は上書きしない
@@ -14,7 +14,13 @@
 - **検査**: `tests/smoke.sh` case 10 の (c-2) に足した。新しいリポで settings.local.json に答え（normal・loop）が入り、リポに入る settings.json には入らない／ホームの settings.json・プロジェクトの settings.local.json に loop があれば覆わずに 1 行出す／settings.local.json が壊れていたら 1 行出す／前から在るプロジェクト側・ホーム側の `mode.yml` は kept で残して書かない。直す前の `init.md` と、途中の直し方の写しで FAIL することを確かめた
 - **README**: /init が置く物に settings.local.json を足した
 - **残っていること**: monorepo のパッケージ（自分の `.claude/settings.json` か `rules` を持つ dir）から打つと、手順 0 はパッケージとホームの `mode.yml` しか見ないので質問 3 を聞くが、手順 6 は toplevel の `mode.yml` を見つけて書かない（4.1.0 から。今回は変えていない）
-- **導入先への影響**: 4.1.0〜4.9.0 で /init したリポは、settings.local.json に進め方が無く `mode.yml` の `mode:` で動いていることがある。会話の始まりに「[harness] mode.yml にだけある設定（mode）は settings の env（TKM_HARNESS_MODE など）へ移せます」が出ていれば当たっている（ホームの settings.json に進め方がある人には出ない）。`/tkm-harness:update` が settings.local.json へ移す（`/tkm-harness:config mode <値>` で選び直してもよい）
+- **導入先への影響**: 4.1.0〜4.9.1 で /init したリポは、settings.local.json に進め方が無く `mode.yml` の `mode:` で動いていることがある。会話の始まりに「[harness] mode.yml にだけある設定（mode）は settings の env（TKM_HARNESS_MODE など）へ移せます」が出ていれば当たっている（ホームの settings.json に進め方がある人には出ない）。`/tkm-harness:update` が settings.local.json へ移す（`/tkm-harness:config mode <値>` で選び直してもよい）
+## 4.9.1
+起票の事故を道具の側で防ぐ（heyapro-app #2449。12-06 の事故）。
+
+- **from-table が前の形の表を 0 件で黙らない**: `hirai-task new --from-table` は、11-3 の表の列が今の形（`| id | kind | stream | 題名 | 親 | 止める依存 | 要件 | 完了条件 |`。「担当」は足してよい）でないとき、exit 2 で「前の形の表。列を今の形に直す（無い列: …。今の形: …）」を出して止める（GitHub を引く前）。列の数が見出しと合わない行（セルの中の `|` など。今までは黙って落としていた）があっても exit 2。列が今の形でも、表に行があるのに起票できる行が 0 件で、飛ばした理由に起票済み・`[要判断]`（と、それを親・止める依存に持つ行）以外があれば、exit 2 で行ごとの理由と今の形の列を出す（feature・task 以外の kind の行だけの表も止める）。どちらも `--dry-run` で同じに止まる。12-06 には、前の形の列（`| ID | 題 | 親 | … |`）の表が全行「kind「」は表から起票しない」で飛ばされ、exit 0 のまま承認済みの task 10 本が 8 日起票されなかった
+- **close-parents が本文に未チェックの残る feature を閉じない**（決まりの変更。GHP-R4.8）: 直下の子が全部閉じた feature でも、本文に未チェックの `- [ ]` が残るもの（と本文を読めなかったもの）は閉じず、`--json` の `kept_open` に「本文に未チェックが残る」の理由と行数つきで並べ、画面にも「#N は閉じない（本文に未チェックが残る・未チェック 2 行。…）」と出す。`today`・`after-merge` から呼ばれるときも同じ。12-06 には、BE・FE をチェックリストの行にした feature が、設計の task を閉じると実装が残ったまま閉じうることがわかった。wave は今までどおり閉じず、wave の本文も読まない（R4.4・R4.5）。設計の文書（docs/draft/tkm-harness-ghp-source.md）の「変更された要件」に GHP-R4.8 と理由を足した
+- **導入先への影響**: 前の形の列の表で `new --from-table` を打っていた所は exit 2 になる。表を今の形の列に直してから打ち直す。起票済みと `[要判断]` だけで 0 件になる打ち直しは今までどおり exit 0。`close-parents` は子が全部閉じた feature の本文を 1 回の GraphQL で引く（読めなければ、その回は閉じずに標準エラーへ 1 行）。チェックリストの行を済ませずに閉じたい feature は、行に `[x]` を付けるか人が閉じる
 
 ## 4.9.0
 コーディネーターの会話で、進みの表が出ない・1 つの feature に PR が何本もできる、が続いたのを直す（heyapro-app #2506・#2507・#2508）。

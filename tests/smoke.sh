@@ -4255,7 +4255,7 @@ PYCMD
           grep -qE '^(tasks|worktree|notify):' "$aw/mp/.claude/mode.yml" 2>/dev/null && abad="$abad /init project が mode.yml に tasks:・worktree:・notify: の行を写した (値は settings.json の env に書く)"
           grep -q 'TKM_HARNESS_TASKS' "$aw/mp/.claude/mode.yml" 2>/dev/null || abad="$abad /init project が mode.yml に settings.json の env の案内を写さない"
           # 進め方の本体は settings.local.json。書くかは mode.yml を置く前に決める: mode.yml か settings の進め方が前から在れば書かない・無ければ質問 3 の答えを書く。
-          # 4.9.0 までは置いたあとに判定し、いま置いた mode.yml を数えて書かなかった（2026-12-07）
+          # 4.9.1 までは置いたあとに判定し、いま置いた mode.yml を数えて書かなかった（2026-12-07）
           if command -v python3 >/dev/null 2>&1; then
             _init_mm() { python3 -I -c 'import json, sys
 try: print(json.load(open(sys.argv[1])).get("env", {}).get("TKM_HARNESS_MODE", ""))
