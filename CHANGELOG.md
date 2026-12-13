@@ -13,8 +13,10 @@
 - **数えなくなった物**: シェルの一時の上書き（`HC_MODE`）と環境変数。これらだけが在るときは、答えを settings.local.json に書く
 - **検査**: `tests/smoke.sh` case 10 の (c-2) に足した。新しいリポで settings.local.json に答え（normal・loop）が入り、リポに入る settings.json には入らない／ホームの settings.json・プロジェクトの settings.local.json に loop があれば覆わずに 1 行出す／settings.local.json が壊れていたら 1 行出す／前から在るプロジェクト側・ホーム側の `mode.yml` は kept で残して書かない。直す前の `init.md` と、途中の直し方の写しで FAIL することを確かめた
 - **README**: /init が置く物に settings.local.json を足した
-- **残っていること**: monorepo のパッケージ（自分の `.claude/settings.json` か `rules` を持つ dir）から打つと、手順 0 はパッケージとホームの `mode.yml` しか見ないので質問 3 を聞くが、手順 6 は toplevel の `mode.yml` を見つけて書かない（4.1.0 から。今回は変えていない）
+- **レビューで足した直し**: 判定と書き込みを `harness_init_mode`（`scripts/tasks-path.sh`）にまとめた。monorepo のパッケージで toplevel の `mode.yml` を使うとき・`normal`・`loop` 以外（型違いも）が settings に在るとき・settings.local.json が壊れているとき・python3 が無いときに、答えを捨てた理由を 1 行言う。ホームが git のリポでも、本体の checkout をホームと読んで `~/.claude/settings.local.json` に書かない。報告の型を足した
+- **検査の足し**: case 10 (c-2) に、HC_MODE・環境変数は数えない／user 指定で書かない／worktree は本体に書く／同じ値なら黙る／壊れた file を変えない／使えない値／python3 が無い／monorepo／ホームが git、を足した（直す前の写しと壊した複製で FAIL を確かめた）
 - **導入先への影響**: 4.1.0〜4.9.1 で /init したリポは、settings.local.json に進め方が無く `mode.yml` の `mode:` で動いていることがある。会話の始まりに「[harness] mode.yml にだけある設定（mode）は settings の env（TKM_HARNESS_MODE など）へ移せます」が出ていれば当たっている（ホームの settings.json に進め方がある人には出ない）。`/tkm-harness:update` が settings.local.json へ移す（`/tkm-harness:config mode <値>` で選び直してもよい）
+
 ## 4.9.1
 起票の事故を道具の側で防ぐ（heyapro-app #2449。12-06 の事故）。
 
