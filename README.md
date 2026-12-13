@@ -92,6 +92,7 @@ Claude Code で次の 2 行を順に実行します。
 
 - `.claude/rules/` — 決まりごと本体
 - `.claude/settings.json` — 安全設定と画面下部の表示
+- `.claude/settings.local.json` — mode（進め方）の本体（`env.TKM_HARNESS_MODE`。各自の設定で git に入りません。`mode.yml` か settings に進め方が前から在るときは書きません）
 - `.claude/mode.yml` — mode（進め方）の予備（本体は各自の `.claude/settings.local.json`。→ [mode（進め方）とは](#mode進め方とは)）。**すでにホーム側（`~/.claude/mode.yml`）に持っている人には、プロジェクト側に新しく作りません**（そちらを黙って覆い隠さないため）
 - `CLAUDE.md` — このプロジェクトの説明（概要 / 使っている技術 / よく使うコマンド）の下書き。中身は**次の `/tkm-harness:init` で伺って埋めます**。すでにある場合は触りません
 - `docs/` — 書類の置き場。**無ければ作ります**（`docs/draft/` 設計メモ / `docs/rules-reference/` 困ったことの記録帳と承認の型）。**プロジェクトの書類は常にここです。** 旧版（v1.8.0 以前）で `.claude/tasks/` などに作った環境は、`/tkm-harness:update` が `docs/` へ移します（中身はそのまま移動します）
@@ -766,7 +767,7 @@ claude plugins install mattpocock-skills
 
    commands / hooks / agents / MCP サーバー定義はこの時点で有効になる。**rules はまだ配られていない** — プラグインには rules というコンポーネントが無いため。
 
-2. **rules を配置する** — 対象プロジェクトを開いて `/tkm-harness:init` を実行する（全プロジェクト共通に入れるなら `/tkm-harness:init user`）。`rules/*.md` を `.claude/rules/` へ、`templates/settings.json` の permissions と `statusLine` を `.claude/settings.json` へ、`templates/mode.yml` を `.claude/mode.yml` へ（`mode:` の値は手順 1 の質問 3 の答え。ホーム側にすでにあればそちらを使い、プロジェクト側に新設しない）、`templates/CLAUDE.md` をリポジトリ直下の `CLAUDE.md` へ（`user` 指定なら `~/.claude/CLAUDE.md`）、`scripts/statusline.sh` と `scripts/tasks-path.sh` と `scripts/context-usage.sh` を `.claude/` へ配置し、draft dir・事故記録・`.claude/rules-archive/` を作る（`tasks: ledger` のリポでは `docs/tasks/list.md` と `parking-lot.md` も作る。`tasks: github-project` のリポでは作らない）。既存ファイルは上書きしない。
+2. **rules を配置する** — 対象プロジェクトを開いて `/tkm-harness:init` を実行する（全プロジェクト共通に入れるなら `/tkm-harness:init user`）。`rules/*.md` を `.claude/rules/` へ、`templates/settings.json` の permissions と `statusLine` を `.claude/settings.json` へ、`templates/mode.yml` を `.claude/mode.yml` へ（`mode:` の値は手順 1 の質問 3 の答え。ホーム側にすでにあればそちらを使い、プロジェクト側に新設しない）、質問 3 の答えを各自の `.claude/settings.local.json` の `env.TKM_HARNESS_MODE` へ（`mode.yml` か settings に進め方が前から在れば書かない）、`templates/CLAUDE.md` をリポジトリ直下の `CLAUDE.md` へ（`user` 指定なら `~/.claude/CLAUDE.md`）、`scripts/statusline.sh` と `scripts/tasks-path.sh` と `scripts/context-usage.sh` を `.claude/` へ配置し、draft dir・事故記録・`.claude/rules-archive/` を作る（`tasks: ledger` のリポでは `docs/tasks/list.md` と `parking-lot.md` も作る。`tasks: github-project` のリポでは作らない）。既存ファイルは上書きしない。
 
    draft / 事故記録は **常に `docs/` 配下に作る（`docs/` が無ければ作る）**。旧レイアウト（`.claude/tasks/` `.claude/draft/` `.claude/rules-reference/` が残っている環境）のときは**ここでは何も作らず `/tkm-harness:update` の手順 2 に回す** — `docs/` 側に作るとパス解決が `docs/` を先に見るため既存の台帳が黙って隠れるので、先に `mv` で移してから 1 通りに揃える。`scripts/tasks-path.sh` の解決順（`$HARNESS_TASKS_FILE` → `docs/…` → `.claude/…`）は移行前・未移行の環境で台帳を見失わないために残してある。`user` 指定時は draft / 事故記録を作らず、`statusLine.command` だけ絶対パスへ書き換える。
 

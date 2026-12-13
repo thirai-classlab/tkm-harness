@@ -4254,6 +4254,84 @@ PYCMD
           grep -qE 'TKM_HARNESS_TASKS|^nightly_ci:' "$aw/mu/home/.claude/mode.yml" 2>/dev/null && abad="$abad /init user がホームへ tasks・worktree・notify の案内か nightly_ci: を写した"
           grep -qE '^(tasks|worktree|notify):' "$aw/mp/.claude/mode.yml" 2>/dev/null && abad="$abad /init project が mode.yml に tasks:・worktree:・notify: の行を写した (値は settings.json の env に書く)"
           grep -q 'TKM_HARNESS_TASKS' "$aw/mp/.claude/mode.yml" 2>/dev/null || abad="$abad /init project が mode.yml に settings.json の env の案内を写さない"
+          [ ! -e "$aw/mu/.claude/settings.local.json" ] && [ ! -e "$aw/mu/home/.claude/settings.local.json" ] || abad="$abad /init user が settings.local.json に進め方を書いた"
+          # 進め方の本体は settings.local.json。書くかは mode.yml を置く前に決める: mode.yml か settings の進め方が前から在れば書かない・無ければ質問 3 の答えを書く。
+          # 4.9.1 までは置いたあとに判定し、いま置いた mode.yml を数えて書かなかった（2026-12-07）
+          if command -v python3 >/dev/null 2>&1; then
+            _init_mm() { python3 -I -c 'import json, sys
+try: print(json.load(open(sys.argv[1])).get("env", {}).get("TKM_HARNESS_MODE", ""))
+except Exception: print("")' "$1"; }
+            _init_run() { ( cd "$1" || exit 9; git init -q . 2>/dev/null; env CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$2" ${4:-} bash -c "$3" 2>&1 ); }
+            [ "$(_init_mm "$aw/mp/.claude/settings.local.json")" = normal ] || abad="$abad /init project が settings.local.json に TKM_HARNESS_MODE を書かない"
+            [ -z "$(_init_mm "$aw/mp/.claude/settings.json")" ] || abad="$abad /init project が進め方をリポに入る settings.json に書いた"
+            # 答えの値を書く（雛形の mode: normal と同じ値では見分けられないので loop で答える）
+            mkdir -p "$aw/mq"; _init_run "$aw/mq" "$aw/mu/home2" "${blk/MODE=normal/MODE=loop}" >/dev/null
+            [ "$(_init_mm "$aw/mq/.claude/settings.local.json")" = loop ] || abad="$abad /init project が質問 3 の答え (loop) を settings.local.json に書かない"
+            # settings に進め方が前から在れば上書きしない。答えと違えば、その値のままだと 1 行言う（ホームの settings.json・プロジェクトの settings.local.json）
+            mkdir -p "$aw/mh/home/.claude" "$aw/mh/p"; printf '{"env":{"TKM_HARNESS_MODE":"loop"}}\n' > "$aw/mh/home/.claude/settings.json"
+            o="$(_init_run "$aw/mh/p" "$aw/mh/home" "$blk")"
+            { [ -z "$(_init_mm "$aw/mh/p/.claude/settings.local.json")" ] && case "$o" in *'進め方は設定済みの loop のまま'*) true ;; *) false ;; esac; } \
+              || abad="$abad /init project がホームの settings.json の進め方 (loop) を覆った・黙った"
+            mkdir -p "$aw/mc/.claude"; printf '{"env":{"TKM_HARNESS_MODE":"loop"}}\n' > "$aw/mc/.claude/settings.local.json"
+            o="$(_init_run "$aw/mc" "$aw/mu/home2" "$blk")"
+            { [ "$(_init_mm "$aw/mc/.claude/settings.local.json")" = loop ] && case "$o" in *'進め方は設定済みの loop のまま'*) true ;; *) false ;; esac; } \
+              || abad="$abad /init project が前から在る settings.local.json の進め方 (loop) を覆った・黙った"
+            # settings.local.json が JSON として読めないときは、書けないことを 1 行で言う（黙らない）
+            mkdir -p "$aw/mb/.claude"; printf '{"permissions": {,}\n' > "$aw/mb/.claude/settings.local.json"
+            o="$(_init_run "$aw/mb" "$aw/mu/home2" "$blk")"
+            case "$o" in *'TKM_HARNESS_MODE を settings.local.json に書けません'*) ;; *) abad="$abad /init project が settings.local.json に書けなかったのに黙った" ;; esac
+            [ "$(cat "$aw/mb/.claude/settings.local.json")" = '{"permissions": {,}' ] || abad="$abad /init project が壊れた settings.local.json を書き換えた"
+            # 壊れた settings.local.json とホームの settings.json の値: 壊れていることも 1 行言う（/config も書けないため）
+            mkdir -p "$aw/mg/home/.claude" "$aw/mg/p/.claude"; printf '{"env":{"TKM_HARNESS_MODE":"normal"}}\n' > "$aw/mg/home/.claude/settings.json"; printf '{,}\n' > "$aw/mg/p/.claude/settings.local.json"
+            o="$(_init_run "$aw/mg/p" "$aw/mg/home" "$blk")"
+            { case "$o" in *'JSON として読めません'*) true ;; *) false ;; esac && [ "$(cat "$aw/mg/p/.claude/settings.local.json")" = '{,}' ]; } \
+              || abad="$abad /init project が壊れた settings.local.json を黙って残した (ホームに値が在るとき)"
+            # 使えない値（normal・loop 以外・型違い）は上書きせず 1 行言う。同じ値は黙る
+            for iv in '"auto"' 'true'; do
+              rm -rf "$aw/mv"; mkdir -p "$aw/mv/.claude"; printf '{"env":{"TKM_HARNESS_MODE":%s}}\n' "$iv" > "$aw/mv/.claude/settings.local.json"
+              o="$(_init_run "$aw/mv" "$aw/mu/home2" "$blk")"
+              { case "$o" in *'は使えない値です'*) true ;; *) false ;; esac && grep -qF "\"TKM_HARNESS_MODE\":$iv" <(tr -d ' \n' < "$aw/mv/.claude/settings.local.json" | sed 's/{"env":{"TKM_HARNESS_MODE":/"TKM_HARNESS_MODE":/'); } \
+                || abad="$abad /init project が settings の使えない値 ($iv) を覆った・黙った"
+            done
+            rm -rf "$aw/ms"; mkdir -p "$aw/ms/home/.claude" "$aw/ms/p"; printf '{"env":{"TKM_HARNESS_MODE":"normal"}}\n' > "$aw/ms/home/.claude/settings.json"
+            o="$(_init_run "$aw/ms/p" "$aw/ms/home" "$blk")"
+            case "$o" in *設定済み*|*使えない*|*書けません*) abad="$abad /init project が settings の値と同じ答えなのに言った" ;; esac
+            [ ! -e "$aw/ms/p/.claude/settings.local.json" ] || abad="$abad /init project が settings の値と同じ答えを settings.local.json に書いた"
+            # HC_MODE と環境変数は数えない（4.9.1 までの harness_setting 版は、これらがあると書かなかった）
+            rm -rf "$aw/me"; mkdir -p "$aw/me"
+            _init_run "$aw/me" "$aw/mu/home2" "$blk" "HC_MODE=loop TKM_HARNESS_MODE=loop" >/dev/null
+            [ "$(_init_mm "$aw/me/.claude/settings.local.json")" = normal ] || abad="$abad /init project が HC_MODE・環境変数の進め方 (loop) を数えて答え (normal) を書かない"
+            # git の worktree では本体の checkout に書き、worktree には書かない
+            rm -rf "$aw/mw"; mkdir -p "$aw/mw/main"; ( cd "$aw/mw/main" && git init -q . && git -c user.email=a@b -c user.name=n commit -q --allow-empty -m x && git worktree add -q ../wt -b wtb ) >/dev/null 2>&1
+            o="$(_init_run "$aw/mw/wt" "$aw/mu/home2" "$blk")"
+            { [ "$(_init_mm "$aw/mw/main/.claude/settings.local.json")" = normal ] && [ ! -e "$aw/mw/wt/.claude/settings.local.json" ]; } \
+              || abad="$abad /init project が worktree で本体の checkout に書かない (または worktree に書いた)"
+            # ホームが git のリポでも、その下の git でないプロジェクトの答えをホームの settings.local.json に書かない
+            rm -rf "$aw/mx"; mkdir -p "$aw/mx/home/work/p1" "$aw/mx/home/work/p2"; git -C "$aw/mx/home" init -q . 2>/dev/null
+            ( cd "$aw/mx/home/work/p1" && env CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$aw/mx/home" bash -c "${blk/MODE=normal/MODE=loop}" ) >/dev/null 2>&1
+            o="$(cd "$aw/mx/home/work/p2" && env CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$aw/mx/home" bash -c "$blk" 2>&1)"
+            { [ ! -e "$aw/mx/home/.claude/settings.local.json" ] && [ "$(_init_mm "$aw/mx/home/work/p1/.claude/settings.local.json")" = loop ] && [ "$(_init_mm "$aw/mx/home/work/p2/.claude/settings.local.json")" = normal ]; } \
+              || abad="$abad /init project がホームの git のリポの ~/.claude/settings.local.json に書いた (または別プロジェクトの答えを捨てた)"
+            # monorepo のパッケージ: toplevel の mode.yml を使うとき、質問 3 の答えと違えば 1 行言う（自分の mode.yml を使うときは言わない）
+            rm -rf "$aw/mm"; mkdir -p "$aw/mm/.claude" "$aw/mm/apps/api/.claude"; printf 'mode: normal\n' > "$aw/mm/.claude/mode.yml"; printf '{}\n' > "$aw/mm/apps/api/.claude/settings.json"; git -C "$aw/mm" init -q . 2>/dev/null
+            o="$(cd "$aw/mm/apps/api" && env CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$aw/mu/home2" bash -c "${blk/MODE=normal/MODE=loop}" 2>&1)"
+            case "$o" in *"$aw/mm/.claude/mode.yml の normal を使います"*) ;; *) abad="$abad /init project が monorepo のパッケージで toplevel の mode.yml を使うのに黙って答え (loop) を捨てた" ;; esac
+            # python3 が無いときは、書けない理由を分けて 1 行言う
+            mkdir -p "$aw/nopy" "$aw/mn"; for c in git sed cp mkdir grep dirname rm cat head ls sort tail awk tr cut basename readlink uname mv chmod date wc env bash; do ln -sf "$(command -v $c)" "$aw/nopy/$c" 2>/dev/null; done
+            o="$(cd "$aw/mn" && git init -q . 2>/dev/null; env PATH="$aw/nopy" CLAUDE_PLUGIN_ROOT="$ROOT" HOME="$aw/mu/home2" "$aw/nopy/bash" -c "$blk" 2>&1)"
+            { case "$o" in *'（python3 が無い）'*) true ;; *) false ;; esac && [ ! -e "$aw/mn/.claude/settings.local.json" ]; } \
+              || abad="$abad /init project が python3 が無いのに書けない理由を言わなかった"
+            # 前から在る mode.yml（プロジェクト側・ホーム側）は決まっている側に数え、settings.local.json に書かない（質問 3 を飛ばす条件）
+            mkdir -p "$aw/mk/.claude"; printf 'mode: loop\n' > "$aw/mk/.claude/mode.yml"
+            o="$(_init_run "$aw/mk" "$aw/mu/home2" "$blk")"
+            case "$o" in *使います*) abad="$abad /init project が自分の mode.yml を使うのに「使います」と言った" ;; esac
+            { case "$o" in *"kept   $aw/mk/.claude/mode.yml"*) true ;; *) false ;; esac && [ ! -e "$aw/mk/.claude/settings.local.json" ]; } \
+              || abad="$abad /init project が前から在るプロジェクト側の mode.yml (loop) を残さない・settings.local.json で覆った"
+            mkdir -p "$aw/mj/home/.claude" "$aw/mj/p"; printf 'mode: loop\n' > "$aw/mj/home/.claude/mode.yml"
+            o="$(_init_run "$aw/mj/p" "$aw/mj/home" "$blk")"
+            { case "$o" in *"kept   $aw/mj/home/.claude/mode.yml"*) true ;; *) false ;; esac && [ ! -e "$aw/mj/p/.claude/settings.local.json" ] && [ ! -e "$aw/mj/p/.claude/mode.yml" ]; } \
+              || abad="$abad /init project がホーム側の mode.yml (loop) があるのにプロジェクトへ進め方を書いた"
+          fi
         else
           grep -q 'TKM_HARNESS_TASKS' "$aw/mu/home/.claude/mode.yml" 2>/dev/null || abad="$abad 壊した init の block (user の sed 無効) でも user のホームに案内が写らない (確かめが空振り)"
         fi
