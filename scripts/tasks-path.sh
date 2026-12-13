@@ -344,11 +344,13 @@ _harness_main_dir() {
 # _harness_read_env <名前> <file を 1 行ずつ> -> 最初に値が在った file の env.<名前> を stdout (前後の空白を外す)。無ければ空。
 # python3 が無ければ空。値は文字列と、bool でない整数 (文字列にして読む。"TKM_HARNESS_PROJECT": 7) を読む。JSON が読めない file は飛ばす。
 # 7.0・true・[7] のような値は読めない値として飛ばし、標準エラーに 1 行出す (hirai-task は同じ値を exit 2 で断る)。
+# 3 つ目の引数 raw のときは飛ばさず、文字列でない値は JSON のまま (true・[7]) stdout に出す (/init が「使えない値」を見分ける)。
 _harness_read_env() {
   command -v python3 >/dev/null 2>&1 || return 0
   [ -n "${2:-}" ] || return 0
   printf '%s' "$2" | python3 -I -c 'import json,sys
 n = sys.argv[1]
+raw = len(sys.argv) > 2
 for p in sys.stdin.read().split("\n"):
     if not p:
         continue
@@ -358,17 +360,19 @@ for p in sys.stdin.read().split("\n"):
         continue
     if v is None:
         continue
-    if isinstance(v, bool) or not isinstance(v, (str, int)):
+    if raw and (isinstance(v, bool) or not isinstance(v, (str, int))):
+        v = json.dumps(v, ensure_ascii=False)
+    elif isinstance(v, bool) or not isinstance(v, (str, int)):
         print("tkm-harness: " + n + " は文字列か整数で書いてください（" + p + " の値は読まずに飛ばしました）", file=sys.stderr)
         continue
     v = str(v).strip()
     if v:
         print(v, end="")
-        break' "$1"
+        break' "$1" ${3:+"$3"}
 }
 
 # _harness_file_setting <項目> <root> [nohome] -> 3 の値 (settings の file の env.TKM_HARNESS_<項目>。最初に在った file の値)。無ければ空。
-# python3 が無ければ空。値は文字列と bool でない整数を読む。
+# python3 が無ければ空。値は文字列と bool でない整数を読む。4 つ目の引数 raw は _harness_read_env の raw (文字列でない値も JSON のまま返す)。
 _harness_file_setting() {
   local up files="" f
   command -v python3 >/dev/null 2>&1 || return 0
@@ -377,7 +381,7 @@ _harness_file_setting() {
 $(_harness_setting_files "${2:-}" "${3:-}")
 EOF_F
   [ -n "$files" ] || return 0
-  _harness_read_env "TKM_HARNESS_$up" "$files"
+  _harness_read_env "TKM_HARNESS_$up" "$files" "${4:-}"
 }
 
 # harness_setting <項目> [root] [files] -> 上の優先 1〜4 で決めた値をそのまま stdout (無ければ空。既定と未知の値の扱いは呼ぶ側)。常に rc 0。
@@ -602,6 +606,46 @@ harness_settings_set() {
       fi ;;
   esac
   printf '%s' "$f"
+}
+
+# harness_init_mode <MODE> <HAD> <mode.yml の path> [root] -> /init 手順 6 の進め方 (TKM_HARNESS_MODE) を settings.local.json に書く。結果は 1 行ずつ stdout。常に rc 0。
+# HAD (mode.yml が前から在ったか。空なら無かった) は mode.yml を置く前に決めて渡す。数えるのは settings の file だけ (HC_MODE・環境変数・いま置いた mode.yml は数えない。4.9.1 までは数えて書かなかった)。
+#   HAD が在る          : 書かない。mode.yml がこのプロジェクト (パッケージ) でもホーム側でもなく (monorepo の上の階層)、値が答えと違えば 1 行言う。
+#   settings に値が在る : 上書きしない。答えと違えば 1 行言う。normal・loop 以外 (型違いも) は「使えない値」で 1 行。settings.local.json が読めないときはそれも 1 行。
+#   どちらも無い        : 答えを書き "placed <file> (TKM_HARNESS_MODE=<値>)"。書けなければ「書けません」を 1 行 (python3 が無いときは分ける)。
+harness_init_mode() {
+  local mode="${1:-}" had="${2:-}" mf="${3:-}" root="${4:-$PWD}" cur f v r
+  if [ -n "$had" ]; then
+    r="$(_harness_abs "$root")"
+    case "$mf" in "$r/.claude/mode.yml"|"${HOME:-}/.claude/mode.yml") return 0 ;; esac
+    v="$(sed -n 's/^mode:[[:space:]]*//p' "$mf" 2>/dev/null | head -1)"
+    [ "$v" = "$mode" ] || printf '進め方は %s の %s を使います（質問 3 の答えではありません）。%s にするなら /tkm-harness:config mode %s\n' "$mf" "$v" "$mode" "$mode"
+    return 0
+  fi
+  cur="$(_harness_file_setting mode "$root" "" raw)"
+  f="$(harness_mode_write_file "$root")"
+  if [ -n "$cur" ]; then
+    case "$cur" in
+      "$mode") ;;
+      normal|loop) printf '進め方は設定済みの %s のままです（settings の TKM_HARNESS_MODE）。質問 3 の %s にするなら /tkm-harness:config mode %s\n' "$cur" "$mode" "$mode" ;;
+      *) printf 'settings の TKM_HARNESS_MODE=%s は使えない値です。/tkm-harness:config mode %s で直してください\n' "$cur" "$mode" ;;
+    esac
+    if [ -f "$f" ] && ! python3 -I -c 'import json,sys
+t = open(sys.argv[1], encoding="utf-8").read()
+d = json.loads(t) if t.strip() else {}
+sys.exit(0 if isinstance(d, dict) and isinstance(d.get("env", {}), dict) else 1)' "$f" 2>/dev/null; then
+      printf '%s が JSON として読めません。直してから /tkm-harness:config mode %s で書き直してください\n' "$f" "$mode"
+    fi
+    return 0
+  fi
+  if ! command -v python3 >/dev/null 2>&1; then
+    printf 'TKM_HARNESS_MODE を settings.local.json に書けません（python3 が無い）。python3 を入れてから /tkm-harness:config mode %s\n' "$mode"
+  elif f="$(harness_settings_set mode "$mode" "$root")"; then
+    printf 'placed %s (TKM_HARNESS_MODE=%s)\n' "$f" "$mode"
+  else
+    printf 'TKM_HARNESS_MODE を settings.local.json に書けません（JSON として読めない・env が object でない）。/tkm-harness:config mode %s で書き直してください\n' "$mode"
+  fi
+  return 0
 }
 
 # _harness_migrate_new <root> <項目> -> mode.yml の mode・auto_sync・load_*・nightly_ci を settings の env へ写す (TKS-R3.3)。1 項目 1 行。
