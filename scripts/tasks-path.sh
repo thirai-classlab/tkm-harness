@@ -53,6 +53,7 @@ _harness_resolve() {
     fi
     if [ -e "$cur/.git" ]; then _HR_TOP="$cur"; break; fi
     [ "$cur" = / ] && break
+    [ "$cur" = "${cur%/*}" ] && break   # 絶対 path でない (cd が壊れた環境) と上へ辿れない: 止める
     cur="${cur%/*}"; [ -n "$cur" ] || cur=/
   done
   if [ -n "$_HR_TOP" ]; then
