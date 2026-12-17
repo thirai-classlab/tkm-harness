@@ -52,7 +52,7 @@ exit code が 2 (プラグイン本体が見つからない) なら、その場�
 2. 検証コマンドを 1 つずつ実行する。1 つでも exit code が 0 以外なら、その出力の末尾 20 行を提示して停止する。status は更新しない。
 3. 検証コマンドが書かれていない場合は `/tkm-harness:verify` を実行し、build / test / lint が全部 exit 0 になることを確認する。
 4. 全ステップの status が `完了` になっているかタスクファイルで確認する。`進行中` が残っていれば残り step 名を列挙して user に確認を取る。
-   **承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。 「決めること」には残る step を残したまま完了とするか、「承認すると」には完了とする範囲と残す step 名を書く。
+   **承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**と「判断の材料」を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。 「決めること」には残る step を残したまま完了とするか、「承認すると」には完了とする範囲と残す step 名を書く。
 5. `docs/tasks/list.md` の `<task-id>` 行の status 列を `完了` に書き換える。
 6. **完了 commit に台帳を含める**。以下 3 種を 1 つの commit にまとめる。
 
@@ -95,4 +95,4 @@ PR が GitHub に出ているときだけ。承認は TL の Approve、取り込
 
 ## push は別扱い
 
-feature branch への `git push` と `gh pr create` はここでは実行しない。user が push を指示した時点で実行する。既定ブランチへの push は user 承認を取る。`gh pr merge`・`gh pr ready`・`gh pr review --approve` は、承認を取っても AI は打たない（承認と取り込みは TL がする。AI は `gh pr edit <n> --add-reviewer <TL>` で頼む）。元に戻せない操作なので、**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。
+feature branch への `git push` と `gh pr create` はここでは実行しない。user が push を指示した時点で実行する。既定ブランチへの push は user 承認を取る。`gh pr merge`・`gh pr ready`・`gh pr review --approve` は、承認を取っても AI は打たない（承認と取り込みは TL がする。AI は `gh pr edit <n> --add-reviewer <TL>` で頼む）。元に戻せない操作なので、**承認を求めるときは承認カード**（決めること・推奨 / 目的 / 位置 / 承認すると / しないと / 注意 / 詳しく）**と「判断の材料」を本文に示してから** `AskUserQuestion`（`承認する` / `承認しない` / `修正して提案し直す`）**を出す。型と記入例**: `docs/rules-reference/approval-template.md`（プロジェクトに無ければプラグイン同梱の同名ファイル。`AskUserQuestion` が使えないときの平文の出し方も同じファイル）。
