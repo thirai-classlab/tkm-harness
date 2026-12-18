@@ -4540,7 +4540,7 @@ def _card_checks(t, tmp_dir: str) -> None:
         finally:
             gh_task._approval_tl = saved_tl
         assert rc == 2 and events == [] and message == gh_task.APPROVED_NO_TL, (rc, message, events)
-        assert 'TL も承認者も未設定' in message and '/tkm-harness:config tl <login> か approvers <login>,<login>' in message, message
+        assert 'TL が未設定' in message and '/tkm-harness:config tl <login>' in message and 'approvers' not in message, message
         # R3.2 開いた blocked by がある feature は断る
         blocked = {900: dict(title='f', status=gh_task.PENDING_STATUS, kind='feature', blockers=[(901, 'OPEN')])}
         rc, message, events = run_set_approved(blocked, 900)
@@ -4548,24 +4548,22 @@ def _card_checks(t, tmp_dir: str) -> None:
         # R3.10 TL でない gh
         rc, message, events = run_set_approved(feature, 900, login='example-dev')
         assert rc == 2 and events == [] and '会話の承認で着手可にできるのは TL の会話だけ' in message, (rc, message, events)
-        # GHP-R2.12: 承認者（TKM_HARNESS_APPROVERS）があれば、一覧のだれの gh でも会話の承認を受ける（一覧に無い人は断る）
+        # GHP-R2.12: 承認者の一覧（TKM_HARNESS_APPROVERS）は設計の承認だけ。会話の承認（着手可）は一覧に居ても TL の gh だけ
+        # （何に手を付けるかは TL が決める。TL の決定 2026-12-18）
         with approvers_env('example-tl, Example-Dev'):
             rc, message, events = run_set_approved(feature, 900, '会話の承認 12/02', login='example-dev')
-            assert rc == 0 and events == [('comment', body), ('F_Status', f'O_Status_{gh_task.READY_STATUS}')], (rc, message, events)
-            # 打ち直し: 一覧のほかの承認者が書いた同じ記録も「前の記録」に数える
+            assert rc == 2 and events == [] and message == gh_task.APPROVED_TL_ONLY, (rc, message, events)
+            # 打ち直しの「前の記録」も TL が書いた物だけ（一覧のほかの人が書いた同じ文では 2 本目を書く）
             rc, message, events = run_set_approved(feature, 900, '会話の承認 12/02', login='example-tl', comments=[('example-dev', body)])
-            assert rc == 0 and [e[0] for e in events] == ['F_Status'] and '前の記録' in message, (rc, message, events)
-            rc, message, events = run_set_approved(feature, 900, login='example-other')
-            assert rc == 2 and events == [] and '会話の承認で着手可にできるのは承認者（example-tl・Example-Dev）の会話だけ' in message, (
-                rc, message, events)
-        with approvers_env('example-dev'):  # TL が未設定でも、承認者が居れば受ける
+            assert rc == 0 and [e[0] for e in events] == ['comment', 'F_Status'], (rc, message, events)
+        with approvers_env('example-dev'):  # TL が未設定なら、承認者が居ても会話の承認は受けない
             saved_tl = gh_task._approval_tl
             gh_task._approval_tl = lambda: ''
             try:
                 rc, message, events = run_set_approved(feature, 900, login='example-dev')
             finally:
                 gh_task._approval_tl = saved_tl
-            assert rc == 0 and [e[0] for e in events] == ['comment', 'F_Status'], (rc, message, events)
+            assert rc == 2 and events == [] and message == gh_task.APPROVED_NO_TL, (rc, message, events)
         # R3.9 承認待ち以外・[User]・wave
         parent = {901: dict(title='f', status=gh_task.READY_STATUS, kind='feature')}
         for label, spec in (
@@ -4582,7 +4580,7 @@ def _card_checks(t, tmp_dir: str) -> None:
             rc, message, events = run_set_approved(feature, 900, bad)
             assert rc == 2 and events == [], (repr(bad[:20]), rc, message, events)
 
-    t('GHP-R3.2・R3.4・R3.7・R3.9・R3.10 set --approved: TL の gh で承認待ちからだけ、AI の印つきの記録 → 着手可。打ち直しで記録を重ねない',
+    t('GHP-R3.2・R3.4・R3.7・R3.9・R3.10 set --approved: TL の gh で承認待ちからだけ、AI の印つきの記録 → 着手可。打ち直しで記録を重ねない。承認者の一覧（TKM_HARNESS_APPROVERS）に居ても TL でない gh は断る',
       _set_approved_feature_record_then_status)
 
     def _set_approved_dispatch() -> None:
@@ -13026,9 +13024,8 @@ def main() -> int:
             assert '#960 出どころ: 会話の承認 12/02（example-tl）\n' in text, text
             assert '#962 出どころ: 会話の承認 12/02（example-tl）。今の Status は承認待ち（書き込みが落ちたかもしれない）' in text, text
             assert '引用' not in text and 'example-dev' not in text and '  # 出どころ' not in text, text
-            # GHP-R2.12: 承認者（TKM_HARNESS_APPROVERS）があれば、一覧のだれが書いた記録も出し、一覧に無い人の記録は出さない
-            outsider = dict(record, issue_url=f'https://api.github.com/repos/{gh_task.REPO}/issues/962', user={'login': 'example-other'})
-            gh_task.run_gh = make_command_gh(items, paginate={'issues/comments': [forged, outsider]})
+            # GHP-R2.12: 承認者の一覧（TKM_HARNESS_APPROVERS）があっても、出すのは TL が書いた記録だけ（着手可は TL が決める）
+            gh_task.run_gh = make_command_gh(items, paginate={'issues/comments': [record, forged]})
             out = io.StringIO()
             gh_task.MIGRATION_ALIGN_WRITE_ENABLED = False
             try:
@@ -13038,9 +13035,9 @@ def main() -> int:
                 gh_task.MIGRATION_ALIGN_WRITE_ENABLED = orig_flag
             text = out.getvalue()
             assert rc == 0 and '会話の承認で着手可にした（直近 24 時間）1 件' in text, text
-            assert '#960 出どころ: 会話の承認 12/02（example-dev）' in text and 'example-other' not in text, text
+            assert '#960 出どころ: 会話の承認 12/02（example-tl）' in text and 'example-dev' not in text, text
 
-        t('GHP-R3.12 today: 直近 24 時間に会話の承認で着手可にした item を、番号・出どころ・書いた人で出す（承認者があれば一覧の人の記録）',
+        t('GHP-R3.12 today: 直近 24 時間に会話の承認で着手可にした item を、番号・出どころ・書いた人で出す（承認者の一覧があっても TL の記録だけ）',
           _today_lists_recent_conversation_approvals)
 
         # ── today の直し 3 つ（閉じたのに完了でない・種別なし・no-issue の merge） ──

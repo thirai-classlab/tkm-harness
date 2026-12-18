@@ -147,8 +147,9 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
     通常の start と同じ検査を通して着手する。失効・[要判断]・見出しなしは --reread でも止める。止まる理由が無ければ
     目印は書き換えない。目印の書き直し → Status の順（Status が落ちても次の start が通る）。
   - set <n> Status 着手可 --approved <出どころ>（GHP-R3）: TL が会話で着手を承認したのを受けて AI が打つ。gh の login が
-    承認者（TKM_HARNESS_APPROVERS の一覧。無ければ TKM_HARNESS_TL）のときだけ、承認待ちからだけ（feature は開いた
-    blocked by が 0 件、task は task_not_startable_reason を目印を見ずに通るとき。[User]・wave は断る）。先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を
+    TKM_HARNESS_TL のときだけ（承認者の一覧 TKM_HARNESS_APPROVERS に居ても TL でなければ断る。GHP-R2.12）、承認待ちからだけ
+    （feature は開いた blocked by が 0 件、task は task_not_startable_reason を目印を見ずに通るとき。[User]・wave は断る）。
+    先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を
     issue に残し（直近 24 時間に同じ記録があれば 2 本目は書かない）、そのあと Status を着手可に書いて 1 件読み直す。
     出どころは 1 行・200 字まで。
     ほかの人だけが担当の task（Assignees に自分以外が居て自分が居ない。4.3.0）は、どの start でも exit 2 で
@@ -1803,7 +1804,7 @@ APPROVAL_RECORD_HEAD = '記録: 会話の承認で着手可にした'
 # 記録のコメントは本文の頭から終わりまでがこの形のもの（ほかのコメントが文を引いても記録と読まない）
 _APPROVAL_RECORD_RE = re.compile(re.escape(AI_MARKER) + r'\n' + re.escape(APPROVAL_RECORD_HEAD) + r'（出どころ: ([^\n]*)）\s*')
 APPROVED_TL_ONLY = '会話の承認で着手可にできるのは TL の会話だけ。人がボードで動かす'
-APPROVED_NO_TL = 'TL も承認者も未設定なので会話の承認を受けられない（/tkm-harness:config tl <login> か approvers <login>,<login>）。人がボードで動かす'
+APPROVED_NO_TL = 'TL が未設定なので会話の承認を受けられない（/tkm-harness:config tl <login>）。人がボードで動かす'
 RECENT_APPROVAL_HOURS = 24
 
 
@@ -1826,27 +1827,27 @@ def _same_login(a: str, b: str) -> bool:
     return bool(a) and a.casefold() == b.casefold()
 
 
-def _recent_same_record(number: int, body: str, approvers: Approvers) -> bool:
-    """直近に承認者（TKM_HARNESS_APPROVERS。無ければ TL）が書いた同じ記録があるか（GHP-R3.7。記録は残ったが Status が落ちたあとの
-    打ち直しで 2 本目を書かない）。承認者でない人が書いた同じ文は記録と数えない。"""
+def _recent_same_record(number: int, body: str, tl: str) -> bool:
+    """直近に TL が書いた同じ記録があるか（GHP-R3.7。記録は残ったが Status が落ちたあとの打ち直しで 2 本目を書かない）。
+    TL 以外が書いた同じ文は記録と数えない（承認者の一覧に居ても。GHP-R2.12）。"""
     since = _since_hours(RECENT_APPROVAL_HOURS)
     comments = rest('GET', f'repos/{REPO}/issues/{number}/comments?since={since}&per_page=100')
     if not isinstance(comments, list):
         return False
-    return any(approvers.has(_login_of(c)) and (c.get('body') or '').replace('\r\n', '\n').strip() == body.strip()
+    return any(_same_login(_login_of(c), tl) and (c.get('body') or '').replace('\r\n', '\n').strip() == body.strip()
                for c in _dict_rows(comments))
 
 
 def cmd_set_approved(number: int, source: str) -> int:
     """GHP-R3.2・R3.3・R3.9・R3.10: TL が会話で承認した着手を、AI の印つきの記録のコメント → Status=着手可 の順に書く
-    （書いたあとの 1 件の読み直しは呼び出し側）。動かせるのは承認者（TKM_HARNESS_APPROVERS。無ければ TL。GHP-R2.12）の gh で、
-    承認待ちからだけ。"""
+    （書いたあとの 1 件の読み直しは呼び出し側）。動かせるのは TL の gh で、承認待ちからだけ。承認者の一覧（TKM_HARNESS_APPROVERS）は
+    設計の承認だけに効き、ここでは見ない（何に手を付けるかは TL が決める。GHP-R2.12）。"""
     source = _check_approved_source(source)
-    approvers = _approval_approvers(_approval_tl())
-    if not approvers.logins:
+    tl = _approval_tl()
+    if not tl:
         die(APPROVED_NO_TL, 2)
-    if not approvers.has(viewer_login()):
-        die(_approved_only_text(approvers), 2)
+    if not _same_login(viewer_login(), tl):
+        die(APPROVED_TL_ONLY, 2)
     project_number = discover_project_number()
     item = _require_item(project_number, number)
     kind, status = item['fields'].get(KIND_FIELD, ''), item['fields'].get('Status', '')
@@ -1865,7 +1866,7 @@ def cmd_set_approved(number: int, source: str) -> int:
         if reason:
             die(f'#{number} は --approved でも着手可にしない: {reason}', 2)
     body = approval_record_body(source)
-    posted = not _recent_same_record(number, body, approvers)
+    posted = not _recent_same_record(number, body, tl)
     if posted:
         rest('POST', f'repos/{REPO}/issues/{number}/comments', {'body': body})
     write_single_select_rest(project_number, number, 'Status', READY_STATUS)
@@ -1874,15 +1875,15 @@ def cmd_set_approved(number: int, source: str) -> int:
     return 0
 
 
-def recent_approval_rows(statuses: dict[int, str], approvers: Approvers, hours: int = RECENT_APPROVAL_HOURS) -> list[str]:
-    """直近 hours 時間に会話の承認で着手可にした item（承認者〔無ければ TL〕が書いた記録のコメント）を、番号・出どころ・書いた人で 1 行ずつ
-    （GHP-R3.12）。記録のあとで Status が着手可でない item には「書き込みが落ちたかもしれない」を添える。"""
+def recent_approval_rows(statuses: dict[int, str], tl: str, hours: int = RECENT_APPROVAL_HOURS) -> list[str]:
+    """直近 hours 時間に会話の承認で着手可にした item（TL が書いた記録のコメント。承認者の一覧は見ない）を、番号・出どころ・
+    書いた人で 1 行ずつ（GHP-R3.12）。記録のあとで Status が着手可でない item には「書き込みが落ちたかもしれない」を添える。"""
     since = _since_hours(hours)
     rows = []
     for c in _dict_rows(rest_paginated(f'repos/{REPO}/issues/comments?since={since}')):
         found = _APPROVAL_RECORD_RE.fullmatch((c.get('body') or '').replace('\r\n', '\n'))
         tail = (c.get('issue_url') or '').rstrip('/').rsplit('/', 1)[-1]
-        if not found or not approvers.has(_login_of(c)) or not tail.isdigit() or (c.get('created_at') or '') < since:
+        if not found or not _same_login(_login_of(c), tl) or not tail.isdigit() or (c.get('created_at') or '') < since:
             continue
         status = statuses.get(int(tail), '')
         late = '' if status in ('', READY_STATUS) else f'。今の Status は{status}（書き込みが落ちたかもしれない）'
@@ -2446,7 +2447,7 @@ def new_issue(opts: dict) -> int:
     if opts.get('from_draft'):
         draft_path = opts['from_draft']
         state, detail = verify_stage_approval(draft_path, _read_draft(draft_path), None, {}, check_status=False)
-        if state != 'ok':  # GHP-R2: 承認は PR の承認者（無ければ TL）の Approve か TL の「記録:」から読む
+        if state != 'ok':  # GHP-R2: 承認は PR の承認者（無ければ TL）の Approve か TL の「記録:」から読む（GHP-R2.12）
             die(f'{draft_path} は未承認: {detail}' if state == 'refused' else f'{draft_path} の承認: {detail}',
                 1 if state == 'error' else 2)
 
@@ -2720,8 +2721,8 @@ def _approval_tl() -> str:
 
 
 class Approvers(NamedTuple):
-    """設計の承認（PR の Approve）と会話の承認（set … --approved）を数える人（GHP-R2.12）。logins は設定の書き方のまま
-    （比べるときは大小を区別しない）。listed は TKM_HARNESS_APPROVERS から読んだか（False なら TL の 1 人か、だれも居ない）。"""
+    """設計の承認（PR の Approve）を数える人（GHP-R2.12。会話の承認〔set … --approved〕は TL だけで、これを使わない）。
+    logins は設定の書き方のまま（比べるときは大小を区別しない）。listed は TKM_HARNESS_APPROVERS から読んだか（False なら TL の 1 人か、だれも居ない）。"""
     logins: tuple[str, ...]
     listed: bool
 
@@ -2751,8 +2752,8 @@ def _approvers_setting() -> str:
 
 
 def _approval_approvers(tl: str) -> Approvers:
-    """承認を数える人: TKM_HARNESS_APPROVERS があればその全員、無ければ TL（tl）の 1 人、どちらも無ければ空（GHP-R2.12）。
-    TL の役割（レビューを頼む相手・番の数え）はこの設定で変えない。"""
+    """設計の承認を数える人: TKM_HARNESS_APPROVERS があればその全員、無ければ TL（tl）の 1 人、どちらも無ければ空（GHP-R2.12）。
+    TL の役割（会話の承認で着手可にする人・レビューを頼む相手・番の数え）はこの設定で変えない。"""
     listed = parse_approvers(_approvers_setting())
     if listed:
         return Approvers(listed, True)
@@ -2775,13 +2776,6 @@ def _ask_again_text(number: int, approvers: Approvers, author: str) -> str:
         return f'TL にもう一度頼む（gh pr edit {number} --add-reviewer {approvers.names()}）'
     asked = [x for x in approvers.logins if not _same_login(x, author)] or list(approvers.logins)
     return f'承認者（{approvers.names()}）にもう一度頼む（gh pr edit {number} --add-reviewer {",".join(asked)}）'
-
-
-def _approved_only_text(approvers: Approvers) -> str:
-    """set … --approved を承認者でない gh で打ったときの断りの文。"""
-    if not approvers.listed:
-        return APPROVED_TL_ONLY
-    return f'会話の承認で着手可にできるのは承認者（{approvers.names()}）の会話だけ。人がボードで動かす'
 
 
 def approval_body(lines: list[str]) -> list[str]:
@@ -5973,9 +5967,8 @@ def cmd_today() -> int:
     if judgments is not None:
         _print_judgment_rows(judgments, always=False)
     try:
-        approvers = _approval_approvers(_approval_tl())
-        approvals = (recent_approval_rows({i['number']: i.get('status') or '' for i in items if i.get('number')}, approvers)
-                     if approvers.logins else [])
+        tl = _approval_tl()
+        approvals = recent_approval_rows({i['number']: i.get('status') or '' for i in items if i.get('number')}, tl) if tl else []
     except GhError as exc:
         approvals = []
         print(f'会話の承認の記録を確かめられなかった: {exc}', file=sys.stderr)
