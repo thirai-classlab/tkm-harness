@@ -4,6 +4,17 @@
 
 更新のしかたは [README の「更新する」](README.md#更新する既定では自動で新しくなりません)。**既定では自動更新しない**（v1.13.0 から opt-in で自動にできる）。
 
+## 4.11.0
+設計の承認を数える人を、設定で複数にできるようにする（導入先 ai-trainer-x の TL の指示。2026-12-18。設計の承認と取り込みを、TL のほかにもう 1 人ができるようにする）。GitHub の権限と導入先の決まりの文はすでに直してあり、残りは道具だった。`hirai-task` が設計の承認として `TKM_HARNESS_TL`（1 人）の Approve と「記録:」しか数えないので、ほかの人だけが Approve した設計の PR から起票すると断っていた。設定を書かないリポの動きは変わらない（後方互換）。
+
+- **新しい設定 `TKM_HARNESS_APPROVERS`**（`.claude/settings.json` の `env`。カンマ区切りの GitHub の login。各項目の前後の空白と空の項目は捨て、大小は区別しない。一時の上書きは `HC_APPROVERS`。読む順は `TKM_HARNESS_TL` と同じで、会話のリポの環境変数を持ち込まず、打ったリポの settings の file を先に読む）。`/tkm-harness:config approvers <login>,<login>` で書ける（英数字とハイフンの login でない項目が 1 つでもあれば書かない）。だれの承認で起票が進むかを変える設定なので、`/config` は変える前に承認カードで確かめる
+- **設計の承認**（`new --from-table`・`new --from-draft`・`coverage`・`design-merge`。GHP-R2.12）: `TKM_HARNESS_APPROVERS` があれば、一覧の**全員**の APPROVED のレビューを承認に数える（一覧に無い人は TL でも数えない。TL も数えるなら一覧に入れる）。無ければ今までどおり `TKM_HARNESS_TL` の 1 人だけ。作者が TL の PR に残す「記録:」は、一覧があっても TL が書いた物だけを数える（作者が TL の PR は、ほかの承認者の Approve でも承認になる）。承認者が自分の PR を Approve する道は GitHub が断るので、道具では足さない
+- **着手可は TL だけのまま**（TL の決定 2026-12-18。何に手を付けるかは TL が決める）: 会話の承認で着手可にする `set <n> Status 着手可 --approved` と、`today` の「会話の承認で着手可にした」は、一覧があっても今までどおり `TKM_HARNESS_TL` の 1 人だけ（一覧に居ても TL でない gh は「会話の承認で着手可にできるのは TL の会話だけ」で断る）。一覧が効くのは設計の承認だけ
+- **断る文に数える人の一覧を出す**: 「PR #n に承認者（a・b）の Approve も、TL（a）の「記録:」（head <oid>）も無い」・「承認者（a・b）にもう一度頼む（gh pr edit <n> --add-reviewer <作者でない承認者>）」。TL も承認者も無いときは「TL も承認者も未設定なので承認を読めない（/tkm-harness:config tl <login> か approvers <login>,<login>）」（`coverage` は「TL も承認者も未設定」）。設定が無いリポでは、TL 1 人の文は今までと同じ（未設定のときの文だけ変わる）
+- **変えないもの**: TL の役割（会話の承認で着手可にする人・レビューを頼む相手・進みの表と「あなたの番」の TL の番の数え）。`docs/rules-reference/approval-template.md` は、型の版の行を上げると導入先の全員に置き換えの確認が出るので、この版では触らない（承認の型の「TL が押す」は人の進め方の文で、TL は今までどおり Approve できる）
+- **試験**: `hirai-task --selftest` に、承認者 2 人のどちらの Approve でも通る・一覧に無い人の Approve は数えない・TL でない承認者の「記録:」は数えない・設定が無ければ TL だけ・大小と空白の扱い・TL が未設定でも承認者で読む・頼み直しの相手・`coverage`・一覧に居ても TL でない人の `--approved` は断る・`today` は一覧があっても TL の記録だけ、を足した。`tests/smoke.sh` の設定の検査（読む順・書く側の形そろえと拒否）と、その壊した複製を足した
+- **導入先への影響**: 設定を書かなければ何も変わらない。複数にするリポは `.claude/settings.json` の `env` に `"TKM_HARNESS_APPROVERS": "<TL の login>,<もう 1 人の login>"` を書いて commit する（TL も数えるなら一覧に入れる）。要件は [GHP-R2.12](docs/draft/tkm-harness-ghp-source.md)
+
 ## 4.10.0
 同意を求めるときに、なぜそうしたいのかと、決めるための情報を必ず出すようにする。「動かないから外す」で終わらせず、試したこと・できる方法・増える費用まで出す（2026-12-17 のユーザーの指示）。文の変更だけで、道具（`hirai-task`・hook・検査）は変えていない。
 

@@ -39,7 +39,7 @@ search-index-migration.md
 
 承認前の設計を issue にしない。issue になっているものは着手の対象、という区別を保つため。
 
-`approved_at:` は承認の写しで、承認そのものは PR にある。`tasks: github-project` のリポでは、`hirai-task new --from-table`・`--from-draft` が承認を PR から読む（TL の Approve か TL の「記録:」の時点の draft と今の draft を、`status`・`approved_at`・`approvals`・`merged_into` と §12 履歴を除いて比べる）。PR 番号の無い `approved_at:`（日付だけ・「チャット」）や、`TKM_HARNESS_TL` が無いリポでは起票しない。4.8.0 より前の形「（PR #n の merge で承認）」は、PR #n が merge 済みでその draft を変えていれば通る。
+`approved_at:` は承認の写しで、承認そのものは PR にある。`tasks: github-project` のリポでは、`hirai-task new --from-table`・`--from-draft` が承認を PR から読む（TL の Approve〔`TKM_HARNESS_APPROVERS` があれば一覧のだれかの Approve〕か TL の「記録:」の時点の draft と今の draft を、`status`・`approved_at`・`approvals`・`merged_into` と §12 履歴を除いて比べる）。PR 番号の無い `approved_at:`（日付だけ・「チャット」）や、`TKM_HARNESS_TL` も `TKM_HARNESS_APPROVERS` も無いリポでは起票しない。4.8.0 より前の形「（PR #n の merge で承認）」は、PR #n が merge 済みでその draft を変えていれば通る。
 
 ## 承認が要るもの
 

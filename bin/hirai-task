@@ -147,8 +147,9 @@ hirai-task — リポに紐づいた GitHub Project のタスクを読み書き�
     通常の start と同じ検査を通して着手する。失効・[要判断]・見出しなしは --reread でも止める。止まる理由が無ければ
     目印は書き換えない。目印の書き直し → Status の順（Status が落ちても次の start が通る）。
   - set <n> Status 着手可 --approved <出どころ>（GHP-R3）: TL が会話で着手を承認したのを受けて AI が打つ。gh の login が
-    TKM_HARNESS_TL のときだけ、承認待ちからだけ（feature は開いた blocked by が 0 件、task は task_not_startable_reason を
-    目印を見ずに通るとき。[User]・wave は断る）。先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を
+    TKM_HARNESS_TL のときだけ（承認者の一覧 TKM_HARNESS_APPROVERS に居ても TL でなければ断る。GHP-R2.12）、承認待ちからだけ
+    （feature は開いた blocked by が 0 件、task は task_not_startable_reason を目印を見ずに通るとき。[User]・wave は断る）。
+    先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を
     issue に残し（直近 24 時間に同じ記録があれば 2 本目は書かない）、そのあと Status を着手可に書いて 1 件読み直す。
     出どころは 1 行・200 字まで。
     ほかの人だけが担当の task（Assignees に自分以外が居て自分が居ない。4.3.0）は、どの start でも exit 2 で
@@ -1828,7 +1829,7 @@ def _same_login(a: str, b: str) -> bool:
 
 def _recent_same_record(number: int, body: str, tl: str) -> bool:
     """直近に TL が書いた同じ記録があるか（GHP-R3.7。記録は残ったが Status が落ちたあとの打ち直しで 2 本目を書かない）。
-    TL 以外が書いた同じ文は記録と数えない。"""
+    TL 以外が書いた同じ文は記録と数えない（承認者の一覧に居ても。GHP-R2.12）。"""
     since = _since_hours(RECENT_APPROVAL_HOURS)
     comments = rest('GET', f'repos/{REPO}/issues/{number}/comments?since={since}&per_page=100')
     if not isinstance(comments, list):
@@ -1839,7 +1840,8 @@ def _recent_same_record(number: int, body: str, tl: str) -> bool:
 
 def cmd_set_approved(number: int, source: str) -> int:
     """GHP-R3.2・R3.3・R3.9・R3.10: TL が会話で承認した着手を、AI の印つきの記録のコメント → Status=着手可 の順に書く
-    （書いたあとの 1 件の読み直しは呼び出し側）。動かせるのは TL の gh で、承認待ちからだけ。"""
+    （書いたあとの 1 件の読み直しは呼び出し側）。動かせるのは TL の gh で、承認待ちからだけ。承認者の一覧（TKM_HARNESS_APPROVERS）は
+    設計の承認だけに効き、ここでは見ない（何に手を付けるかは TL が決める。GHP-R2.12）。"""
     source = _check_approved_source(source)
     tl = _approval_tl()
     if not tl:
@@ -1874,8 +1876,8 @@ def cmd_set_approved(number: int, source: str) -> int:
 
 
 def recent_approval_rows(statuses: dict[int, str], tl: str, hours: int = RECENT_APPROVAL_HOURS) -> list[str]:
-    """直近 hours 時間に会話の承認で着手可にした item（TL が書いた記録のコメント）を、番号・出どころ・書いた人で 1 行ずつ
-    （GHP-R3.12）。記録のあとで Status が着手可でない item には「書き込みが落ちたかもしれない」を添える。"""
+    """直近 hours 時間に会話の承認で着手可にした item（TL が書いた記録のコメント。承認者の一覧は見ない）を、番号・出どころ・
+    書いた人で 1 行ずつ（GHP-R3.12）。記録のあとで Status が着手可でない item には「書き込みが落ちたかもしれない」を添える。"""
     since = _since_hours(hours)
     rows = []
     for c in _dict_rows(rest_paginated(f'repos/{REPO}/issues/comments?since={since}')):
@@ -2445,7 +2447,7 @@ def new_issue(opts: dict) -> int:
     if opts.get('from_draft'):
         draft_path = opts['from_draft']
         state, detail = verify_stage_approval(draft_path, _read_draft(draft_path), None, {}, check_status=False)
-        if state != 'ok':  # GHP-R2: 承認は PR の TL の Approve か「記録:」から読む
+        if state != 'ok':  # GHP-R2: 承認は PR の承認者（無ければ TL）の Approve か TL の「記録:」から読む（GHP-R2.12）
             die(f'{draft_path} は未承認: {detail}' if state == 'refused' else f'{draft_path} の承認: {detail}',
                 1 if state == 'error' else 2)
 
@@ -2708,7 +2710,7 @@ _HISTORY_SECTION_RE = re.compile(r'^##\s+12\.')
 _RECORD_HEAD_RE = re.compile(r'\bhead\s+([0-9a-f]{40})\b')  # 40 桁だけ（短い oid は branch・tag の名前としても読まれる）
 _HTTP_404 = 'HTTP 404'
 _LEGACY_MERGE_APPROVAL = 'の merge で承認'  # 4.8.0 より前の形（merge が承認だった。R2.10）
-APPROVAL_NO_TL = 'TL が未設定なので承認を読めない（/tkm-harness:config tl <login>）'
+APPROVAL_NO_TL = 'TL も承認者も未設定なので承認を読めない（/tkm-harness:config tl <login> か approvers <login>,<login>）'
 APPROVAL_NO_PR = '承認の PR が無い。PR に Approve か『記録:』を残してから'
 APPROVAL_GH_ERROR = '承認を確かめられなかった（GitHub）'
 
@@ -2716,6 +2718,64 @@ APPROVAL_GH_ERROR = '承認を確かめられなかった（GitHub）'
 def _approval_tl() -> str:
     """設計の承認を読む TL の GitHub の名前（TKM_HARNESS_TL。無ければ ''）。"""
     return _pr_turn_settings()['tl']
+
+
+class Approvers(NamedTuple):
+    """設計の承認（PR の Approve）を数える人（GHP-R2.12。会話の承認〔set … --approved〕は TL だけで、これを使わない）。
+    logins は設定の書き方のまま（比べるときは大小を区別しない）。listed は TKM_HARNESS_APPROVERS から読んだか（False なら TL の 1 人か、だれも居ない）。"""
+    logins: tuple[str, ...]
+    listed: bool
+
+    def has(self, login: str) -> bool:
+        return any(_same_login(login, x) for x in self.logins)
+
+    def names(self) -> str:
+        return '・'.join(self.logins)
+
+
+def parse_approvers(raw: str) -> tuple[str, ...]:
+    """設定 approvers の値（カンマ区切りの GitHub の login）を読む。前後の空白と空の項目を捨て、大小だけ違う重なりは先の 1 つにする。"""
+    out: list[str] = []
+    for part in raw.split(','):
+        login = part.strip()
+        if login and not any(_same_login(login, x) for x in out):
+            out.append(login)
+    return tuple(out)
+
+
+def _approvers_setting() -> str:
+    """設定 approvers（TKM_HARNESS_APPROVERS。一時の上書きは HC_APPROVERS）の値。無い・mode.yml が読めなければ ''。"""
+    try:
+        return _harness_setting('approvers')
+    except RuntimeError:
+        return ''
+
+
+def _approval_approvers(tl: str) -> Approvers:
+    """設計の承認を数える人: TKM_HARNESS_APPROVERS があればその全員、無ければ TL（tl）の 1 人、どちらも無ければ空（GHP-R2.12）。
+    TL の役割（会話の承認で着手可にする人・レビューを頼む相手・番の数え）はこの設定で変えない。"""
+    listed = parse_approvers(_approvers_setting())
+    if listed:
+        return Approvers(listed, True)
+    return Approvers((tl,) if tl else (), False)
+
+
+def _no_approval_text(number: int, approvers: Approvers, tl: str) -> str:
+    """承認の commit が 1 つも無いときの断りの文（数える人の一覧を出す）。"""
+    if not approvers.listed:
+        return f'PR #{number} に TL（{approvers.names()}）の Approve も「記録:」（head <oid>）も無い'
+    if not tl:
+        return f'PR #{number} に承認者（{approvers.names()}）の Approve が無い（TL が未設定なので「記録:」は数えない）'
+    return f'PR #{number} に承認者（{approvers.names()}）の Approve も、TL（{tl}）の「記録:」（head <oid>）も無い'
+
+
+def _ask_again_text(number: int, approvers: Approvers, author: str) -> str:
+    """承認のあとで draft が変わったときの頼み直しの文。PR の作者にはレビューを頼めないので、作者でない承認者に頼む
+    （全員が作者なら全員。TL だけのときは今までどおり TL）。"""
+    if not approvers.listed:
+        return f'TL にもう一度頼む（gh pr edit {number} --add-reviewer {approvers.names()}）'
+    asked = [x for x in approvers.logins if not _same_login(x, author)] or list(approvers.logins)
+    return f'承認者（{approvers.names()}）にもう一度頼む（gh pr edit {number} --add-reviewer {",".join(asked)}）'
 
 
 def approval_body(lines: list[str]) -> list[str]:
@@ -2812,15 +2872,15 @@ def _repo_relative(path: str, root: str | None = None) -> str:
     return os.path.relpath(os.path.realpath(path), os.path.realpath(root or _root())).replace(os.sep, '/')
 
 
-def _approval_oids(facts: dict, tl: str) -> list[str]:
-    """承認の commit: TL の APPROVED のレビュー全部の commit（最新の 1 件に限らない。R2.1）と、作者が TL の PR に TL が書いた
-    「記録:」の `head <40 桁の oid>`（R2.2。TL 以外の記録は数えない。R2.8）。記録は書き換えていないもので、oid がその PR の
-    commit のものだけ（書き込み権のある人がコメントを書き換えて別の commit を指せないように）。login は大小を区別しない。"""
-    me = tl.casefold()
-    oids = [oid for who, state, oid in facts['reviews'] if who.casefold() == me and state == 'APPROVED' and oid]
-    if facts['author'].casefold() == me:
+def _approval_oids(facts: dict, approvers: Approvers, tl: str) -> list[str]:
+    """承認の commit: 承認者（TKM_HARNESS_APPROVERS の全員。無ければ TL。GHP-R2.12）の APPROVED のレビュー全部の commit
+    （最新の 1 件に限らない。R2.1）と、作者が TL の PR に TL が書いた「記録:」の `head <40 桁の oid>`（R2.2。TL 以外の記録は
+    承認者でも数えない。R2.8）。記録は書き換えていないもので、oid がその PR の commit のものだけ（書き込み権のある人がコメントを
+    書き換えて別の commit を指せないように）。login は大小を区別しない。"""
+    oids = [oid for who, state, oid in facts['reviews'] if state == 'APPROVED' and oid and approvers.has(who)]
+    if _same_login(facts['author'], tl):
         for who, body, edited in facts['comments']:
-            if who.casefold() != me or edited or not body.lstrip().startswith('記録:'):
+            if not _same_login(who, tl) or edited or not body.lstrip().startswith('記録:'):
                 continue
             oids += [oid for oid in _RECORD_HEAD_RE.findall(body) if oid in facts.get('commits', ())]
     return list(dict.fromkeys(oids))
@@ -2830,7 +2890,7 @@ def verify_stage_approval(
     path: str, lines: list[str], stage: str | None, cache: dict, *, check_status: bool = True, root: str | None = None,
 ) -> tuple[str, str]:
     """段（stage。None なら approved_at の PR）の承認を GitHub の PR から読む（GHP-R2）。('ok', 'PR #n…')・('refused', 理由)・
-    ('error', 理由) を返す。起票・coverage・design-merge が同じ判定を使う（R2.9）。"""
+    ('error', 理由) を返す。起票・coverage・design-merge が同じ判定を使う（R2.9）。数える人は承認者（GHP-R2.12。無ければ TL）。"""
     header = _draft_header(lines)
     if check_status and not header.get('status', '').startswith(_APPROVAL_STATUS):
         return 'refused', f'status が「{header.get("status") or "空"}」（承認ではない）'
@@ -2838,7 +2898,8 @@ def verify_stage_approval(
     if number is None:
         return 'refused', why
     tl = _approval_tl()
-    if not tl:
+    approvers = _approval_approvers(tl)
+    if not approvers.logins:
         return 'refused', APPROVAL_NO_TL
     if not REPO:  # design-merge は repo の判定を通らずに来る。リポを決められなければ GitHub を引かない
         return 'refused', _NO_REPO_MESSAGE
@@ -2853,9 +2914,9 @@ def verify_stage_approval(
             if facts['merged']:
                 return 'ok', f'PR #{number}（merge で承認・前の形）'
             return 'refused', f'PR #{number} は merge されていない（「merge で承認」の形は merge が承認）'
-        oids = _approval_oids(facts, tl)
+        oids = _approval_oids(facts, approvers, tl)
         if not oids:
-            return 'refused', f'PR #{number} に TL（{tl}）の Approve も「記録:」（head <oid>）も無い'
+            return 'refused', _no_approval_text(number, approvers, tl)
         now = approval_body(lines)
         for oid in oids:
             then = _draft_at(oid, rel, cache)
@@ -2863,8 +2924,7 @@ def verify_stage_approval(
                 return 'ok', f'PR #{number}（{oid[:7]} の承認）'
     except GhError as exc:
         return 'error', f'{APPROVAL_GH_ERROR}: {exc}'
-    return 'refused', (f'PR #{number} の承認のあとで {rel} の中身が変わった。'
-                       f'TL にもう一度頼む（gh pr edit {number} --add-reviewer {tl}）')
+    return 'refused', f'PR #{number} の承認のあとで {rel} の中身が変わった。{_ask_again_text(number, approvers, facts["author"])}'
 
 
 def _resolve_table_ref(cell: str, known: dict[str, str], prefixes: tuple[str, ...] = ()) -> tuple[str, str]:
@@ -4115,7 +4175,7 @@ def coverage_findings(
     result: dict[str, list] = {'missing': [], 'unreadable': [], 'stale': [], 'expired': [], 'unknown': [], 'rev_stale': [],
                                'no_tl': [], 'no_pr': [], 'unverified': [], 'rows_filed': []}
     base = root if root is not None else _root()
-    tl, cache = _approval_tl(), {}
+    has_approvers, cache = bool(_approval_approvers(_approval_tl()).logins), {}
     for slug, lines in sorted(drafts.items()):
         header = _draft_header(lines)
         # 起票漏れを数えるのは承認の提案だけ（取り込み済み・失効は status が承認でないので、ここで外れる。DS-R3.3）。
@@ -4125,10 +4185,10 @@ def coverage_findings(
         section, rows = table
         stage = _stage_of(section)
         if stage is not None:
-            # GHP-R2.5・R2.10・R2.11: TL 未設定・PR 番号の無い前の形・確かめられない承認は、起票漏れに数えない
+            # GHP-R2.5・R2.10・R2.11: TL も承認者も未設定・PR 番号の無い前の形・確かめられない承認は、起票漏れに数えない
             number, why = _approval_pr_number(header, stage)
-            if not tl or (number is None and why == APPROVAL_NO_PR):
-                result['no_tl' if not tl else 'no_pr'].append(slug)
+            if not has_approvers or (number is None and why == APPROVAL_NO_PR):
+                result['no_tl' if not has_approvers else 'no_pr'].append(slug)
                 continue
             state, why = verify_stage_approval(os.path.join(base, DRAFT_DIR_RELATIVE, slug + '.md'), lines, stage, cache, root=base)
             if state == 'error':
@@ -4245,8 +4305,8 @@ def cmd_coverage() -> int:
     for slug, why in found['unreadable']:
         print(f'{slug}: 照合できない（{why}）')
     if found['no_tl']:
-        print(f'TL 未設定（承認を読めないので、承認済みの提案 {len(found["no_tl"])} 本を起票漏れに数えない。'
-              '/tkm-harness:config tl <login>）')
+        print(f'TL も承認者も未設定（承認を読めないので、承認済みの提案 {len(found["no_tl"])} 本を起票漏れに数えない。'
+              '/tkm-harness:config tl <login> か approvers <login>,<login>）')
     if found['no_pr']:
         print(f'前の形の承認（PR 番号なし）{len(found["no_pr"])} 件（起票漏れに数えない。起票するときは承認を PR に残し直す）: '
               + '・'.join(found['no_pr']))
@@ -6558,12 +6618,13 @@ def _settings_files() -> list[str]:
 
 
 # 設定の項目ごとの決まり（TKS-R1。土台の harness_setting と同じ順・同じ項目）。
-_HC_KEYS = ('mode', 'auto_sync', 'tasks', 'worktree', 'notify', 'load_on_start', 'pr', 'tl')  # 一時の上書き HC_<KEY>
+_HC_KEYS = ('mode', 'auto_sync', 'tasks', 'worktree', 'notify', 'load_on_start', 'pr', 'tl', 'approvers')  # 一時の上書き HC_<KEY>
 _TEMP_OVERRIDES = {'project': 'HIRAI_TASK_PROJECT', 'repo': 'HIRAI_TASK_REPO'}  # 一時の上書きの別名
 _NO_MODE_YML_KEYS = ('project', 'repo')  # mode.yml に項目が無い
 # 4 種（project・repo・load_*・nightly_ci）は、環境変数を使わず対象のリポの settings の file を先に読む（TKS-R1.3）。
 # 環境変数は Claude Code が会話のリポの settings から入れた値で、別のリポで打つと別のリポの Project を持ち込むため。
-_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
+_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'approvers', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label',
+                    'nightly_ci')
 
 
 def _harness_setting_source(key: str) -> tuple[str, str]:

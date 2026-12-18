@@ -15,7 +15,7 @@ FAILED=0
 # (CLAUDECODE=1 だと settings の file を読まない。必要な検査は env で付け直す)
 unset CLAUDE_PLUGIN_ROOT CLAUDECODE HC_TASKS HC_WORKTREE HC_NOTIFY TKM_HARNESS_TASKS TKM_HARNESS_WORKTREE TKM_HARNESS_NOTIFY \
   HC_MODE HC_AUTO_SYNC TKM_HARNESS_MODE TKM_HARNESS_AUTO_SYNC TKM_HARNESS_PROJECT TKM_HARNESS_REPO TKM_HARNESS_LOAD_DEADLINE TKM_HARNESS_LOAD_DEADLINE_LABEL \
-  TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI HIRAI_TASK_PROJECT HIRAI_TASK_REPO HC_PR TKM_HARNESS_PR HC_TL TKM_HARNESS_TL
+  TKM_HARNESS_LOAD_MAINLINE TKM_HARNESS_LOAD_MAINLINE_LABEL TKM_HARNESS_NIGHTLY_CI HIRAI_TASK_PROJECT HIRAI_TASK_REPO HC_PR TKM_HARNESS_PR HC_TL TKM_HARNESS_TL HC_APPROVERS TKM_HARNESS_APPROVERS
 R6_SKIP_FILE="$(mktemp)"   # HARNESS_SMOKE_QUICK=1 で飛ばした壊した複製の本数（r6_suite は $( ) の中で動くのでファイルに足す）
 
 # mkt -> 実体の path (pwd -P) にした使い捨ての dir。macOS の /var → /private/var の違いで、実体を返す script の出力と期待値が食い違わない
@@ -1248,7 +1248,7 @@ be="$(fn "$P" -- harness_setting project "$P" 2>&1 >/dev/null)"; bo="$(fn "$P" -
 chk tks-badtype-warn "1/" "$(printf '%s\n' "$be" | grep -c '文字列か整数')/$bo"
 rm -f "$P/.claude/settings.json"
 # 一覧は tasks-path.sh と bin/hirai-task の 2 か所にある: 同じ 8 項目（tl を含む）であること
-chk tks-4-lists-same "load_deadline load_deadline_label load_mainline load_mainline_label nightly_ci project repo tl/same" "$(python3 -I - "$S/bin/hirai-task" "$S/scripts/tasks-path.sh" <<'PYL'
+chk tks-4-lists-same "approvers load_deadline load_deadline_label load_mainline load_mainline_label nightly_ci project repo tl/same" "$(python3 -I - "$S/bin/hirai-task" "$S/scripts/tasks-path.sh" <<'PYL'
 import re, sys
 b = open(sys.argv[1], encoding="utf-8").read(); t = open(sys.argv[2], encoding="utf-8").read()
 pk = set(re.findall(r"'([a-z_]+)'", re.search(r"_FILE_FIRST_KEYS = \(([^)]*)\)", b).group(1)))
@@ -1345,6 +1345,22 @@ for v in "" "a b" "-lead" "lead_x" "a/b" "$(printf 'a%.0s' $(seq 1 40))"; do
 done
 chk tkp-set-tl-bad "" "$bad"
 chk tkp-set-tl-nowrite "Tech-Lead-1" "$(fn "$P" -- harness_tl "$P")"
+# --- GHP-R2.12 (4.11.0): 設定 approvers (設計の承認を数える人。カンマ区切りの login)。読む順は tl と同じ (file が先) と、書く側の形そろえと拒否 ---
+rm_cfg
+chk tkp-approvers-none "" "$(fn "$P" -- harness_setting approvers "$P")"
+J TKM_HARNESS_APPROVERS "tech-lead,reviewer-2" > "$P/.claude/settings.json"
+chk tkp-approvers-file "tech-lead,reviewer-2" "$(fn "$P" -- harness_setting approvers "$P")"
+chk tkp-approvers-hc "other" "$(fn "$P" HC_APPROVERS=other -- harness_setting approvers "$P")"
+chk tkp-approvers-env "tech-lead,reviewer-2" "$(fn "$P" TKM_HARNESS_APPROVERS=env-a -- harness_setting approvers "$P")"
+rm_cfg
+fn "$P" -- harness_settings_set approvers " Tech-Lead-1 , reviewer-2 ,, " "$P" >/dev/null 2>&1; rc1=$?
+chk tkp-set-approvers "0/Tech-Lead-1,reviewer-2" "$rc1/$(fn "$P" -- harness_setting approvers "$P")"
+bad=""
+for v in "" " , " "a b" "a,-x" "a,b/c" "a,*" "a,lead_x"; do
+  fn "$P" -- harness_settings_set approvers "$v" "$P" >/dev/null 2>&1; [ "$?" -eq 2 ] || bad="$bad [$v]"
+done
+chk tkp-set-approvers-bad "" "$bad"
+chk tkp-set-approvers-nowrite "Tech-Lead-1,reviewer-2" "$(fn "$P" -- harness_setting approvers "$P")"
 rm_cfg
 rm_cfg
 # 移行: mode.yml の mode・auto_sync・load_*・nightly_ci を settings へ写す (mode は settings.local.json・ほかは settings.json)。写し先に値が在れば写さない。mode.yml の行は消さない
@@ -1760,9 +1776,13 @@ tks-load-nohome|scripts/tasks-path.sh|s/^  case "\${2:-}" in load_\*) _HY_HOME="
 tks-migrate-existing|scripts/tasks-path.sh|s/^  if \[ -n "\$cur" \]; then$/  if false; then/
 tks-notice|hooks/session-start.sh|s/\$(harness_setting_from_yml_only "\$root" 2>\/dev\/null | sed .s\/ \/・\/g.)/zzz/
 tks-4-other-repo|scripts/tasks-path.sh|s/_harness_item_file_first "\$item" || first=0/first=0/
-tks-4-all-env-ignored|scripts/tasks-path.sh|s/project|repo|tl|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0/project|repo|tl|load_deadline|load_deadline_label|load_mainline|nightly_ci) return 0/
-tks-4-lists-same|bin/hirai-task|s/^_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'load_deadline', /_FILE_FIRST_KEYS = ('project', 'repo', 'tl', /
-tkp-tl-env|scripts/tasks-path.sh|s/project|repo|tl|load_deadline|load_deadline_label/project|repo|load_deadline|load_deadline_label/
+tks-4-all-env-ignored|scripts/tasks-path.sh|s/project|repo|tl|approvers|load_deadline|load_deadline_label|load_mainline|load_mainline_label|nightly_ci) return 0/project|repo|tl|approvers|load_deadline|load_deadline_label|load_mainline|nightly_ci) return 0/
+tks-4-lists-same|bin/hirai-task|s/^_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'approvers', 'load_deadline', /_FILE_FIRST_KEYS = ('project', 'repo', 'tl', 'approvers', /
+tkp-tl-env|scripts/tasks-path.sh|s/project|repo|tl|approvers|load_deadline|load_deadline_label/project|repo|approvers|load_deadline|load_deadline_label/
+tkp-approvers-env|scripts/tasks-path.sh|s/project|repo|tl|approvers|load_deadline|load_deadline_label/project|repo|tl|load_deadline|load_deadline_label/
+tkp-approvers-hc|scripts/tasks-path.sh|s/load_on_start|pr|tl|approvers) printf 'HC_%s'/load_on_start|pr|tl) printf 'HC_%s'/
+tkp-set-approvers|scripts/tasks-path.sh|s/^    part="\$(_harness_trim "\$part")"$/    :/
+tkp-set-approvers-bad|scripts/tasks-path.sh|s/^    \[\[ "\$part" =~ \$re \]\] || return 2$/    :/
 tks-badtype-warn|scripts/tasks-path.sh|s/^        print("tkm-harness: " + n + .*$/        pass/
 tks-yml-only-4env|scripts/tasks-path.sh|s/if _harness_item_file_first "\$item" \&\& command -v python3 >\/dev\/null 2>\&1; then :; else/if false; then :; else/
 tks-mode-env-over-file|scripts/tasks-path.sh|s/_harness_item_file_first "\$item" || first=0/first=1/

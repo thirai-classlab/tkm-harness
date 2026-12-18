@@ -25,7 +25,7 @@ exit code が 2 (プラグイン本体が見つからない) なら、その場�
 
 台帳は読まない・作らない・書かない。`$HT` が `なし` なら「hirai-task が見つからない（プラグインが壊れている。`/plugin install tkm-harness@tkm-harness` で入れ直す）」と 1 行で報告して終了する（台帳の手順にもフォールバックしない）。題名が無ければ聞き返して停止する。
 
-`hirai-task new` は issue を作るだけで、親の決め方や依存の張り方は決めない。決めてから `new` を呼ぶ。判定はここで、書き込みは `hirai-task` で行う。設計の PR が PR の上で承認されたら（TL の Approve か、作者が TL の PR では TL の「記録:」。`status: 承認`・`approvals:`・`approved_at:` はその写し）、merge を待たずに起票してよい。`hirai-task new --from-table`・`--from-draft` は承認を PR から読み、承認した時点の draft と今の draft が（写しの欄と §12 を除いて）同じときだけ起票する（PR 番号が無い・`TKM_HARNESS_TL` が無い・承認のあとで中身が変わった、では理由を出して断る。読み方は skill `github-project` の「承認の場所とカード」）。feature の着手可は、人が承認ビューで動かすか、TL の会話の承認を受けて `set … --approved` で書く。
+`hirai-task new` は issue を作るだけで、親の決め方や依存の張り方は決めない。決めてから `new` を呼ぶ。判定はここで、書き込みは `hirai-task` で行う。設計の PR が PR の上で承認されたら（TL の Approve〔`TKM_HARNESS_APPROVERS` があれば一覧のだれかの Approve〕か、作者が TL の PR では TL の「記録:」。`status: 承認`・`approvals:`・`approved_at:` はその写し）、merge を待たずに起票してよい。`hirai-task new --from-table`・`--from-draft` は承認を PR から読み、承認した時点の draft と今の draft が（写しの欄と §12 を除いて）同じときだけ起票する（PR 番号が無い・`TKM_HARNESS_TL` も `TKM_HARNESS_APPROVERS` も無い・承認のあとで中身が変わった、では理由を出して断る。読み方は skill `github-project` の「承認の場所とカード」）。feature の着手可は、人が承認ビューで動かすか、TL の会話の承認を受けて `set … --approved` で書く。
 
 ### 書式
 

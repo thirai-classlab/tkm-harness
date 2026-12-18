@@ -66,7 +66,7 @@ Project の Workflows（`/workflows`）で、**次の On 5 本を On に、Off 6
 | 完了 | PR を merge したとき | 自動（Item closed）。進行中・レビュー中・空 のまま閉じた task（[操作]・[User] を除く）は `hirai-task today` が 完了 にする |
 | 保留 | 止めると決めたとき | AI |
 
-- feature の「承認待ち → 着手可」は、人がボードで動かすか、TL が会話で承認したときだけ AI が `hirai-task set <n> Status 着手可 --approved "<出どころ>"` で書く（TL の gh だけ・承認待ちからだけ。先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を issue に残してから Status を書く。`today` が直近 24 時間の分を出す）。承認待ちの `[操作]` も同じ 2 つの道で着手可にする（親の feature と blocked by の判定を通るときだけ）。ほかの道で AI は着手可に書かない
+- feature の「承認待ち → 着手可」は、人がボードで動かすか、TL が会話で承認したときだけ AI が `hirai-task set <n> Status 着手可 --approved "<出どころ>"` で書く（TL の gh だけ〔承認者の一覧 `TKM_HARNESS_APPROVERS` は設計の承認だけで、ここには効かない〕・承認待ちからだけ。先に AI の印つきの「記録: 会話の承認で着手可にした（出どころ: …）」を issue に残してから Status を書く。`today` が直近 24 時間の分を出す）。承認待ちの `[操作]` も同じ 2 つの道で着手可にする（親の feature と blocked by の判定を通るときだけ）。ほかの道で AI は着手可に書かない
 - 着手可の feature の子の task（目印なし・あとから足したものも）は、`hirai-task align`（today が回す）が着手可へ（blocked by が済んでいなければ依存待ちへ）動かす。先の wave が出ていなくても動かし、today に「先の wave #N が出ていないが feature #M が着手可なので通した」と 1 行出す（wave の門は、承認待ちの feature を自動で着手可にしない門として残る）。`set`（→ 着手可）・`start`（承認待ち → 進行中）も、align が「着手可へ」と出す子だけを通す。`set` で進行中を書けるのはレビュー中・進行中・完了からだけ（承認待ち・判断待ち・依存待ち・保留・着手可・空からは `start` を使う）。レビュー中・完了を `set`・`review` で書けるのも、進行中・レビュー中・完了の task からだけ（そのほかからは exit 2。2 手で進行中に回れない。閉じる `done`・開き直す `reopen`・見回りの `today` の完了書き込みは別）。`[操作]`・`[User]` の task は align も set も動かさない（会話の承認は上の 1 行）。着手可の `[操作]` は `ready` に出ず、`hirai-task start <n>` で番号を指したときだけ進む
 - 依存待ち・判断待ち・保留が解けた task は、親 feature の Status に合わせて戻す（着手可なら着手可、承認待ちなら承認待ち）。承認待ちの feature の依存待ちの子は、先の wave が出るまで `unblocked` に出ない（着手可の feature の子は wave を見ない）
 
