@@ -541,7 +541,24 @@ def run_set_approved(specs: dict, number: int, source: str = '2026-12-02 会話�
         return exc.code, str(exc), events
 
 
-_REAL_PR_APPROVAL_FACTS = getattr(gh_task, '_pr_approval_facts', None)  # main が既定の偽物に差し替える前の本物（GHP-R2 の検査が使う）
+@contextmanager
+def approvers_env(value: str | None):
+    """設定 approvers を一時の上書き HC_APPROVERS で決める（None は外す）。設計の承認を数える人の検査（GHP-R2.12）が使う。"""
+    saved = os.environ.get('HC_APPROVERS')
+    if value is None:
+        os.environ.pop('HC_APPROVERS', None)
+    else:
+        os.environ['HC_APPROVERS'] = value
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop('HC_APPROVERS', None)
+        else:
+            os.environ['HC_APPROVERS'] = saved
+
+
+_REAL_PR_APPROVAL_FACTS =getattr(gh_task, '_pr_approval_facts', None)  # main が既定の偽物に差し替える前の本物（GHP-R2 の検査が使う）
 
 
 class _AnyFiles:
@@ -4522,7 +4539,8 @@ def _card_checks(t, tmp_dir: str) -> None:
             rc, message, events = run_set_approved(feature, 900)
         finally:
             gh_task._approval_tl = saved_tl
-        assert rc == 2 and events == [] and 'TL が未設定' in message and '/tkm-harness:config tl' in message, (rc, message, events)
+        assert rc == 2 and events == [] and message == gh_task.APPROVED_NO_TL, (rc, message, events)
+        assert 'TL も承認者も未設定' in message and '/tkm-harness:config tl <login> か approvers <login>,<login>' in message, message
         # R3.2 開いた blocked by がある feature は断る
         blocked = {900: dict(title='f', status=gh_task.PENDING_STATUS, kind='feature', blockers=[(901, 'OPEN')])}
         rc, message, events = run_set_approved(blocked, 900)
@@ -4530,6 +4548,24 @@ def _card_checks(t, tmp_dir: str) -> None:
         # R3.10 TL でない gh
         rc, message, events = run_set_approved(feature, 900, login='example-dev')
         assert rc == 2 and events == [] and '会話の承認で着手可にできるのは TL の会話だけ' in message, (rc, message, events)
+        # GHP-R2.12: 承認者（TKM_HARNESS_APPROVERS）があれば、一覧のだれの gh でも会話の承認を受ける（一覧に無い人は断る）
+        with approvers_env('example-tl, Example-Dev'):
+            rc, message, events = run_set_approved(feature, 900, '会話の承認 12/02', login='example-dev')
+            assert rc == 0 and events == [('comment', body), ('F_Status', f'O_Status_{gh_task.READY_STATUS}')], (rc, message, events)
+            # 打ち直し: 一覧のほかの承認者が書いた同じ記録も「前の記録」に数える
+            rc, message, events = run_set_approved(feature, 900, '会話の承認 12/02', login='example-tl', comments=[('example-dev', body)])
+            assert rc == 0 and [e[0] for e in events] == ['F_Status'] and '前の記録' in message, (rc, message, events)
+            rc, message, events = run_set_approved(feature, 900, login='example-other')
+            assert rc == 2 and events == [] and '会話の承認で着手可にできるのは承認者（example-tl・Example-Dev）の会話だけ' in message, (
+                rc, message, events)
+        with approvers_env('example-dev'):  # TL が未設定でも、承認者が居れば受ける
+            saved_tl = gh_task._approval_tl
+            gh_task._approval_tl = lambda: ''
+            try:
+                rc, message, events = run_set_approved(feature, 900, login='example-dev')
+            finally:
+                gh_task._approval_tl = saved_tl
+            assert rc == 0 and [e[0] for e in events] == ['comment', 'F_Status'], (rc, message, events)
         # R3.9 承認待ち以外・[User]・wave
         parent = {901: dict(title='f', status=gh_task.READY_STATUS, kind='feature')}
         for label, spec in (
@@ -5544,10 +5580,10 @@ def _settings_checks(t, tmp_dir: str) -> None:
             assert gh_task._harness_setting('project') == '7', '数値の 7 を黙って捨てた（TKS-R1.2）'
             assert gh_task._harness_setting('load_mainline') == '', 'bool は文字列にして読まない'
 
-    FILE_FIRST_ALL = ('project', 'repo', 'tl', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
+    FILE_FIRST_ALL = ('project', 'repo', 'tl', 'approvers', 'load_deadline', 'load_deadline_label', 'load_mainline', 'load_mainline_label', 'nightly_ci')
 
     def _file_first_all() -> None:
-        """TKS-R1.3: 対象の全項目（8 つ。tl を含む）で、環境変数を読まず file を読む。一覧が 1 項目でも欠ければ落ち、tasks-path.sh の一覧とも同じであること。"""
+        """TKS-R1.3: 対象の全項目（9 つ。tl・approvers を含む）で、環境変数を読まず file を読む。一覧が 1 項目でも欠ければ落ち、tasks-path.sh の一覧とも同じであること。"""
         assert set(gh_task._FILE_FIRST_KEYS) == set(FILE_FIRST_ALL), f'_FILE_FIRST_KEYS が 4 種の全項目でない: {gh_task._FILE_FIRST_KEYS}'
         text = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), 'tasks-path.sh'), encoding='utf-8').read()
         m = re.search(r'_harness_item_file_first\(\) \{\n  case "\$\{1:-\}" in\n    ([^)]*)\) return 0', text)
@@ -8573,10 +8609,70 @@ def main() -> int:
                 state, detail = _verify_in_tree(now, spec)
                 assert state == want and word in detail, f'{label}: ({state}, {detail})（期待 {want}・{word}）'
             state, detail = _verify_in_tree(APR_NOW, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A), tl='')
-            assert state == 'refused' and 'TL が未設定なので承認を読めない（/tkm-harness:config tl <login>）' in detail, (state, detail)
+            assert state == 'refused' and detail == gh_task.APPROVAL_NO_TL, (state, detail)
+            assert 'tl <login>' in detail and 'approvers <login>,<login>' in detail, detail
 
         t('GHP-R2.1〜R2.5・R2.7・R2.8・R2.10・R2.11 承認は PR の TL の Approve か「記録:」の commit の時点の draft と、写しの欄と §12 を除いて同じときだけ',
           _approval_matrix)
+
+        def _approvers_matrix() -> None:
+            # GHP-R2.12: TKM_HARNESS_APPROVERS があれば、その全員の Approve を数える（大小を区別せず、前後の空白と空の項目は捨てる）。
+            # 「記録:」は今までどおり TL が書いた物だけ。設定が無ければ TL の 1 人だけ
+            record = f'記録: 2026-12-02 会話での承認（head {APR_A}）。TL が会話で設計を承認した'
+            dev_approved = [('example-dev', 'APPROVED', APR_A)]
+            two = ' example-tl , Example-Dev ,, '
+            cases = [
+                ('承認者のもう 1 人（大小違い）の Approve で通る（作者が TL の PR）', two, 'example-tl', APR_NOW,
+                 dict(reviews=dev_approved, contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('承認者の TL の Approve でも通る', two, 'example-tl', APR_NOW, dict(reviews=TL_APPROVED_A, contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('一覧に無い人の Approve は数えない', two, 'example-tl', APR_NOW,
+                 dict(reviews=[('example-other', 'APPROVED', APR_A)], contents=APR_THEN_AT_A),
+                 'refused', 'PR #9 に承認者（example-tl・Example-Dev）の Approve も、TL（example-tl）の「記録:」（head <oid>）も無い'),
+                ('承認者の変更依頼は数えない', two, 'example-tl', APR_NOW,
+                 dict(reviews=[('example-dev', 'CHANGES_REQUESTED', APR_A)], contents=APR_THEN_AT_A), 'refused', '承認者（example-tl・Example-Dev）の Approve'),
+                ('作者が TL の PR は、TL の「記録:」も今までどおり数える', two, 'example-tl', APR_NOW,
+                 dict(comments=[('example-tl', record)], contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('TL でない承認者の「記録:」は数えない', two, 'example-tl', APR_NOW,
+                 dict(comments=[('example-dev', record)], contents=APR_THEN_AT_A), 'refused', '承認者（example-tl・Example-Dev）の Approve'),
+                ('作者が TL でない承認者の PR に、その人の「記録:」', two, 'example-tl', APR_NOW,
+                 dict(author='example-dev', comments=[('example-dev', record)], contents=APR_THEN_AT_A), 'refused', 'Approve も、TL（example-tl）の「記録:」'),
+                ('一覧に TL が居なければ、TL の Approve は数えない', 'example-dev', 'example-tl', APR_NOW,
+                 dict(author='example-dev', reviews=TL_APPROVED_A, contents=APR_THEN_AT_A), 'refused', '承認者（example-dev）の Approve'),
+                ('一覧に TL が居なくても、作者が TL の PR の TL の「記録:」は数える', 'example-dev', 'example-tl', APR_NOW,
+                 dict(comments=[('example-tl', record)], contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('TL が未設定でも承認者の Approve で通る', two, '', APR_NOW, dict(reviews=dev_approved, contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+                ('TL が未設定なら「記録:」は数えない', two, '', APR_NOW, dict(comments=[('example-tl', record)], contents=APR_THEN_AT_A),
+                 'refused', 'PR #9 に承認者（example-tl・Example-Dev）の Approve が無い（TL が未設定なので「記録:」は数えない）'),
+                ('承認のあと変えたら、作者でない承認者に頼み直す', two, 'example-tl', APR_CHANGED,
+                 dict(reviews=dev_approved, contents=APR_THEN_AT_A),
+                 'refused', '承認者（example-tl・Example-Dev）にもう一度頼む（gh pr edit 9 --add-reviewer Example-Dev）'),
+                ('作者が一覧に居なければ全員に頼み直す', two, 'example-tl', APR_CHANGED,
+                 dict(author='example-other', reviews=dev_approved, contents=APR_THEN_AT_A),
+                 'refused', '（gh pr edit 9 --add-reviewer example-tl,Example-Dev）'),
+                ('設定が無ければ TL だけ（ほかの人の Approve は数えない）', None, 'example-tl', APR_NOW,
+                 dict(reviews=dev_approved, contents=APR_THEN_AT_A), 'refused', 'PR #9 に TL（example-tl）の Approve も「記録:」（head <oid>）も無い'),
+                ('空白とカンマだけの設定は無いのと同じ（TL だけ）', ' , ,', 'example-tl', APR_NOW,
+                 dict(reviews=dev_approved, contents=APR_THEN_AT_A), 'refused', 'TL（example-tl）の Approve'),
+                ('TL も承認者も無ければ読まない', None, '', APR_NOW, dict(reviews=dev_approved, contents=APR_THEN_AT_A),
+                 'refused', 'TL も承認者も未設定なので承認を読めない'),
+                ('承認者だけ設定（TL なし）でも読む', 'example-dev', '', APR_NOW, dict(reviews=dev_approved, contents=APR_THEN_AT_A), 'ok', 'PR #9'),
+            ]
+            for label, setting, tl, now, spec, want, word in cases:
+                with approvers_env(setting):
+                    state, detail = _verify_in_tree(now, spec, tl=tl)
+                assert state == want and word in detail, f'{label}: ({state}, {detail})（期待 {want}・{word}）'
+            assert gh_task.parse_approvers(' a ,B,, A ,\tc \n') == ('a', 'B', 'c'), gh_task.parse_approvers(' a ,B,, A ,\tc \n')
+            assert gh_task.parse_approvers(' , ') == () and gh_task.parse_approvers('') == ()
+            # 設定を読む順: 一時の上書き HC_APPROVERS が無ければ TL の 1 人（listed=False）
+            with approvers_env(None):
+                got = gh_task._approval_approvers('example-tl')
+            assert got == gh_task.Approvers(('example-tl',), False), got
+            with approvers_env('x-one,x-two'):
+                got = gh_task._approval_approvers('example-tl')
+            assert got == gh_task.Approvers(('x-one', 'x-two'), True) and got.has('X-TWO') and not got.has('example-tl'), got
+
+        t('GHP-R2.12 承認者（TKM_HARNESS_APPROVERS）: 一覧のだれの Approve でも通り、一覧に無い人は数えず、「記録:」は TL の物だけ。'
+          '設定が無ければ TL だけ・大小と空白は区別しない', _approvers_matrix)
 
         def _approval_needs_repo() -> None:
             # リポを決められない（git の外・設定なし）ときは GitHub を引かずに断る（design-merge は repo の判定を通らずに来る）
@@ -9519,7 +9615,10 @@ def main() -> int:
 
             assert 'apr: 起票漏れ 1 件' in run(APR_LEGACY), '前の形（merge で承認・merge 済み）の承認済みの提案を起票漏れに数えない'
             out = run(APR_LEGACY, tl='')
-            assert 'TL 未設定' in out and 'apr: 起票漏れ' not in out, f'TL 未設定なのに起票漏れを数えた: {out}'
+            assert 'TL も承認者も未設定' in out and 'approvers <login>,<login>' in out and 'apr: 起票漏れ' not in out, f'TL 未設定なのに起票漏れを数えた: {out}'
+            with approvers_env('example-dev'):  # GHP-R2.12: TL が未設定でも承認者が居れば承認を読み、起票漏れに数える
+                out = run(APR_LEGACY, tl='')
+            assert 'apr: 起票漏れ 1 件' in out and '未設定' not in out, f'承認者が居るのに未設定と扱った: {out}'
             out = run(APR_NOW.replace('（PR #9 の Approve）', ''))
             assert '前の形の承認（PR 番号なし）1 件' in out and 'apr: 起票漏れ' not in out, f'PR 番号の無い前の形の扱いが違う: {out}'
 
@@ -12927,8 +13026,21 @@ def main() -> int:
             assert '#960 出どころ: 会話の承認 12/02（example-tl）\n' in text, text
             assert '#962 出どころ: 会話の承認 12/02（example-tl）。今の Status は承認待ち（書き込みが落ちたかもしれない）' in text, text
             assert '引用' not in text and 'example-dev' not in text and '  # 出どころ' not in text, text
+            # GHP-R2.12: 承認者（TKM_HARNESS_APPROVERS）があれば、一覧のだれが書いた記録も出し、一覧に無い人の記録は出さない
+            outsider = dict(record, issue_url=f'https://api.github.com/repos/{gh_task.REPO}/issues/962', user={'login': 'example-other'})
+            gh_task.run_gh = make_command_gh(items, paginate={'issues/comments': [forged, outsider]})
+            out = io.StringIO()
+            gh_task.MIGRATION_ALIGN_WRITE_ENABLED = False
+            try:
+                with approvers_env('example-tl,Example-Dev'), redirect_stdout(out):
+                    rc = gh_task.main(['today'])
+            finally:
+                gh_task.MIGRATION_ALIGN_WRITE_ENABLED = orig_flag
+            text = out.getvalue()
+            assert rc == 0 and '会話の承認で着手可にした（直近 24 時間）1 件' in text, text
+            assert '#960 出どころ: 会話の承認 12/02（example-dev）' in text and 'example-other' not in text, text
 
-        t('GHP-R3.12 today: 直近 24 時間に会話の承認で着手可にした item を、番号・出どころ・書いた人で出す',
+        t('GHP-R3.12 today: 直近 24 時間に会話の承認で着手可にした item を、番号・出どころ・書いた人で出す（承認者があれば一覧の人の記録）',
           _today_lists_recent_conversation_approvals)
 
         # ── today の直し 3 つ（閉じたのに完了でない・種別なし・no-issue の merge） ──
